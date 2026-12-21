@@ -13,6 +13,8 @@ export interface ResearchJobPayload {
   query: string;
   maxSubAgents: number;
   mode: "live" | "demo";
+  role?: string;
+  allowedMcpServers?: string[];
 }
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -314,6 +316,7 @@ export async function executeResearchJob(
         payload.query,
         payload.maxSubAgents,
         emit,
+        { allowedMcpServers: payload.allowedMcpServers },
       );
     } else {
       await runDemoJob(payload.query, payload.maxSubAgents, emit);

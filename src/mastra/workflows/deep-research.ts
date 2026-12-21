@@ -289,6 +289,7 @@ export async function runDeepResearchWithEvents(
   query: string,
   maxSubAgents: number,
   emit: (event: ResearchStreamEvent) => void,
+  options?: { allowedMcpServers?: string[] },
 ): Promise<ResearchReport> {
   const now = () => new Date().toISOString();
 
@@ -322,7 +323,11 @@ export async function runDeepResearchWithEvents(
   };
   emit({ type: "plan", data: plan, timestamp: now() });
 
-  const mcpDiscovery = await discoverMcpTools();
+  const scopedServers = options?.allowedMcpServers;
+  const mcpDiscovery =
+    Array.isArray(scopedServers) && scopedServers.length === 0
+      ? { tools: {}, activeIds: [] as string[], skipped: [], errors: {} }
+      : await discoverMcpTools(scopedServers);
   const mcpTools = mcpDiscovery.tools;
   const mcpNote =
     mcpDiscovery.activeIds.length > 0

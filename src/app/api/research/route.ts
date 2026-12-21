@@ -1,11 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createResearchRun } from "@/db/repository";
+import {
+  resolveAllowedMcpServers,
+  resolveRoleFromHeaders,
+} from "@/mastra/auth/scopes";
 import { enqueueResearchJob } from "@/worker/queue";
 
 const requestSchema = z.object({
   query: z.string().min(3, "Query must be at least 3 characters").max(1000),
   maxSubAgents: z.number().int().min(1).max(5).default(3),
+  serverIds: z.array(z.string()).optional(),
 });
 
 function hasLiveKeys(): boolean {
@@ -19,9 +24,10 @@ function hasLiveKeys(): boolean {
 /**
  * Async submission endpoint:
  * 1. Validates input with Zod.
- * 2. Creates a `queued` run record in the database.
- * 3. Dispatches the job to the background worker queue.
- * 4. Returns 202 Accepted immediately so HTTP requests never time out.
+ * 2. Resolves caller role & intersects requested MCP servers (no escalation).
+ * 3. Creates a `queued` run record in the database.
+ * 4. Dispatches the job to the background worker queue.
+ * 5. Returns 202 Accepted immediately so HTTP requests never time out.
  */
 export async function POST(request: NextRequest) {
   let body: unknown;
@@ -39,6 +45,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const role = resolveRoleFromHeaders(request.headers);
+  const allowedMcpServers = resolveAllowedMcpServers(role, parsed.data.serverIds);
+
   const mode = hasLiveKeys() ? "live" : "demo";
   const runId = await createResearchRun({
     query: parsed.data.query,
@@ -51,12 +60,16 @@ export async function POST(request: NextRequest) {
     query: parsed.data.query,
     maxSubAgents: parsed.data.maxSubAgents,
     mode,
+    role,
+    allowedMcpServers,
   });
 
   return NextResponse.json(
     {
       runId,
       mode,
+      role,
+      allowedMcpServers: allowedMcpServers ?? ["*"],
       status: "queued",
       queue: enqueueInfo.provider,
     },

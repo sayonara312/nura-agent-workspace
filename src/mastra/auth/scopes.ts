@@ -1,0 +1,115 @@
+export type AgentRole = "viewer" | "product" | "infra" | "admin";
+
+export interface RolePolicy {
+  role: AgentRole;
+  allowedMcpServers: string[];
+  canManageMcp: boolean;
+  canApproveLessons: boolean;
+}
+
+/**
+ * Code-enforced RBAC Scope Matrix (Least Privilege).
+ * Sub-agents only discover MCP tools inside `allowedMcpServers` —
+ * unauthorized servers are never even loaded into the LLM context.
+ */
+export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
+  viewer: {
+    role: "viewer",
+    allowedMcpServers: [],
+    canManageMcp: false,
+    canApproveLessons: false,
+  },
+  product: {
+    role: "product",
+    allowedMcpServers: ["mattermost_local_1", "gitlab_local_1"],
+    canManageMcp: false,
+    canApproveLessons: false,
+  },
+  infra: {
+    role: "infra",
+    allowedMcpServers: [
+      "mattermost_local_1",
+      "mattermost_local_2",
+      "gitlab_local_1",
+      "gitlab_local_2",
+    ],
+    canManageMcp: true,
+    canApproveLessons: true,
+  },
+  admin: {
+    role: "admin",
+    allowedMcpServers: ["*"],
+    canManageMcp: true,
+    canApproveLessons: true,
+  },
+};
+
+const VALID_ROLES = new Set<AgentRole>(["viewer", "product", "infra", "admin"]);
+
+export function getRolePolicy(role: AgentRole): RolePolicy {
+  return ROLE_POLICIES[role] ?? ROLE_POLICIES.viewer;
+}
+
+/**
+ * Resolves the caller's role from an upstream auth proxy header (`x-nura-role`),
+ * falling back to `NURA_DEFAULT_ROLE` (defaults to least-privilege "viewer").
+ */
+export function resolveRoleFromHeaders(headers: Headers): AgentRole {
+  const fromHeader = headers.get("x-nura-role")?.trim().toLowerCase() as
+    | AgentRole
+    | undefined;
+  if (fromHeader && VALID_ROLES.has(fromHeader)) {
+    return fromHeader;
+  }
+  const fallback = process.env.NURA_DEFAULT_ROLE?.trim().toLowerCase() as
+    | AgentRole
+    | undefined;
+  if (fallback && VALID_ROLES.has(fallback)) {
+    return fallback;
+  }
+  return "viewer";
+}
+
+/**
+ * Maps Mattermost team_domain values to workspace roles.
+ * Override via `MATTERMOST_INFRA_TEAMS` / `MATTERMOST_PRODUCT_TEAMS` env vars.
+ */
+export function resolveRoleFromMattermost(teamDomain: string): AgentRole {
+  const normalized = teamDomain.trim().toLowerCase();
+  const infraTeams = (process.env.MATTERMOST_INFRA_TEAMS ?? "infra,ops,platform")
+    .split(",")
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  const productTeams = (process.env.MATTERMOST_PRODUCT_TEAMS ?? "product,hq,core")
+    .split(",")
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (infraTeams.includes(normalized)) return "infra";
+  if (productTeams.includes(normalized)) return "product";
+  return "viewer";
+}
+
+/**
+ * Computes the strict intersection between requested server IDs and the role's allowed set.
+ * Guarantees no privilege escalation (child/request scope ⊆ role policy).
+ * Returns `undefined` ONLY for `admin` with no explicit filter (meaning all enabled servers).
+ */
+export function resolveAllowedMcpServers(
+  role: AgentRole,
+  requestedServerIds?: string[],
+): string[] | undefined {
+  const policy = getRolePolicy(role);
+  const isWildcard = policy.allowedMcpServers.includes("*");
+
+  if (isWildcard) {
+    return requestedServerIds;
+  }
+
+  if (!requestedServerIds || requestedServerIds.length === 0) {
+    return [...policy.allowedMcpServers];
+  }
+
+  const allowedSet = new Set(policy.allowedMcpServers);
+  return requestedServerIds.filter((id) => allowedSet.has(id));
+}

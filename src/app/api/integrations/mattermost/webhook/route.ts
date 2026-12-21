@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createResearchRun } from "@/db/repository";
+import {
+  resolveAllowedMcpServers,
+  resolveRoleFromMattermost,
+} from "@/mastra/auth/scopes";
 import { enqueueResearchJob } from "@/worker/queue";
 
 /**
@@ -65,9 +69,12 @@ export async function POST(request: NextRequest) {
       ? "live"
       : "demo";
 
+  const role = resolveRoleFromMattermost(teamDomain);
+  const allowedMcpServers = resolveAllowedMcpServers(role);
+
   const sourceTag = [teamDomain, channelName].filter(Boolean).join("/");
   const enrichedQuery = sourceTag
-    ? `[Mattermost:${sourceTag} · @${userName}] ${cleanedQuery}`
+    ? `[Mattermost:${sourceTag} · @${userName} · role:${role}] ${cleanedQuery}`
     : cleanedQuery;
 
   const runId = await createResearchRun({
@@ -81,6 +88,8 @@ export async function POST(request: NextRequest) {
     query: enrichedQuery,
     maxSubAgents: 3,
     mode,
+    role,
+    allowedMcpServers,
   });
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
@@ -90,6 +99,6 @@ export async function POST(request: NextRequest) {
 
   return NextResponse.json({
     response_type: "in_channel",
-    text: `Đã nhận yêu cầu nghiên cứu từ @${userName} (**${mode.toUpperCase()}**): *${cleanedQuery}*${linkLine}`,
+    text: `Đã nhận yêu cầu nghiên cứu từ @${userName} (**${mode.toUpperCase()}** · scope: \`${role}\`): *${cleanedQuery}*${linkLine}`,
   });
 }
