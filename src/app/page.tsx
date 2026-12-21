@@ -9,6 +9,7 @@ import {
   History,
   Layers,
   Loader2,
+  Plug,
   Search,
   ShieldCheck,
   Sparkles,
@@ -16,6 +17,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { McpDrawer } from "@/components/mcp-drawer";
 import type {
   CritiqueResult,
   ResearchPlan,
@@ -149,6 +151,7 @@ export default function HomePage() {
   const [copied, setCopied] = useState(false);
   const [highlightedCitation, setHighlightedCitation] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const [historyRuns, setHistoryRuns] = useState<RunSummary[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
@@ -378,6 +381,15 @@ export default function HomePage() {
                 {reportMode === "live" ? "LIVE SOURCES" : "DEMO STREAM"}
               </span>
             )}
+            <button
+              id="open-mcp-btn"
+              type="button"
+              onClick={() => setMcpOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#dededa] bg-white px-3 py-1.5 text-xs font-medium text-[#14171a] transition-colors hover:bg-[#f0f0ec]"
+            >
+              <Plug className="h-3.5 w-3.5 text-[#0f5c53]" />
+              MCP
+            </button>
             <button
               id="open-history-btn"
               type="button"
@@ -825,6 +837,7 @@ export default function HomePage() {
           </div>
         </div>
       )}
+      <McpDrawer open={mcpOpen} onClose={() => setMcpOpen(false)} />
     </div>
   );
 }

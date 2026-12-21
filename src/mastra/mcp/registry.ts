@@ -120,6 +120,49 @@ export function listMcpServerSummaries(): {
 }
 
 /**
+ * Persists an `enabled` toggle to the local `mcp.servers.json` file.
+ * If only `mcp.servers.example.json` exists, it clones the template into
+ * the gitignored `mcp.servers.json` first so the committed example stays clean.
+ */
+export function setMcpServerEnabled(
+  serverId: string,
+  enabled: boolean,
+): McpServerSummary {
+  const { servers } = loadMcpRegistryConfig();
+  const target = servers[serverId];
+  if (!target) {
+    throw new Error(`MCP server "${serverId}" not found`);
+  }
+
+  const nextServers: Record<string, McpServerEntry> = {
+    ...servers,
+    [serverId]: { ...target, enabled },
+  };
+
+  const explicitPath = process.env.MCP_CONFIG_PATH;
+  const writePath = path.resolve(
+    /*turbopackIgnore: true*/ process.cwd(),
+    explicitPath ?? "mcp.servers.json",
+  );
+
+  fs.writeFileSync(
+    writePath,
+    JSON.stringify({ servers: nextServers }, null, 2) + "\n",
+    "utf8",
+  );
+
+  return {
+    id: serverId,
+    label: nextServers[serverId].label,
+    platform: nextServers[serverId].platform,
+    transport: nextServers[serverId].transport,
+    enabled: nextServers[serverId].enabled,
+    description: nextServers[serverId].description,
+    missingEnvVars: collectMissingEnvVars(nextServers[serverId]),
+  };
+}
+
+/**
  * Creates a Mastra MCPClient containing only enabled servers whose env vars resolve.
  * Each tool returned by `listTools()` is automatically namespaced `<serverId>_<toolName>`,
  * preventing collisions across `mattermost_local_1`, `mattermost_local_2`, `gitlab_local_1`, etc.
