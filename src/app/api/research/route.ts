@@ -1,5 +1,11 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import {
+  createResearchRun,
+  logResearchStep,
+  saveRunCitations,
+  updateRunCheckpoint,
+} from "@/db/repository";
 import { runDeepResearchWithEvents } from "@/mastra/workflows/deep-research";
 import type { ResearchStreamEvent } from "@/mastra/schemas/research";
 
@@ -149,7 +155,7 @@ async function runDemoStream(
       keyTakeaways: [
         "Workflow Mastra đảm bảo kiểm soát ngân sách cứng (`maxSubAgents`, `maxSteps`).",
         "Hỗ trợ model routing qua biến môi trường để tối ưu chi phí cho sub-agent.",
-        "Giao diện nhận luồng SSE real-time cho từng trạng thái agent.",
+        "Toàn bộ checkpoint, step log và nguồn trích dẫn đều được lưu bền vững vào SQLite/LibSQL.",
       ],
       limitations: [
         "Đây là bản chạy demo cục bộ vì chưa phát hiện API keys (LLM + Tavily) trong môi trường.",
@@ -177,6 +183,81 @@ async function runDemoStream(
   });
 }
 
+async function persistCheckpoint(runId: string, event: ResearchStreamEvent) {
+  switch (event.type) {
+    case "plan":
+      await updateRunCheckpoint(runId, {
+        status: "researching",
+        plan: event.data,
+      });
+      await logResearchStep({
+        runId,
+        stepName: "plan",
+        status: "done",
+        payload: event.data,
+      });
+      break;
+    case "researcher_start":
+      await logResearchStep({
+        runId,
+        stepName: "researcher",
+        subQueryId: event.subQueryId,
+        status: "running",
+        payload: { question: event.question },
+      });
+      break;
+    case "researcher_done":
+      await logResearchStep({
+        runId,
+        stepName: "researcher",
+        subQueryId: event.subQueryId,
+        status: "done",
+        payload: {
+          summary: event.summary,
+          findingsCount: event.findingsCount,
+          citationsCount: event.citationsCount,
+        },
+      });
+      break;
+    case "critique":
+      await updateRunCheckpoint(runId, {
+        status: "synthesizing",
+        critique: event.data,
+      });
+      await logResearchStep({
+        runId,
+        stepName: "critique",
+        status: "done",
+        payload: event.data,
+      });
+      break;
+    case "report":
+      await saveRunCitations(runId, event.data.citations);
+      await updateRunCheckpoint(runId, {
+        status: "completed",
+        report: event.data,
+      });
+      await logResearchStep({
+        runId,
+        stepName: "synthesize",
+        status: "done",
+        payload: {
+          title: event.data.title,
+          citationsCount: event.data.citations.length,
+        },
+      });
+      break;
+    case "error":
+      await updateRunCheckpoint(runId, {
+        status: "failed",
+        errorMessage: event.message,
+      });
+      break;
+    default:
+      break;
+  }
+}
+
 export async function POST(request: NextRequest) {
   let body: unknown;
   try {
@@ -199,17 +280,38 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const mode = hasLiveKeys() ? "live" : "demo";
+  const runId = await createResearchRun({
+    query: parsed.data.query,
+    mode,
+    maxSubAgents: parsed.data.maxSubAgents,
+  });
+
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
+      const writes: Promise<void>[] = [];
+
       const emit = (event: ResearchStreamEvent) => {
         controller.enqueue(
           encoder.encode(`data: ${JSON.stringify(event)}\n\n`),
         );
+        writes.push(
+          persistCheckpoint(runId, event).catch((err) => {
+            console.error("[checkpoint] failed to persist event:", err);
+          }),
+        );
       };
 
+      emit({
+        type: "run_created",
+        runId,
+        mode,
+        timestamp: new Date().toISOString(),
+      });
+
       try {
-        if (hasLiveKeys()) {
+        if (mode === "live") {
           await runDeepResearchWithEvents(
             parsed.data.query,
             parsed.data.maxSubAgents,
@@ -232,6 +334,7 @@ export async function POST(request: NextRequest) {
           timestamp: new Date().toISOString(),
         });
       } finally {
+        await Promise.allSettled(writes);
         controller.close();
       }
     },

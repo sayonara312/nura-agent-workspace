@@ -80,6 +80,7 @@ export type CritiqueResult = z.infer<typeof critiqueResultSchema>;
 export type ResearchReport = z.infer<typeof researchReportSchema>;
 
 export type ResearchStreamEvent =
+  | { type: "run_created"; runId: string; mode: "live" | "demo"; timestamp: string }
   | { type: "status"; step: string; message: string; timestamp: string }
   | { type: "plan"; data: ResearchPlan; timestamp: string }
   | { type: "researcher_start"; subQueryId: string; question: string; timestamp: string }

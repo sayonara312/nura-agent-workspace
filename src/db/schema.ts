@@ -1,0 +1,68 @@
+import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+/**
+ * 1) research_runs: The master state record for one Deep Research execution.
+ * Stores lifecycle status + JSON snapshots at each major checkpoint so a run
+ * can be inspected, audited, or resumed after a failure.
+ */
+export const researchRuns = sqliteTable("research_runs", {
+  id: text("id").primaryKey(),
+  query: text("query").notNull(),
+  mode: text("mode").$type<"live" | "demo">().notNull(),
+  status: text("status")
+    .$type<
+      | "planning"
+      | "researching"
+      | "critiquing"
+      | "synthesizing"
+      | "completed"
+      | "failed"
+    >()
+    .notNull(),
+  maxSubAgents: integer("max_sub_agents").notNull(),
+  planJson: text("plan_json"),
+  critiqueJson: text("critique_json"),
+  reportJson: text("report_json"),
+  errorMessage: text("error_message"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * 2) research_steps: Granular append-only checkpoint/audit log for every phase
+ * and every parallel sub-researcher execution.
+ */
+export const researchSteps = sqliteTable("research_steps", {
+  id: text("id").primaryKey(),
+  runId: text("run_id")
+    .notNull()
+    .references(() => researchRuns.id, { onDelete: "cascade" }),
+  stepName: text("step_name")
+    .$type<"plan" | "researcher" | "critique" | "synthesize">()
+    .notNull(),
+  subQueryId: text("sub_query_id"),
+  status: text("status").$type<"running" | "done" | "failed">().notNull(),
+  payloadJson: text("payload_json"),
+  createdAt: text("created_at").notNull(),
+});
+
+/**
+ * 3) research_citations: Normalized evidence table.
+ * Separating citations from the report blob lets you query, deduplicate,
+ * and verify sources across runs without scanning giant JSON documents.
+ */
+export const researchCitations = sqliteTable("research_citations", {
+  id: text("id").primaryKey(),
+  runId: text("run_id")
+    .notNull()
+    .references(() => researchRuns.id, { onDelete: "cascade" }),
+  citationId: text("citation_id").notNull(),
+  title: text("title").notNull(),
+  url: text("url").notNull(),
+  snippet: text("snippet").notNull(),
+  publishedDate: text("published_date"),
+});
+
+export type ResearchRunRow = typeof researchRuns.$inferSelect;
+export type ResearchStepRow = typeof researchSteps.$inferSelect;
+export type ResearchCitationRow = typeof researchCitations.$inferSelect;
