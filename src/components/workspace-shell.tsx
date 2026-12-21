@@ -7,6 +7,7 @@ import {
   Bot,
   CalendarClock,
   Cpu,
+  FileCheck2,
   Layers,
   MessageSquare,
   Plug,
@@ -20,6 +21,7 @@ const NAV_ITEMS = [
   { href: "/schedules", label: "Schedules", icon: CalendarClock },
   { href: "/models", label: "Models", icon: Cpu },
   { href: "/permissions", label: "Permissions", icon: Shield },
+  { href: "/governance", label: "Governance", icon: FileCheck2 },
   { href: "/lessons", label: "Lessons", icon: BookOpen },
 ];
 

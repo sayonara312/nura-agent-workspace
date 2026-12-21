@@ -1,10 +1,14 @@
+import { recordUsage } from "@/db/governance-repository";
 import {
   createAgentLesson,
   logResearchStep,
   saveRunCitations,
   updateRunCheckpoint,
 } from "@/db/repository";
+import { estimateTokens } from "@/mastra/context/assembler";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
+import { getAgentModel } from "@/mastra/models/config";
+import { estimateCostUsd } from "@/mastra/models/pricing";
 import { runDeepResearchWithEvents } from "@/mastra/workflows/deep-research";
 import type { ResearchStreamEvent } from "@/mastra/schemas/research";
 
@@ -81,6 +85,19 @@ async function persistEvent(runId: string, event: ResearchStreamEvent) {
         report: event.data,
       });
       const evalResult = evaluateReport(event.data);
+      const synthModel = getAgentModel("synthesizer");
+      const outTokens = estimateTokens(JSON.stringify(event.data));
+      const inTokens = estimateTokens(
+        event.data.citations.map((c) => c.snippet).join(" "),
+      );
+      await recordUsage({
+        runId,
+        agentRole: "synthesizer",
+        model: synthModel,
+        estimatedInputTokens: inTokens,
+        estimatedOutputTokens: outTokens,
+        estimatedCostUsd: estimateCostUsd(synthModel, inTokens, outTokens),
+      });
       await logResearchStep({
         runId,
         stepName: "synthesize",

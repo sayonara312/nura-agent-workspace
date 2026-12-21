@@ -18,6 +18,7 @@ export const researchRuns = sqliteTable("research_runs", {
       | "synthesizing"
       | "completed"
       | "failed"
+      | "cancelled"
     >()
     .notNull(),
   maxSubAgents: integer("max_sub_agents").notNull(),
@@ -168,6 +169,51 @@ export const messages = sqliteTable("messages", {
   createdAt: text("created_at").notNull(),
 });
 
+/**
+ * 10) approval_requests: Human-in-the-Loop gate for write/destructive actions
+ * (e.g. posting to Mattermost channels, commenting/merging GitLab MRs).
+ */
+export const approvalRequests = sqliteTable("approval_requests", {
+  id: text("id").primaryKey(),
+  runId: text("run_id"),
+  actionType: text("action_type").notNull(),
+  targetServer: text("target_server").notNull(),
+  summary: text("summary").notNull(),
+  payloadJson: text("payload_json").notNull(),
+  requestedByRole: text("requested_by_role").notNull(),
+  status: text("status").$type<"pending" | "approved" | "rejected">().notNull(),
+  decidedBy: text("decided_by"),
+  decidedAt: text("decided_at"),
+  createdAt: text("created_at").notNull(),
+});
+
+/**
+ * 11) audit_logs: Append-only immutable trail of security & config mutations.
+ */
+export const auditLogs = sqliteTable("audit_logs", {
+  id: text("id").primaryKey(),
+  actorRole: text("actor_role").notNull(),
+  action: text("action").notNull(),
+  targetType: text("target_type").notNull(),
+  targetId: text("target_id").notNull(),
+  detailJson: text("detail_json"),
+  createdAt: text("created_at").notNull(),
+});
+
+/**
+ * 12) usage_ledger: Token & USD cost accounting per run, agent role, and model.
+ */
+export const usageLedger = sqliteTable("usage_ledger", {
+  id: text("id").primaryKey(),
+  runId: text("run_id").notNull(),
+  agentRole: text("agent_role").notNull(),
+  model: text("model").notNull(),
+  estimatedInputTokens: integer("estimated_input_tokens").notNull(),
+  estimatedOutputTokens: integer("estimated_output_tokens").notNull(),
+  estimatedCostUsd: text("estimated_cost_usd").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;
@@ -177,3 +223,6 @@ export type AgentProfileRow = typeof agentProfiles.$inferSelect;
 export type SkillRow = typeof skills.$inferSelect;
 export type ThreadRow = typeof threads.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
+export type ApprovalRequestRow = typeof approvalRequests.$inferSelect;
+export type AuditLogRow = typeof auditLogs.$inferSelect;
+export type UsageLedgerRow = typeof usageLedger.$inferSelect;

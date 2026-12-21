@@ -153,6 +153,44 @@ export function ensureDbInitialized(): Promise<void> {
           FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE
         );
       `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS approval_requests (
+          id TEXT PRIMARY KEY NOT NULL,
+          run_id TEXT,
+          action_type TEXT NOT NULL,
+          target_server TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          requested_by_role TEXT NOT NULL,
+          status TEXT NOT NULL,
+          decided_by TEXT,
+          decided_at TEXT,
+          created_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS audit_logs (
+          id TEXT PRIMARY KEY NOT NULL,
+          actor_role TEXT NOT NULL,
+          action TEXT NOT NULL,
+          target_type TEXT NOT NULL,
+          target_id TEXT NOT NULL,
+          detail_json TEXT,
+          created_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS usage_ledger (
+          id TEXT PRIMARY KEY NOT NULL,
+          run_id TEXT NOT NULL,
+          agent_role TEXT NOT NULL,
+          model TEXT NOT NULL,
+          estimated_input_tokens INTEGER NOT NULL,
+          estimated_output_tokens INTEGER NOT NULL,
+          estimated_cost_usd TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
 
       const now = new Date().toISOString();
       const seedAgents = [

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
+import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
 import { setMcpServerEnabled } from "@/mastra/mcp/registry";
 
 const patchSchema = z.object({
@@ -28,6 +30,12 @@ export async function PATCH(
 
   try {
     const server = setMcpServerEnabled(id, parsed.data.enabled);
+    await appendAuditLog({
+      actorRole: resolveRoleFromHeaders(request.headers),
+      action: server.enabled ? "mcp.enabled" : "mcp.disabled",
+      targetType: "mcp_server",
+      targetId: id,
+    });
     return NextResponse.json({ server });
   } catch (err) {
     return NextResponse.json(

@@ -1,5 +1,6 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
+import { sanitizeUntrustedContent } from "../security/prompt-guard";
 
 const searchResultItemSchema = z.object({
   title: z.string(),
@@ -65,7 +66,7 @@ export const webSearchTool = createTool({
       results: (data.results ?? []).map((item) => ({
         title: item.title ?? item.url ?? "Untitled source",
         url: item.url ?? "",
-        snippet: (item.content ?? "").slice(0, 600),
+        snippet: sanitizeUntrustedContent((item.content ?? "").slice(0, 600)).sanitized,
         publishedDate: item.published_date,
       })),
     };

@@ -27,6 +27,12 @@ const ROLES: Array<{ key: keyof Routing; label: string }> = [
 export default function ModelsPage() {
   const [providers, setProviders] = useState<Provider[]>([]);
   const [routing, setRouting] = useState<Routing | null>(null);
+  const [usage, setUsage] = useState<{
+    totalInputTokens: number;
+    totalOutputTokens: number;
+    totalCostUsd: number;
+    totalEntries: number;
+  } | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -36,6 +42,19 @@ export default function ModelsPage() {
         setProviders(data.providers);
         setRouting(data.routing);
       });
+    fetch("/api/usage", { cache: "no-store" })
+      .then((r) => r.json())
+      .then(
+        (data: {
+          usage: {
+            totalInputTokens: number;
+            totalOutputTokens: number;
+            totalCostUsd: number;
+            totalEntries: number;
+          };
+        }) => setUsage(data.usage),
+      )
+      .catch(() => {});
   }, []);
 
   async function handleSave() {
@@ -68,6 +87,16 @@ export default function ModelsPage() {
             {saved ? "Saved" : "Save"}
           </button>
         </div>
+
+        {usage && (
+          <div className="mt-4 flex flex-wrap gap-6 rounded-lg border border-[#e6e8ec] bg-[#fafbfc] px-5 py-3 font-mono text-xs text-[#4a5056]">
+            <span>Runs logged: {usage.totalEntries}</span>
+            <span>
+              Tokens: {(usage.totalInputTokens + usage.totalOutputTokens).toLocaleString()}
+            </span>
+            <span>Est. Cost: ${usage.totalCostUsd.toFixed(4)}</span>
+          </div>
+        )}
 
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
           {providers.map((p) => (
