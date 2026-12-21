@@ -84,7 +84,28 @@ export const agentLessons = sqliteTable("agent_lessons", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/**
+ * 5) research_schedules: Recurring cron schedules bound to explicit timezone
+ * and RBAC role. `nextRunAt` + `lastRunAt` prevent double-firing on ticks.
+ */
+export const researchSchedules = sqliteTable("research_schedules", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  query: text("query").notNull(),
+  cronExpression: text("cron_expression").notNull(),
+  timeZone: text("time_zone").notNull(),
+  role: text("role").$type<"viewer" | "product" | "infra" | "admin">().notNull(),
+  maxSubAgents: integer("max_sub_agents").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull(),
+  lastRunAt: text("last_run_at"),
+  lastRunId: text("last_run_id"),
+  nextRunAt: text("next_run_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;
 export type AgentLessonRow = typeof agentLessons.$inferSelect;
+export type ResearchScheduleRow = typeof researchSchedules.$inferSelect;

@@ -84,6 +84,23 @@ export function ensureDbInitialized(): Promise<void> {
           updated_at TEXT NOT NULL
         );
       `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS research_schedules (
+          id TEXT PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          query TEXT NOT NULL,
+          cron_expression TEXT NOT NULL,
+          time_zone TEXT NOT NULL,
+          role TEXT NOT NULL,
+          max_sub_agents INTEGER NOT NULL,
+          enabled INTEGER NOT NULL,
+          last_run_at TEXT,
+          last_run_id TEXT,
+          next_run_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
     })();
   }
   return initPromise;

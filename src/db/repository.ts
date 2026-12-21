@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
-import { asc, desc, eq } from "drizzle-orm";
+import { Cron } from "croner";
+import { and, asc, desc, eq, lte } from "drizzle-orm";
+import type { AgentRole } from "@/mastra/auth/scopes";
 import type {
   Citation,
   CritiqueResult,
@@ -11,9 +13,11 @@ import {
   agentLessons,
   researchCitations,
   researchRuns,
+  researchSchedules,
   researchSteps,
   type AgentLessonRow,
   type ResearchRunRow,
+  type ResearchScheduleRow,
 } from "./schema";
 
 export type RunStatus = ResearchRunRow["status"];
@@ -328,5 +332,170 @@ export async function deleteAgentLesson(id: string): Promise<boolean> {
     .delete(agentLessons)
     .where(eq(agentLessons.id, id))
     .returning({ id: agentLessons.id });
+  return deleted.length > 0;
+}
+
+export function computeNextRunIso(
+  cronExpression: string,
+  timeZone: string,
+  fromDate: Date = new Date(),
+): string {
+  const job = new Cron(cronExpression, { timezone: timeZone });
+  const next = job.nextRun(fromDate);
+  if (!next) {
+    throw new Error(
+      `Invalid or unreachable cron expression: "${cronExpression}" (${timeZone})`,
+    );
+  }
+  return next.toISOString();
+}
+
+export async function createSchedule(input: {
+  name: string;
+  query: string;
+  cronExpression: string;
+  timeZone?: string;
+  role?: AgentRole;
+  maxSubAgents?: number;
+  enabled?: boolean;
+}): Promise<ResearchScheduleRow> {
+  await ensureDbInitialized();
+  const now = new Date();
+  const timeZone = input.timeZone?.trim() || "Asia/Ho_Chi_Minh";
+  const nextRunAt = computeNextRunIso(input.cronExpression, timeZone, now);
+
+  const row: ResearchScheduleRow = {
+    id: crypto.randomUUID(),
+    name: input.name.trim(),
+    query: input.query.trim(),
+    cronExpression: input.cronExpression.trim(),
+    timeZone,
+    role: input.role ?? "viewer",
+    maxSubAgents: input.maxSubAgents ?? 3,
+    enabled: input.enabled ?? true,
+    lastRunAt: null,
+    lastRunId: null,
+    nextRunAt,
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+  };
+
+  await db.insert(researchSchedules).values(row);
+  return row;
+}
+
+export async function listSchedules(): Promise<ResearchScheduleRow[]> {
+  await ensureDbInitialized();
+  return db
+    .select()
+    .from(researchSchedules)
+    .orderBy(desc(researchSchedules.createdAt));
+}
+
+export async function getScheduleById(
+  id: string,
+): Promise<ResearchScheduleRow | null> {
+  await ensureDbInitialized();
+  const [row] = await db
+    .select()
+    .from(researchSchedules)
+    .where(eq(researchSchedules.id, id))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function getDueSchedules(
+  nowIso: string = new Date().toISOString(),
+): Promise<ResearchScheduleRow[]> {
+  await ensureDbInitialized();
+  return db
+    .select()
+    .from(researchSchedules)
+    .where(
+      and(
+        eq(researchSchedules.enabled, true),
+        lte(researchSchedules.nextRunAt, nowIso),
+      ),
+    );
+}
+
+export async function updateSchedule(
+  id: string,
+  patch: {
+    enabled?: boolean;
+    name?: string;
+    query?: string;
+    cronExpression?: string;
+    timeZone?: string;
+    role?: AgentRole;
+    maxSubAgents?: number;
+  },
+): Promise<ResearchScheduleRow | null> {
+  await ensureDbInitialized();
+  const existing = await getScheduleById(id);
+  if (!existing) return null;
+
+  const cronExpression = patch.cronExpression ?? existing.cronExpression;
+  const timeZone = patch.timeZone ?? existing.timeZone;
+  const shouldRecompute =
+    patch.cronExpression !== undefined ||
+    patch.timeZone !== undefined ||
+    (patch.enabled === true && !existing.enabled);
+
+  const nextRunAt = shouldRecompute
+    ? computeNextRunIso(cronExpression, timeZone, new Date())
+    : existing.nextRunAt;
+
+  const [updated] = await db
+    .update(researchSchedules)
+    .set({
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.query !== undefined ? { query: patch.query.trim() } : {}),
+      cronExpression,
+      timeZone,
+      ...(patch.role !== undefined ? { role: patch.role } : {}),
+      ...(patch.maxSubAgents !== undefined
+        ? { maxSubAgents: patch.maxSubAgents }
+        : {}),
+      nextRunAt,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(researchSchedules.id, id))
+    .returning();
+
+  return updated ?? null;
+}
+
+export async function markScheduleTriggered(
+  schedule: ResearchScheduleRow,
+  runId: string,
+  triggeredAt: Date = new Date(),
+): Promise<ResearchScheduleRow | null> {
+  await ensureDbInitialized();
+  const nextRunAt = computeNextRunIso(
+    schedule.cronExpression,
+    schedule.timeZone,
+    triggeredAt,
+  );
+  const [updated] = await db
+    .update(researchSchedules)
+    .set({
+      lastRunAt: triggeredAt.toISOString(),
+      lastRunId: runId,
+      nextRunAt,
+      updatedAt: triggeredAt.toISOString(),
+    })
+    .where(eq(researchSchedules.id, schedule.id))
+    .returning();
+  return updated ?? null;
+}
+
+export async function deleteSchedule(id: string): Promise<boolean> {
+  await ensureDbInitialized();
+  const deleted = await db
+    .delete(researchSchedules)
+    .where(eq(researchSchedules.id, id))
+    .returning({ id: researchSchedules.id });
   return deleted.length > 0;
 }

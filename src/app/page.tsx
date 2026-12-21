@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
+  CalendarClock,
   CheckCircle2,
   Copy,
   FileText,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { LessonsDrawer } from "@/components/lessons-drawer";
 import { McpDrawer } from "@/components/mcp-drawer";
+import { SchedulesDrawer } from "@/components/schedules-drawer";
 import type {
   CritiqueResult,
   ResearchPlan,
@@ -158,6 +160,7 @@ export default function HomePage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [lessonsOpen, setLessonsOpen] = useState(false);
+  const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [historyRuns, setHistoryRuns] = useState<RunSummary[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
@@ -389,6 +392,15 @@ export default function HomePage() {
                 {reportMode === "live" ? "LIVE SOURCES" : "DEMO STREAM"}
               </span>
             )}
+            <button
+              id="open-schedules-btn"
+              type="button"
+              onClick={() => setSchedulesOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#dededa] bg-white px-3 py-1.5 text-xs font-medium text-[#14171a] transition-colors hover:bg-[#f0f0ec]"
+            >
+              <CalendarClock className="h-3.5 w-3.5 text-[#0f5c53]" />
+              Lịch chạy
+            </button>
             <button
               id="open-lessons-btn"
               type="button"
@@ -901,6 +913,14 @@ export default function HomePage() {
       )}
       <McpDrawer open={mcpOpen} onClose={() => setMcpOpen(false)} />
       <LessonsDrawer open={lessonsOpen} onClose={() => setLessonsOpen(false)} />
+      <SchedulesDrawer
+        open={schedulesOpen}
+        onClose={() => setSchedulesOpen(false)}
+        onRunTriggered={(runId) => {
+          setSchedulesOpen(false);
+          handleLoadRun(runId);
+        }}
+      />
     </div>
   );
 }
