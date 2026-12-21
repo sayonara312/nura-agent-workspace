@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { deleteResearchRun, getResearchRunById } from "@/db/repository";
+import { evaluateReport } from "@/mastra/evals/report-scorer";
 
 export async function GET(
   _req: Request,
@@ -10,7 +11,8 @@ export async function GET(
   if (!run) {
     return NextResponse.json({ error: "Run not found" }, { status: 404 });
   }
-  return NextResponse.json({ run });
+  const evalResult = run.report ? evaluateReport(run.report) : null;
+  return NextResponse.json({ run: { ...run, eval: evalResult } });
 }
 
 export async function DELETE(

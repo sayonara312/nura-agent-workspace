@@ -23,6 +23,7 @@ import type {
   ResearchPlan,
   ResearchReport,
 } from "@/mastra/schemas/research";
+import type { ReportEvalResult } from "@/mastra/evals/report-scorer";
 
 type RunDetailPayload = {
   id: string;
@@ -32,6 +33,7 @@ type RunDetailPayload = {
   plan: ResearchPlan | null;
   critique: CritiqueResult | null;
   report: ResearchReport | null;
+  eval?: ReportEvalResult | null;
   errorMessage: string | null;
   steps: Array<{
     stepName: string;
@@ -146,6 +148,7 @@ export default function HomePage() {
   const [researchers, setResearchers] = useState<Record<string, ResearcherState>>({});
   const [critique, setCritique] = useState<CritiqueResult | null>(null);
   const [report, setReport] = useState<ResearchReport | null>(null);
+  const [evalResult, setEvalResult] = useState<ReportEvalResult | null>(null);
   const [reportMode, setReportMode] = useState<"live" | "demo" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -173,6 +176,7 @@ export default function HomePage() {
     setPlan(run.plan);
     setCritique(run.critique);
     setReport(run.report);
+    setEvalResult(run.eval ?? null);
     setError(run.errorMessage);
     setActiveStep(run.status === "completed" ? "done" : run.status);
     setStatusMessage(STATUS_LABELS[run.status] ?? `Status: ${run.status}`);
@@ -288,6 +292,7 @@ export default function HomePage() {
     setResearchers({});
     setCritique(null);
     setReport(null);
+    setEvalResult(null);
     setReportMode(null);
     setError(null);
     setHighlightedCitation(null);
@@ -599,6 +604,51 @@ export default function HomePage() {
                       ))}
                     </ul>
                   )}
+                </div>
+              )}
+
+              {evalResult && (
+                <div className="rounded-xl border border-[#dededa] bg-white p-4">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold text-[#14171a]">
+                      Eval Scorecard
+                    </div>
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                        evalResult.verdict === "pass"
+                          ? "bg-[#e6f2ef] text-[#0f5c53]"
+                          : evalResult.verdict === "warn"
+                            ? "bg-[#fbf4e4] text-[#7a5c1d]"
+                            : "bg-[#fdf4f4] text-[#8a2b2b]"
+                      }`}
+                    >
+                      {evalResult.verdict} · {evalResult.overallScore}
+                    </span>
+                  </div>
+                  <div className="mt-3 space-y-2">
+                    {evalResult.metrics.map((m) => (
+                      <div key={m.id}>
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-[#4a5056]">{m.label}</span>
+                          <span className="font-mono text-[10px] font-medium text-[#14171a]">
+                            {m.score}%
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#efefe9]">
+                          <div
+                            className={`h-full rounded-full ${
+                              m.status === "pass"
+                                ? "bg-[#0f5c53]"
+                                : m.status === "warn"
+                                  ? "bg-[#c69026]"
+                                  : "bg-[#b93838]"
+                            }`}
+                            style={{ width: `${m.score}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </aside>
