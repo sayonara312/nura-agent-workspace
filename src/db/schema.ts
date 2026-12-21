@@ -11,6 +11,7 @@ export const researchRuns = sqliteTable("research_runs", {
   mode: text("mode").$type<"live" | "demo">().notNull(),
   status: text("status")
     .$type<
+      | "queued"
       | "planning"
       | "researching"
       | "critiquing"

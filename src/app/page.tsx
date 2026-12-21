@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -20,8 +20,42 @@ import type {
   CritiqueResult,
   ResearchPlan,
   ResearchReport,
-  ResearchStreamEvent,
 } from "@/mastra/schemas/research";
+
+type RunDetailPayload = {
+  id: string;
+  query: string;
+  mode: "live" | "demo";
+  status: string;
+  plan: ResearchPlan | null;
+  critique: CritiqueResult | null;
+  report: ResearchReport | null;
+  errorMessage: string | null;
+  steps: Array<{
+    stepName: string;
+    subQueryId: string | null;
+    status: "running" | "done" | "failed";
+    payload: Record<string, unknown> | null;
+  }>;
+};
+
+const ACTIVE_STATUSES = new Set([
+  "queued",
+  "planning",
+  "researching",
+  "critiquing",
+  "synthesizing",
+]);
+
+const STATUS_LABELS: Record<string, string> = {
+  queued: "Đã xếp hàng chờ background worker…",
+  planning: "Lead Orchestrator đang phân rã câu hỏi…",
+  researching: "Các Sub-Researcher đang tìm kiếm song song…",
+  critiquing: "Critic Agent đang kiểm tra độ phủ & trích dẫn…",
+  synthesizing: "Synthesizer Agent đang tổng hợp báo cáo…",
+  completed: "Hoàn tất tổng hợp báo cáo.",
+  failed: "Phiên nghiên cứu gặp lỗi.",
+};
 
 type RunSummary = {
   id: string;
@@ -118,51 +152,18 @@ export default function HomePage() {
   const [historyRuns, setHistoryRuns] = useState<RunSummary[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
-  const abortRef = useRef<AbortController | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const researcherList = useMemo(() => Object.values(researchers), [researchers]);
 
-  async function fetchHistory() {
-    setHistoryLoading(true);
-    try {
-      const res = await fetch("/api/runs");
-      if (res.ok) {
-        const data = (await res.json()) as { runs: RunSummary[] };
-        setHistoryRuns(data.runs);
-      }
-    } finally {
-      setHistoryLoading(false);
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
     }
-  }
+  }, []);
 
-  async function handleOpenHistory() {
-    setHistoryOpen(true);
-    await fetchHistory();
-  }
-
-  async function handleLoadRun(runId: string) {
-    const res = await fetch(`/api/runs/${runId}`);
-    if (!res.ok) return;
-    const { run } = (await res.json()) as {
-      run: {
-        id: string;
-        query: string;
-        mode: "live" | "demo";
-        status: string;
-        plan: ResearchPlan | null;
-        critique: CritiqueResult | null;
-        report: ResearchReport | null;
-        errorMessage: string | null;
-        steps: Array<{
-          stepName: string;
-          subQueryId: string | null;
-          status: "running" | "done" | "failed";
-          payload: Record<string, unknown> | null;
-        }>;
-      };
-    };
-
-    resetRun();
+  const applyRunSnapshot = useCallback((run: RunDetailPayload) => {
     setQuery(run.query);
     setCurrentRunId(run.id);
     setReportMode(run.mode);
@@ -171,7 +172,7 @@ export default function HomePage() {
     setReport(run.report);
     setError(run.errorMessage);
     setActiveStep(run.status === "completed" ? "done" : run.status);
-    setStatusMessage(`Đã nạp từ database (status: ${run.status}).`);
+    setStatusMessage(STATUS_LABELS[run.status] ?? `Status: ${run.status}`);
 
     const restored: Record<string, ResearcherState> = {};
     for (const s of run.steps) {
@@ -195,7 +196,71 @@ export default function HomePage() {
       }
     }
     setResearchers(restored);
+  }, []);
+
+  const pollRun = useCallback(
+    async (runId: string) => {
+      stopPolling();
+      setIsRunning(true);
+
+      const tick = async () => {
+        try {
+          const res = await fetch(`/api/runs/${runId}`, { cache: "no-store" });
+          if (!res.ok) {
+            throw new Error(`Failed to fetch run status (${res.status})`);
+          }
+          const { run } = (await res.json()) as { run: RunDetailPayload };
+          applyRunSnapshot(run);
+
+          if (ACTIVE_STATUSES.has(run.status)) {
+            pollTimerRef.current = setTimeout(tick, 800);
+          } else {
+            setIsRunning(false);
+            pollTimerRef.current = null;
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Đã xảy ra lỗi kết nối.");
+          setIsRunning(false);
+          pollTimerRef.current = null;
+        }
+      };
+
+      await tick();
+    },
+    [applyRunSnapshot, stopPolling],
+  );
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const runParam = params.get("run");
+    if (runParam) {
+      pollRun(runParam);
+    }
+    return () => stopPolling();
+  }, [pollRun, stopPolling]);
+
+  async function fetchHistory() {
+    setHistoryLoading(true);
+    try {
+      const res = await fetch("/api/runs", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as { runs: RunSummary[] };
+        setHistoryRuns(data.runs);
+      }
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function handleOpenHistory() {
+    setHistoryOpen(true);
+    await fetchHistory();
+  }
+
+  async function handleLoadRun(runId: string) {
     setHistoryOpen(false);
+    window.history.replaceState(null, "", `?run=${runId}`);
+    await pollRun(runId);
   }
 
   async function handleDeleteRun(runId: string) {
@@ -203,12 +268,17 @@ export default function HomePage() {
     if (res.ok) {
       setHistoryRuns((prev) => prev.filter((r) => r.id !== runId));
       if (currentRunId === runId) {
+        stopPolling();
+        setIsRunning(false);
+        setCurrentRunId(null);
+        window.history.replaceState(null, "", window.location.pathname);
         resetRun();
       }
     }
   }
 
   function resetRun() {
+    stopPolling();
     setStatusMessage("");
     setActiveStep(null);
     setPlan(null);
@@ -221,10 +291,11 @@ export default function HomePage() {
   }
 
   function handleStop() {
-    abortRef.current?.abort();
-    abortRef.current = null;
+    stopPolling();
     setIsRunning(false);
-    setStatusMessage("Đã dừng phiên nghiên cứu.");
+    setStatusMessage(
+      "Đã tạm ngừng theo dõi trên trình duyệt (job nền vẫn tiếp tục chạy và lưu vào DB).",
+    );
   }
 
   async function handleStartResearch(e?: React.FormEvent, presetQuery?: string) {
@@ -235,92 +306,32 @@ export default function HomePage() {
     if (presetQuery) setQuery(presetQuery);
     resetRun();
     setIsRunning(true);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
+    setStatusMessage(STATUS_LABELS.queued);
 
     try {
       const response = await fetch("/api/research", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: targetQuery, maxSubAgents }),
-        signal: controller.signal,
       });
 
-      if (!response.ok || !response.body) {
+      if (!response.ok) {
         const text = await response.text();
         throw new Error(text || `Request failed (${response.status})`);
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
+      const payload = (await response.json()) as {
+        runId: string;
+        mode: "live" | "demo";
+      };
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() ?? "";
-
-        for (const frame of frames) {
-          const line = frame
-            .split("\n")
-            .find((l) => l.startsWith("data: "));
-          if (!line) continue;
-
-          const event = JSON.parse(line.slice(6)) as ResearchStreamEvent;
-
-          if (event.type === "run_created") {
-            setCurrentRunId(event.runId);
-            setReportMode(event.mode);
-          } else if (event.type === "status") {
-            setActiveStep(event.step);
-            setStatusMessage(event.message);
-          } else if (event.type === "plan") {
-            setPlan(event.data);
-          } else if (event.type === "researcher_start") {
-            setResearchers((prev) => ({
-              ...prev,
-              [event.subQueryId]: {
-                subQueryId: event.subQueryId,
-                question: event.question,
-                status: "running",
-              },
-            }));
-          } else if (event.type === "researcher_done") {
-            setResearchers((prev) => ({
-              ...prev,
-              [event.subQueryId]: {
-                ...prev[event.subQueryId],
-                subQueryId: event.subQueryId,
-                question: prev[event.subQueryId]?.question ?? event.subQueryId,
-                status: "done",
-                summary: event.summary,
-                findingsCount: event.findingsCount,
-                citationsCount: event.citationsCount,
-              },
-            }));
-          } else if (event.type === "critique") {
-            setCritique(event.data);
-          } else if (event.type === "report") {
-            setReport(event.data);
-            setReportMode(event.mode);
-            setActiveStep("done");
-            setStatusMessage("Hoàn tất tổng hợp báo cáo.");
-          } else if (event.type === "error") {
-            setError(event.message);
-          }
-        }
-      }
+      setCurrentRunId(payload.runId);
+      setReportMode(payload.mode);
+      window.history.replaceState(null, "", `?run=${payload.runId}`);
+      await pollRun(payload.runId);
     } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        setError(err instanceof Error ? err.message : "Đã xảy ra lỗi kết nối.");
-      }
-    } finally {
+      setError(err instanceof Error ? err.message : "Đã xảy ra lỗi kết nối.");
       setIsRunning(false);
-      abortRef.current = null;
     }
   }
 

@@ -66,7 +66,7 @@ export async function createResearchRun(input: {
     id,
     query: input.query,
     mode: input.mode,
-    status: "planning",
+    status: "queued",
     maxSubAgents: input.maxSubAgents,
     createdAt: now,
     updatedAt: now,
