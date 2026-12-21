@@ -43,3 +43,6 @@ next-env.d.ts
 
 # local sqlite / libsql database
 /data/*.db*
+
+# local multi-instance MCP config (copy from mcp.servers.example.json)
+/mcp.servers.json

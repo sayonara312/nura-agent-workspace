@@ -1,0 +1,50 @@
+{
+  "servers": {
+    "mattermost_local_1": {
+      "label": "Mattermost Server 1 (Internal HQ)",
+      "platform": "mattermost",
+      "enabled": false,
+      "transport": "http",
+      "url": "http://mattermost-mcp-1.internal:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MM_SERVER_1_TOKEN}"
+      },
+      "description": "Channels, threads, and pinned specs on Mattermost Server 1."
+    },
+    "mattermost_local_2": {
+      "label": "Mattermost Server 2 (Engineering Ops)",
+      "platform": "mattermost",
+      "enabled": false,
+      "transport": "http",
+      "url": "http://mattermost-mcp-2.internal:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MM_SERVER_2_TOKEN}"
+      },
+      "description": "Incident threads, release notes, and ops logs on Mattermost Server 2."
+    },
+    "gitlab_local_1": {
+      "label": "GitLab Local 1 (Core Product)",
+      "platform": "gitlab",
+      "enabled": false,
+      "transport": "http",
+      "url": "http://gitlab-mcp-1.internal:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer ${GITLAB_LOCAL_1_TOKEN}"
+      },
+      "description": "Repositories, MRs, issues, and wiki on GitLab Local 1."
+    },
+    "gitlab_local_2": {
+      "label": "GitLab Local 2 (Infra & Platform)",
+      "platform": "gitlab",
+      "enabled": false,
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-gitlab"],
+      "env": {
+        "GITLAB_API_URL": "${GITLAB_LOCAL_2_API_URL}",
+        "GITLAB_PERSONAL_ACCESS_TOKEN": "${GITLAB_LOCAL_2_TOKEN}"
+      },
+      "description": "Infra repos and CI pipelines on GitLab Local 2."
+    }
+  }
+}

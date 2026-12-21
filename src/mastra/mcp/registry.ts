@@ -1,0 +1,233 @@
+import fs from "node:fs";
+import path from "node:path";
+import { MCPClient } from "@mastra/mcp";
+import type { ToolsInput } from "@mastra/core/agent";
+import { z } from "zod";
+
+const baseServerSchema = z.object({
+  label: z.string(),
+  platform: z.enum(["mattermost", "gitlab", "github", "notion", "custom"]),
+  enabled: z.boolean().default(false),
+  description: z.string().optional(),
+});
+
+const httpServerSchema = baseServerSchema.extend({
+  transport: z.literal("http"),
+  url: z.string().url(),
+  headers: z.record(z.string(), z.string()).optional(),
+});
+
+const stdioServerSchema = baseServerSchema.extend({
+  transport: z.literal("stdio"),
+  command: z.string(),
+  args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).optional(),
+});
+
+const mcpConfigSchema = z.object({
+  servers: z.record(
+    z.string().regex(/^[a-z0-9_]+$/i, "Server ID must be alphanumeric/underscore"),
+    z.discriminatedUnion("transport", [httpServerSchema, stdioServerSchema]),
+  ),
+});
+
+export type McpServerEntry = z.infer<typeof httpServerSchema> | z.infer<typeof stdioServerSchema>;
+
+export interface McpServerSummary {
+  id: string;
+  label: string;
+  platform: McpServerEntry["platform"];
+  transport: McpServerEntry["transport"];
+  enabled: boolean;
+  description?: string;
+  missingEnvVars: string[];
+}
+
+const ENV_PLACEHOLDER = /\$\{([A-Z0-9_]+)\}/gi;
+
+function interpolateEnv(value: string, missing: Set<string>): string {
+  return value.replace(ENV_PLACEHOLDER, (_, varName: string) => {
+    const resolved = process.env[varName];
+    if (!resolved) {
+      missing.add(varName);
+      return "";
+    }
+    return resolved;
+  });
+}
+
+function collectMissingEnvVars(entry: McpServerEntry): string[] {
+  const missing = new Set<string>();
+  if (entry.transport === "http") {
+    interpolateEnv(entry.url, missing);
+    for (const v of Object.values(entry.headers ?? {})) {
+      interpolateEnv(v, missing);
+    }
+  } else {
+    for (const v of Object.values(entry.env ?? {})) {
+      interpolateEnv(v, missing);
+    }
+  }
+  return Array.from(missing);
+}
+
+/**
+ * Reads MCP registry config from `MCP_CONFIG_PATH` (defaults to `./mcp.servers.json`).
+ * Falls back to `mcp.servers.example.json` in read-only inspection mode if absent.
+ */
+export function loadMcpRegistryConfig(): {
+  sourcePath: string | null;
+  servers: Record<string, McpServerEntry>;
+} {
+  const explicitPath = process.env.MCP_CONFIG_PATH;
+  const localPath = path.resolve(/*turbopackIgnore: true*/ process.cwd(), explicitPath ?? "mcp.servers.json");
+  const examplePath = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "mcp.servers.example.json");
+
+  const chosen = fs.existsSync(localPath)
+    ? localPath
+    : fs.existsSync(examplePath)
+      ? examplePath
+      : null;
+
+  if (!chosen) {
+    return { sourcePath: null, servers: {} };
+  }
+
+  const raw = JSON.parse(fs.readFileSync(chosen, "utf8")) as unknown;
+  const parsed = mcpConfigSchema.parse(raw);
+  return { sourcePath: path.basename(chosen), servers: parsed.servers };
+}
+
+/**
+ * Safe summary for UI/API inspection — never leaks tokens, headers, or secret URLs.
+ */
+export function listMcpServerSummaries(): {
+  sourcePath: string | null;
+  servers: McpServerSummary[];
+} {
+  const { sourcePath, servers } = loadMcpRegistryConfig();
+  const summaries: McpServerSummary[] = Object.entries(servers).map(([id, entry]) => ({
+    id,
+    label: entry.label,
+    platform: entry.platform,
+    transport: entry.transport,
+    enabled: entry.enabled,
+    description: entry.description,
+    missingEnvVars: collectMissingEnvVars(entry),
+  }));
+
+  return { sourcePath, servers: summaries };
+}
+
+/**
+ * Creates a Mastra MCPClient containing only enabled servers whose env vars resolve.
+ * Each tool returned by `listTools()` is automatically namespaced `<serverId>_<toolName>`,
+ * preventing collisions across `mattermost_local_1`, `mattermost_local_2`, `gitlab_local_1`, etc.
+ */
+export function createActiveMcpClient(filterIds?: string[]): {
+  client: MCPClient | null;
+  activeIds: string[];
+  skipped: Array<{ id: string; reason: string }>;
+} {
+  const { servers } = loadMcpRegistryConfig();
+  const allowSet = filterIds ? new Set(filterIds) : null;
+  const clientServers: Record<
+    string,
+    { url: URL; requestInit?: RequestInit } | { command: string; args: string[]; env?: Record<string, string> }
+  > = {};
+  const activeIds: string[] = [];
+  const skipped: Array<{ id: string; reason: string }> = [];
+
+  for (const [id, entry] of Object.entries(servers)) {
+    if (allowSet && !allowSet.has(id)) continue;
+    if (!entry.enabled) {
+      skipped.push({ id, reason: "disabled" });
+      continue;
+    }
+
+    const missing = new Set<string>();
+
+    if (entry.transport === "http") {
+      const resolvedUrl = interpolateEnv(entry.url, missing);
+      const resolvedHeaders: Record<string, string> = {};
+      for (const [k, v] of Object.entries(entry.headers ?? {})) {
+        resolvedHeaders[k] = interpolateEnv(v, missing);
+      }
+      if (missing.size > 0) {
+        skipped.push({
+          id,
+          reason: `missing env vars: ${Array.from(missing).join(", ")}`,
+        });
+        continue;
+      }
+      clientServers[id] = {
+        url: new URL(resolvedUrl),
+        requestInit:
+          Object.keys(resolvedHeaders).length > 0
+            ? { headers: resolvedHeaders }
+            : undefined,
+      };
+    } else {
+      const resolvedEnv: Record<string, string> = {};
+      for (const [k, v] of Object.entries(entry.env ?? {})) {
+        resolvedEnv[k] = interpolateEnv(v, missing);
+      }
+      if (missing.size > 0) {
+        skipped.push({
+          id,
+          reason: `missing env vars: ${Array.from(missing).join(", ")}`,
+        });
+        continue;
+      }
+      clientServers[id] = {
+        command: entry.command,
+        args: entry.args,
+        env: resolvedEnv,
+      };
+    }
+
+    activeIds.push(id);
+  }
+
+  if (activeIds.length === 0) {
+    return { client: null, activeIds: [], skipped };
+  }
+
+  const client = new MCPClient({
+    id: `nura-mcp-${activeIds.sort().join("-")}`,
+    servers: clientServers,
+    timeout: 15_000,
+  });
+
+  return { client, activeIds, skipped };
+}
+
+/**
+ * Discovers tools across all active MCP servers with fault isolation.
+ * If one internal server is offline (e.g. VPN down), others still return cleanly.
+ */
+export async function discoverMcpTools(serverNames?: string[]): Promise<{
+  tools: ToolsInput;
+  activeIds: string[];
+  skipped: Array<{ id: string; reason: string }>;
+  errors: Record<string, string>;
+}> {
+  const { client, activeIds, skipped } = createActiveMcpClient(serverNames);
+  if (!client) {
+    return { tools: {}, activeIds: [], skipped, errors: {} };
+  }
+
+  try {
+    const tools = (await client.listTools()) as ToolsInput;
+    return { tools, activeIds, skipped, errors: {} };
+  } catch (err) {
+    return {
+      tools: {},
+      activeIds,
+      skipped,
+      errors: {
+        discovery: err instanceof Error ? err.message : "MCP discovery failed",
+      },
+    };
+  }
+}

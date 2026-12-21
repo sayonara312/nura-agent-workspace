@@ -1,4 +1,5 @@
 import { createStep, createWorkflow } from "@mastra/core/workflows";
+import type { ToolsInput } from "@mastra/core/agent";
 import { z } from "zod";
 import {
   criticAgent,
@@ -6,6 +7,7 @@ import {
   researcherAgent,
   synthesizerAgent,
 } from "../agents";
+import { discoverMcpTools } from "../mcp/registry";
 import {
   citationSchema,
   critiqueResultSchema,
@@ -88,17 +90,21 @@ function mergeCitations(
   return { citations, findings, summaries };
 }
 
-async function runSingleResearcher(subQuery: SubQuery) {
+async function runSingleResearcher(subQuery: SubQuery, mcpTools?: ToolsInput) {
+  const hasMcp = mcpTools && Object.keys(mcpTools).length > 0;
   const prompt = [
     `Assigned Sub-Query ID: ${subQuery.id}`,
     `Question: ${subQuery.question}`,
     `Suggested Search Queries: ${subQuery.searchQueries.join(" | ")}`,
     `Rationale: ${subQuery.rationale}`,
-    `Execute up to 3 focused searches and return distilled findings with verified URLs.`,
+    hasMcp
+      ? `Internal MCP tools available: ${Object.keys(mcpTools).join(", ")}. Use them when internal Mattermost/GitLab context is relevant.`
+      : `Execute up to 3 focused searches and return distilled findings with verified URLs.`,
   ].join("\n");
 
   const response = await researcherAgent.generate(prompt, {
     maxSteps: 6,
+    ...(hasMcp ? { toolsets: { mcp: mcpTools } } : {}),
     structuredOutput: {
       schema: researcherOutputSchema,
     },
@@ -307,10 +313,17 @@ export async function runDeepResearchWithEvents(
   };
   emit({ type: "plan", data: plan, timestamp: now() });
 
+  const mcpDiscovery = await discoverMcpTools();
+  const mcpTools = mcpDiscovery.tools;
+  const mcpNote =
+    mcpDiscovery.activeIds.length > 0
+      ? ` (+ MCP: ${mcpDiscovery.activeIds.join(", ")})`
+      : "";
+
   emit({
     type: "status",
     step: "research",
-    message: `Running ${plan.subQueries.length} isolated sub-researchers in parallel…`,
+    message: `Running ${plan.subQueries.length} isolated sub-researchers in parallel${mcpNote}…`,
     timestamp: now(),
   });
 
@@ -322,7 +335,7 @@ export async function runDeepResearchWithEvents(
         question: sq.question,
         timestamp: now(),
       });
-      const res = await runSingleResearcher(sq);
+      const res = await runSingleResearcher(sq, mcpTools);
       emit({
         type: "researcher_done",
         subQueryId: sq.id,
