@@ -8,6 +8,11 @@ import {
   synthesizerAgent,
 } from "../agents";
 import { getApprovedLessonsForContext } from "@/db/repository";
+import {
+  CONTEXT_BUDGETS,
+  assembleContextBlocks,
+  compactFindingsForBudget,
+} from "../context/assembler";
 import { discoverMcpTools } from "../mcp/registry";
 import {
   citationSchema,
@@ -301,17 +306,41 @@ export async function runDeepResearchWithEvents(
   });
 
   const approvedLessons = await getApprovedLessonsForContext(5).catch(() => []);
-  const lessonsBlock =
-    approvedLessons.length > 0
-      ? `\n\nApproved lessons from previous runs (follow strictly):\n${approvedLessons
-          .map((l, idx) => `${idx + 1}. [${l.domain}] ${l.lessonRule}`)
-          .join("\n")}`
-      : "";
-
-  const planRes = await orchestratorAgent.generate(
-    `Research topic: ${query}\nMaximum parallel sub-queries: ${maxSubAgents}${lessonsBlock}`,
-    { structuredOutput: { schema: researchPlanSchema } },
+  const orchestratorCtx = assembleContextBlocks(
+    [
+      {
+        id: "task",
+        label: "Research Request",
+        content: `Research topic: ${query}\nMaximum parallel sub-queries: ${maxSubAgents}`,
+        priority: 100,
+        required: true,
+      },
+      ...(approvedLessons.length > 0
+        ? [
+            {
+              id: "approved-lessons",
+              label: "Approved Lessons (follow strictly)",
+              content: approvedLessons
+                .map((l, idx) => `${idx + 1}. [${l.domain}] ${l.lessonRule}`)
+                .join("\n"),
+              priority: 80,
+            },
+          ]
+        : []),
+    ],
+    CONTEXT_BUDGETS.orchestrator,
   );
+
+  emit({
+    type: "status",
+    step: "plan",
+    message: `Lead Orchestrator planning (${orchestratorCtx.estimatedTokens}/${orchestratorCtx.maxTokens} tok, ${orchestratorCtx.utilizationPct}%)…`,
+    timestamp: now(),
+  });
+
+  const planRes = await orchestratorAgent.generate(orchestratorCtx.text, {
+    structuredOutput: { schema: researchPlanSchema },
+  });
 
   if (!planRes.object) {
     throw new Error("Orchestrator failed to generate a research plan.");
@@ -364,26 +393,40 @@ export async function runDeepResearchWithEvents(
 
   let store = mergeCitations(round1Results);
 
+  const criticFindings = compactFindingsForBudget(
+    store.findings,
+    Math.floor(CONTEXT_BUDGETS.critic * 0.75),
+  );
+  const criticCtx = assembleContextBlocks(
+    [
+      {
+        id: "objective",
+        label: "Objective & Scope",
+        content: `Objective: ${plan.objective}\nScope: ${plan.scope}\nTotal citations: ${store.citations.length}`,
+        priority: 100,
+        required: true,
+      },
+      {
+        id: "findings",
+        label: `Collected Findings (compacted: ${criticFindings.compactedCount}, dropped: ${criticFindings.droppedCount})`,
+        content: JSON.stringify(criticFindings.findings, null, 2),
+        priority: 90,
+        required: true,
+      },
+    ],
+    CONTEXT_BUDGETS.critic,
+  );
+
   emit({
     type: "status",
     step: "critique",
-    message: "Critic Agent is auditing findings for gaps and citation accuracy…",
+    message: `Critic Agent auditing findings (${criticCtx.estimatedTokens}/${criticCtx.maxTokens} tok, ${criticCtx.utilizationPct}%)…`,
     timestamp: now(),
   });
 
-  const critiqueRes = await criticAgent.generate(
-    JSON.stringify(
-      {
-        objective: plan.objective,
-        scope: plan.scope,
-        findings: store.findings,
-        citationsCount: store.citations.length,
-      },
-      null,
-      2,
-    ),
-    { structuredOutput: { schema: critiqueResultSchema } },
-  );
+  const critiqueRes = await criticAgent.generate(criticCtx.text, {
+    structuredOutput: { schema: critiqueResultSchema },
+  });
 
   if (critiqueRes.object) {
     emit({
@@ -413,7 +456,7 @@ export async function runDeepResearchWithEvents(
             question: sq.question,
             timestamp: now(),
           });
-          const res = await runSingleResearcher(sq);
+          const res = await runSingleResearcher(sq, mcpTools);
           emit({
             type: "researcher_done",
             subQueryId: sq.id,
@@ -430,32 +473,64 @@ export async function runDeepResearchWithEvents(
     }
   }
 
+  const synthFindings = compactFindingsForBudget(
+    store.findings,
+    Math.floor(CONTEXT_BUDGETS.synthesizer * 0.55),
+  );
+  const synthCtx = assembleContextBlocks(
+    [
+      {
+        id: "objective",
+        label: "Report Objective",
+        content: `Original Query: ${query}\nObjective: ${plan.objective}`,
+        priority: 100,
+        required: true,
+      },
+      {
+        id: "citations",
+        label: "Verified Citations Store (cite ONLY these IDs)",
+        content: JSON.stringify(store.citations, null, 2),
+        priority: 95,
+        required: true,
+      },
+      {
+        id: "findings",
+        label: `Distilled Findings (compacted: ${synthFindings.compactedCount}, dropped: ${synthFindings.droppedCount})`,
+        content: JSON.stringify(synthFindings.findings, null, 2),
+        priority: 90,
+        required: true,
+      },
+      ...(critiqueRes.object
+        ? [
+            {
+              id: "critique-notes",
+              label: "Critic Notes",
+              content: JSON.stringify(
+                {
+                  strengths: critiqueRes.object.strengths,
+                  gaps: critiqueRes.object.gaps,
+                },
+                null,
+                2,
+              ),
+              priority: 60,
+            },
+          ]
+        : []),
+    ],
+    CONTEXT_BUDGETS.synthesizer,
+  );
+
   emit({
     type: "status",
     step: "synthesize",
-    message: "Synthesizer Agent is compiling the cited report…",
+    message: `Synthesizer compiling report (${synthCtx.estimatedTokens}/${synthCtx.maxTokens} tok, ${synthCtx.utilizationPct}%)…`,
     timestamp: now(),
   });
 
-  const reportRes = await synthesizerAgent.generate(
-    JSON.stringify(
-      {
-        originalQuery: query,
-        objective: plan.objective,
-        findings: store.findings,
-        citations: store.citations,
-        critiqueNotes: critiqueRes.object
-          ? {
-              strengths: critiqueRes.object.strengths,
-              gaps: critiqueRes.object.gaps,
-            }
-          : null,
-      },
-      null,
-      2,
-    ),
-    { structuredOutput: { schema: researchReportSchema } },
-  );
+  const reportRes = await synthesizerAgent.generate(synthCtx.text, {
+    structuredOutput: { schema: researchReportSchema },
+  });
 
   if (!reportRes.object) {
     throw new Error("Synthesizer failed to produce a research report.");
