@@ -1,15 +1,11 @@
 import { Agent } from "@mastra/core/agent";
+import { getAgentModel } from "../models/config";
 import { webScrapeTool, webSearchTool } from "../tools/web-search";
 
 /**
- * Model routing defaults follow Mastra 1.91 provider/model format.
- * Override any role via environment variables without changing code.
+ * Each agent resolves its model dynamically from `models.config.json` (or env defaults),
+ * so model routing updates from the UI take effect immediately without rebuilds.
  */
-const ORCHESTRATOR_MODEL = process.env.ORCHESTRATOR_MODEL ?? "openai/gpt-6.2-sol";
-const RESEARCHER_MODEL = process.env.RESEARCHER_MODEL ?? "google/gemini-3.8-flash";
-const CRITIC_MODEL = process.env.CRITIC_MODEL ?? "anthropic/claude-sonnet-5-5";
-const SYNTHESIZER_MODEL = process.env.SYNTHESIZER_MODEL ?? "anthropic/claude-sonnet-5-5";
-
 export const orchestratorAgent = new Agent({
   id: "research-orchestrator",
   name: "Lead Research Orchestrator",
@@ -22,7 +18,7 @@ Rules:
 - Scale the number of sub-questions to the complexity of the request (never exceed 5).
 - Preserve the user's language in objective, scope, and sub-questions.
 `,
-  model: ORCHESTRATOR_MODEL,
+  model: () => getAgentModel("orchestrator"),
 });
 
 export const researcherAgent = new Agent({
@@ -37,7 +33,7 @@ Rules:
 - Mark confidence honestly ("high", "medium", "low") based on source quality and corroboration.
 - Stop once you have solid coverage (budget: max 3 search queries).
 `,
-  model: RESEARCHER_MODEL,
+  model: () => getAgentModel("researcher"),
   tools: { webSearchTool, webScrapeTool },
 });
 
@@ -54,7 +50,7 @@ Check for:
 If critical gaps remain, return isSufficient: false and propose at most 2 targeted follow-up sub-queries.
 If evidence is solid, return isSufficient: true and followUpQueries: [].
 `,
-  model: CRITIC_MODEL,
+  model: () => getAgentModel("critic"),
 });
 
 export const synthesizerAgent = new Agent({
@@ -69,5 +65,5 @@ Rules:
 - Explicitly note limitations or conflicting evidence.
 - Write in the same language as the user's original query.
 `,
-  model: SYNTHESIZER_MODEL,
+  model: () => getAgentModel("synthesizer"),
 });

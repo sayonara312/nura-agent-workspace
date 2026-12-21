@@ -46,3 +46,6 @@ next-env.d.ts
 
 # local multi-instance MCP config (copy from mcp.servers.example.json)
 /mcp.servers.json
+
+# local model routing overrides
+/models.config.json

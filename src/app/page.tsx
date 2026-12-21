@@ -7,6 +7,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Copy,
+  Cpu,
   FileText,
   History,
   Layers,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import { LessonsDrawer } from "@/components/lessons-drawer";
 import { McpDrawer } from "@/components/mcp-drawer";
+import { ModelsDrawer } from "@/components/models-drawer";
 import { SchedulesDrawer } from "@/components/schedules-drawer";
 import type {
   CritiqueResult,
@@ -161,6 +163,7 @@ export default function HomePage() {
   const [mcpOpen, setMcpOpen] = useState(false);
   const [lessonsOpen, setLessonsOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
+  const [modelsOpen, setModelsOpen] = useState(false);
   const [historyRuns, setHistoryRuns] = useState<RunSummary[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
@@ -392,6 +395,15 @@ export default function HomePage() {
                 {reportMode === "live" ? "LIVE SOURCES" : "DEMO STREAM"}
               </span>
             )}
+            <button
+              id="open-models-btn"
+              type="button"
+              onClick={() => setModelsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#dededa] bg-white px-3 py-1.5 text-xs font-medium text-[#14171a] transition-colors hover:bg-[#f0f0ec]"
+            >
+              <Cpu className="h-3.5 w-3.5 text-[#0f5c53]" />
+              Models
+            </button>
             <button
               id="open-schedules-btn"
               type="button"
@@ -921,6 +933,7 @@ export default function HomePage() {
           handleLoadRun(runId);
         }}
       />
+      <ModelsDrawer open={modelsOpen} onClose={() => setModelsOpen(false)} />
     </div>
   );
 }
