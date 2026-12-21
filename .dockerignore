@@ -1,0 +1,10 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+data/*.db*
+mcp.servers.json
+README.md
+*.log
