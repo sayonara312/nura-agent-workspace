@@ -8,9 +8,11 @@ import type {
 } from "@/mastra/schemas/research";
 import { db, ensureDbInitialized } from "./index";
 import {
+  agentLessons,
   researchCitations,
   researchRuns,
   researchSteps,
+  type AgentLessonRow,
   type ResearchRunRow,
 } from "./schema";
 
@@ -238,5 +240,93 @@ export async function deleteResearchRun(runId: string): Promise<boolean> {
     .delete(researchRuns)
     .where(eq(researchRuns.id, runId))
     .returning({ id: researchRuns.id });
+  return deleted.length > 0;
+}
+
+export type LessonStatus = AgentLessonRow["status"];
+export type LessonKind = AgentLessonRow["kind"];
+
+export async function createAgentLesson(input: {
+  domain: string;
+  kind?: LessonKind;
+  title: string;
+  failurePattern: string;
+  lessonRule: string;
+  status?: LessonStatus;
+  sourceRunId?: string | null;
+}): Promise<AgentLessonRow> {
+  await ensureDbInitialized();
+  const now = new Date().toISOString();
+  const row: AgentLessonRow = {
+    id: crypto.randomUUID(),
+    domain: input.domain.trim() || "general",
+    kind: input.kind ?? "lesson",
+    title: input.title.trim(),
+    failurePattern: input.failurePattern.trim(),
+    lessonRule: input.lessonRule.trim(),
+    status: input.status ?? "draft",
+    sourceRunId: input.sourceRunId ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.insert(agentLessons).values(row);
+  return row;
+}
+
+export async function listAgentLessons(
+  status?: LessonStatus,
+  limit = 50,
+): Promise<AgentLessonRow[]> {
+  await ensureDbInitialized();
+  if (status) {
+    return db
+      .select()
+      .from(agentLessons)
+      .where(eq(agentLessons.status, status))
+      .orderBy(desc(agentLessons.updatedAt))
+      .limit(limit);
+  }
+  return db
+    .select()
+    .from(agentLessons)
+    .orderBy(desc(agentLessons.updatedAt))
+    .limit(limit);
+}
+
+/**
+ * Progressive Disclosure: returns ONLY human-approved lessons, capped at `limit`
+ * so context windows never bloat or suffer from poisoned drafts.
+ */
+export async function getApprovedLessonsForContext(
+  limit = 5,
+): Promise<AgentLessonRow[]> {
+  await ensureDbInitialized();
+  return db
+    .select()
+    .from(agentLessons)
+    .where(eq(agentLessons.status, "approved"))
+    .orderBy(desc(agentLessons.updatedAt))
+    .limit(limit);
+}
+
+export async function updateAgentLessonStatus(
+  id: string,
+  status: LessonStatus,
+): Promise<AgentLessonRow | null> {
+  await ensureDbInitialized();
+  const [updated] = await db
+    .update(agentLessons)
+    .set({ status, updatedAt: new Date().toISOString() })
+    .where(eq(agentLessons.id, id))
+    .returning();
+  return updated ?? null;
+}
+
+export async function deleteAgentLesson(id: string): Promise<boolean> {
+  await ensureDbInitialized();
+  const deleted = await db
+    .delete(agentLessons)
+    .where(eq(agentLessons.id, id))
+    .returning({ id: agentLessons.id });
   return deleted.length > 0;
 }

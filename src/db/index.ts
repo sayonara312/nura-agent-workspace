@@ -70,6 +70,20 @@ export function ensureDbInitialized(): Promise<void> {
           FOREIGN KEY (run_id) REFERENCES research_runs(id) ON DELETE CASCADE
         );
       `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS agent_lessons (
+          id TEXT PRIMARY KEY NOT NULL,
+          domain TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          title TEXT NOT NULL,
+          failure_pattern TEXT NOT NULL,
+          lesson_rule TEXT NOT NULL,
+          status TEXT NOT NULL,
+          source_run_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
     })();
   }
   return initPromise;

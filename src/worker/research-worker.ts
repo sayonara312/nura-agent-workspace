@@ -1,8 +1,10 @@
 import {
+  createAgentLesson,
   logResearchStep,
   saveRunCitations,
   updateRunCheckpoint,
 } from "@/db/repository";
+import { evaluateReport } from "@/mastra/evals/report-scorer";
 import { runDeepResearchWithEvents } from "@/mastra/workflows/deep-research";
 import type { ResearchStreamEvent } from "@/mastra/schemas/research";
 
@@ -70,12 +72,13 @@ async function persistEvent(runId: string, event: ResearchStreamEvent) {
         payload: event.data,
       });
       break;
-    case "report":
+    case "report": {
       await saveRunCitations(runId, event.data.citations);
       await updateRunCheckpoint(runId, {
         status: "completed",
         report: event.data,
       });
+      const evalResult = evaluateReport(event.data);
       await logResearchStep({
         runId,
         stepName: "synthesize",
@@ -83,9 +86,48 @@ async function persistEvent(runId: string, event: ResearchStreamEvent) {
         payload: {
           title: event.data.title,
           citationsCount: event.data.citations.length,
+          evalScore: evalResult.overallScore,
+          evalVerdict: evalResult.verdict,
         },
       });
+      if (evalResult.hallucinatedIds.length > 0) {
+        await createAgentLesson({
+          domain: "citation-integrity",
+          kind: "lesson",
+          title: `Tránh bịa mã trích dẫn (${evalResult.hallucinatedIds.join(", ")})`,
+          failurePattern: `Báo cáo chứa mã nguồn không tồn tại trong store: ${evalResult.hallucinatedIds.join(", ")}`,
+          lessonRule:
+            "Chỉ trích dẫn [C#] nằm chính xác trong danh sách citations được cung cấp; nếu thiếu bằng chứng hãy ghi rõ limitation.",
+          status: "draft",
+          sourceRunId: runId,
+        });
+      }
+      if (evalResult.uncitedSections.length > 0) {
+        await createAgentLesson({
+          domain: "citation-coverage",
+          kind: "skill_draft",
+          title: "Bổ sung trích dẫn cho mọi section phân tích",
+          failurePattern: `Các mục thiếu dẫn chứng: ${evalResult.uncitedSections.join(", ")}`,
+          lessonRule:
+            "Mỗi heading trong báo cáo cuối phải có ít nhất 1 mã [C#] đối chiếu trực tiếp với nguồn đã xác thực.",
+          status: "draft",
+          sourceRunId: runId,
+        });
+      }
+      if (evalResult.duplicateUrls.length > 0) {
+        await createAgentLesson({
+          domain: "url-hygiene",
+          kind: "lesson",
+          title: "Khử trùng URL nguồn trước khi tổng hợp",
+          failurePattern: `Phát hiện ${evalResult.duplicateUrls.length} URL trùng lặp trong danh sách nguồn.`,
+          lessonRule:
+            "Chuẩn hóa URL (bỏ trailing slash / query tracking) trước khi gộp citations từ các sub-researcher.",
+          status: "draft",
+          sourceRunId: runId,
+        });
+      }
       break;
+    }
     case "error":
       await updateRunCheckpoint(runId, {
         status: "failed",

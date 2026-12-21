@@ -64,6 +64,27 @@ export const researchCitations = sqliteTable("research_citations", {
   publishedDate: text("published_date"),
 });
 
+/**
+ * 4) agent_lessons: Controlled Self-Learning & Skill Distillation store.
+ * Every auto-distilled lesson starts as "draft". Only "approved" lessons
+ * are ever injected into future agent contexts (prevents silent drift).
+ */
+export const agentLessons = sqliteTable("agent_lessons", {
+  id: text("id").primaryKey(),
+  domain: text("domain").notNull(),
+  kind: text("kind").$type<"lesson" | "skill_draft">().notNull(),
+  title: text("title").notNull(),
+  failurePattern: text("failure_pattern").notNull(),
+  lessonRule: text("lesson_rule").notNull(),
+  status: text("status")
+    .$type<"draft" | "approved" | "rejected">()
+    .notNull(),
+  sourceRunId: text("source_run_id"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;
+export type AgentLessonRow = typeof agentLessons.$inferSelect;

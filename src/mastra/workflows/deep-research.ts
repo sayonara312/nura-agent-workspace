@@ -7,6 +7,7 @@ import {
   researcherAgent,
   synthesizerAgent,
 } from "../agents";
+import { getApprovedLessonsForContext } from "@/db/repository";
 import { discoverMcpTools } from "../mcp/registry";
 import {
   citationSchema,
@@ -298,8 +299,16 @@ export async function runDeepResearchWithEvents(
     timestamp: now(),
   });
 
+  const approvedLessons = await getApprovedLessonsForContext(5).catch(() => []);
+  const lessonsBlock =
+    approvedLessons.length > 0
+      ? `\n\nApproved lessons from previous runs (follow strictly):\n${approvedLessons
+          .map((l, idx) => `${idx + 1}. [${l.domain}] ${l.lessonRule}`)
+          .join("\n")}`
+      : "";
+
   const planRes = await orchestratorAgent.generate(
-    `Research topic: ${query}\nMaximum parallel sub-queries: ${maxSubAgents}`,
+    `Research topic: ${query}\nMaximum parallel sub-queries: ${maxSubAgents}${lessonsBlock}`,
     { structuredOutput: { schema: researchPlanSchema } },
   );
 
