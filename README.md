@@ -1,36 +1,78 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Nura Agent Workspace
 
-## Getting Started
+Multi-Agent **Deep Research** workspace built with **Next.js (App Router)**, **Mastra (`@mastra/core`)**, **TypeScript**, and **Zod**.
 
-First, run the development server:
+## Architecture
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Pattern: **Orchestrator-Workers (parallel, isolated context) + Evaluator-Optimizer (Critic Gate)**
+
+```text
+User Query
+   │
+   ▼
+Lead Orchestrator Agent (splits into 2–5 independent sub-queries)
+   │
+   ├──► Sub-Researcher 1 (isolated context + webSearchTool / webScrapeTool)
+   ├──► Sub-Researcher 2 (isolated context + webSearchTool / webScrapeTool)
+   └──► Sub-Researcher N (isolated context + webSearchTool / webScrapeTool)
+   │
+   ▼
+Shared Store (deduplicated citations C1..Cn + structured findings only)
+   │
+   ▼
+Critic / Fact-Checker Agent (checks gaps; max 1 follow-up round, max 2 queries)
+   │
+   ▼
+Synthesizer Agent (cited report, verified against real URLs in store)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Key Features
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **Context Isolation**: Each sub-researcher runs independently and returns compact Zod-validated JSON instead of raw scraped HTML.
+- **Citation Verification**: Citations are merged/deduplicated with global IDs (`C1`, `C2`, ...) and post-checked in code so unverified URLs cannot leak into the report.
+- **Model Routing via Env**: Assign strong reasoning models to Orchestrator/Synthesizer and fast, low-cost models to parallel Sub-Researchers.
+- **Live SSE Streaming UI**: Real-time pipeline progress, per-agent status cards, Critic score, clickable inline `[C1]` citations, and Markdown export.
+- **Zero-Key Demo Mode**: Runs an interactive simulated SSE stream out of the box when API keys are not yet set in `.env.local`.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Project Structure
 
-## Learn More
+```text
+src/
+├── app/
+│   ├── api/research/route.ts         # SSE streaming endpoint (live + demo fallback)
+│   ├── layout.tsx                    # Inter + JetBrains Mono layout
+│   ├── globals.css                   # Tailwind v4 styles
+│   └── page.tsx                      # Editorial Deep Research UI
+└── mastra/
+    ├── index.ts                      # Mastra registry (agents + workflow)
+    ├── schemas/research.ts           # Shared Zod schemas & stream events
+    ├── tools/web-search.ts           # Tavily search & Firecrawl/Jina scraper tools
+    ├── agents/index.ts               # Orchestrator, Researcher, Critic, Synthesizer
+    └── workflows/deep-research.ts    # Mastra createWorkflow + SSE runner
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Quick Start
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm install
+cp .env.example .env.local
+# Add your LLM provider key(s) + TAVILY_API_KEY (optional for demo mode)
+npm run dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Open `http://localhost:3000`.
 
-## Deploy on Vercel
+## Model Routing (`.env.local`)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```env
+OPENAI_API_KEY=...
+ANTHROPIC_API_KEY=...
+GOOGLE_API_KEY=...
+TAVILY_API_KEY=...
+FIRECRAWL_API_KEY=...
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+ORCHESTRATOR_MODEL=openai/gpt-6.2-sol
+RESEARCHER_MODEL=google/gemini-3.8-flash
+CRITIC_MODEL=anthropic/claude-sonnet-5-5
+SYNTHESIZER_MODEL=anthropic/claude-sonnet-5-5
+```
