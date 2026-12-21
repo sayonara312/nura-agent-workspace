@@ -1,0 +1,413 @@
+import crypto from "node:crypto";
+import { asc, desc, eq } from "drizzle-orm";
+import type { AgentRole } from "@/mastra/auth/scopes";
+import { db, ensureDbInitialized } from "./index";
+import {
+  agentProfiles,
+  messages,
+  skills,
+  threads,
+  type AgentProfileRow,
+  type MessageRow,
+  type SkillRow,
+  type ThreadRow,
+} from "./schema";
+
+export interface AgentProfileRecord {
+  id: string;
+  name: string;
+  description: string;
+  rolePrompt: string;
+  modelRole: AgentProfileRow["modelRole"];
+  tokenBudget: number;
+  allowedMcpServers: string[];
+  skillIds: string[];
+  promptVersion: number;
+  enabled: boolean;
+  isSystem: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SkillRecord {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  tags: string[];
+  version: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ThreadMessageRecord {
+  id: string;
+  threadId: string;
+  sender: MessageRow["sender"];
+  content: string;
+  runId: string | null;
+  meta: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+function parseArray(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function toAgentRecord(row: AgentProfileRow): AgentProfileRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    rolePrompt: row.rolePrompt,
+    modelRole: row.modelRole,
+    tokenBudget: row.tokenBudget,
+    allowedMcpServers: parseArray(row.allowedMcpServersJson),
+    skillIds: parseArray(row.skillIdsJson),
+    promptVersion: row.promptVersion,
+    enabled: row.enabled,
+    isSystem: row.isSystem,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toSkillRecord(row: SkillRow): SkillRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    instructions: row.instructions,
+    tags: parseArray(row.tagsJson),
+    version: row.version,
+    enabled: row.enabled,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toMessageRecord(row: MessageRow): ThreadMessageRecord {
+  let meta: Record<string, unknown> | null = null;
+  if (row.metaJson) {
+    try {
+      meta = JSON.parse(row.metaJson) as Record<string, unknown>;
+    } catch {
+      meta = null;
+    }
+  }
+  return {
+    id: row.id,
+    threadId: row.threadId,
+    sender: row.sender,
+    content: row.content,
+    runId: row.runId,
+    meta,
+    createdAt: row.createdAt,
+  };
+}
+
+function slugifyId(input: string): string {
+  return (
+    input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || crypto.randomUUID().slice(0, 8)
+  );
+}
+
+// === Agent Profiles ===
+
+export async function listAgentProfiles(): Promise<AgentProfileRecord[]> {
+  await ensureDbInitialized();
+  const rows = await db
+    .select()
+    .from(agentProfiles)
+    .orderBy(desc(agentProfiles.isSystem), asc(agentProfiles.name));
+  return rows.map(toAgentRecord);
+}
+
+export async function getAgentProfileById(
+  id: string,
+): Promise<AgentProfileRecord | null> {
+  await ensureDbInitialized();
+  const [row] = await db
+    .select()
+    .from(agentProfiles)
+    .where(eq(agentProfiles.id, id))
+    .limit(1);
+  return row ? toAgentRecord(row) : null;
+}
+
+export async function createAgentProfile(input: {
+  id?: string;
+  name: string;
+  description: string;
+  rolePrompt: string;
+  modelRole?: AgentProfileRow["modelRole"];
+  tokenBudget?: number;
+  allowedMcpServers?: string[];
+  skillIds?: string[];
+}): Promise<AgentProfileRecord> {
+  await ensureDbInitialized();
+  const now = new Date().toISOString();
+  const id = input.id?.trim() ? slugifyId(input.id) : slugifyId(input.name);
+  const row: AgentProfileRow = {
+    id,
+    name: input.name.trim(),
+    description: input.description.trim(),
+    rolePrompt: input.rolePrompt.trim(),
+    modelRole: input.modelRole ?? "researcher",
+    tokenBudget: input.tokenBudget ?? 6000,
+    allowedMcpServersJson: JSON.stringify(input.allowedMcpServers ?? []),
+    skillIdsJson: JSON.stringify(input.skillIds ?? []),
+    promptVersion: 1,
+    enabled: true,
+    isSystem: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.insert(agentProfiles).values(row);
+  return toAgentRecord(row);
+}
+
+export async function updateAgentProfile(
+  id: string,
+  patch: Partial<{
+    name: string;
+    description: string;
+    rolePrompt: string;
+    modelRole: AgentProfileRow["modelRole"];
+    tokenBudget: number;
+    allowedMcpServers: string[];
+    skillIds: string[];
+    enabled: boolean;
+  }>,
+): Promise<AgentProfileRecord | null> {
+  await ensureDbInitialized();
+  const existing = await getAgentProfileById(id);
+  if (!existing) return null;
+
+  const promptChanged =
+    patch.rolePrompt !== undefined &&
+    patch.rolePrompt.trim() !== existing.rolePrompt;
+
+  const [updated] = await db
+    .update(agentProfiles)
+    .set({
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.description !== undefined
+        ? { description: patch.description.trim() }
+        : {}),
+      ...(patch.rolePrompt !== undefined
+        ? { rolePrompt: patch.rolePrompt.trim() }
+        : {}),
+      ...(patch.modelRole !== undefined ? { modelRole: patch.modelRole } : {}),
+      ...(patch.tokenBudget !== undefined
+        ? { tokenBudget: patch.tokenBudget }
+        : {}),
+      ...(patch.allowedMcpServers !== undefined
+        ? { allowedMcpServersJson: JSON.stringify(patch.allowedMcpServers) }
+        : {}),
+      ...(patch.skillIds !== undefined
+        ? { skillIdsJson: JSON.stringify(patch.skillIds) }
+        : {}),
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      promptVersion: promptChanged
+        ? existing.promptVersion + 1
+        : existing.promptVersion,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(agentProfiles.id, id))
+    .returning();
+
+  return updated ? toAgentRecord(updated) : null;
+}
+
+export async function deleteAgentProfile(id: string): Promise<boolean> {
+  await ensureDbInitialized();
+  const existing = await getAgentProfileById(id);
+  if (!existing || existing.isSystem) return false;
+  const deleted = await db
+    .delete(agentProfiles)
+    .where(eq(agentProfiles.id, id))
+    .returning({ id: agentProfiles.id });
+  return deleted.length > 0;
+}
+
+// === Skills ===
+
+export async function listSkills(): Promise<SkillRecord[]> {
+  await ensureDbInitialized();
+  const rows = await db.select().from(skills).orderBy(asc(skills.name));
+  return rows.map(toSkillRecord);
+}
+
+export async function createSkill(input: {
+  id?: string;
+  name: string;
+  description: string;
+  instructions: string;
+  tags?: string[];
+}): Promise<SkillRecord> {
+  await ensureDbInitialized();
+  const now = new Date().toISOString();
+  const id = input.id?.trim() ? slugifyId(input.id) : slugifyId(input.name);
+  const row: SkillRow = {
+    id,
+    name: input.name.trim(),
+    description: input.description.trim(),
+    instructions: input.instructions.trim(),
+    tagsJson: JSON.stringify(input.tags ?? []),
+    version: 1,
+    enabled: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.insert(skills).values(row);
+  return toSkillRecord(row);
+}
+
+export async function updateSkill(
+  id: string,
+  patch: Partial<{
+    name: string;
+    description: string;
+    instructions: string;
+    tags: string[];
+    enabled: boolean;
+  }>,
+): Promise<SkillRecord | null> {
+  await ensureDbInitialized();
+  const [existing] = await db
+    .select()
+    .from(skills)
+    .where(eq(skills.id, id))
+    .limit(1);
+  if (!existing) return null;
+
+  const instructionsChanged =
+    patch.instructions !== undefined &&
+    patch.instructions.trim() !== existing.instructions;
+
+  const [updated] = await db
+    .update(skills)
+    .set({
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.description !== undefined
+        ? { description: patch.description.trim() }
+        : {}),
+      ...(patch.instructions !== undefined
+        ? { instructions: patch.instructions.trim() }
+        : {}),
+      ...(patch.tags !== undefined ? { tagsJson: JSON.stringify(patch.tags) } : {}),
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      version: instructionsChanged ? existing.version + 1 : existing.version,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(skills.id, id))
+    .returning();
+
+  return updated ? toSkillRecord(updated) : null;
+}
+
+export async function deleteSkill(id: string): Promise<boolean> {
+  await ensureDbInitialized();
+  const deleted = await db
+    .delete(skills)
+    .where(eq(skills.id, id))
+    .returning({ id: skills.id });
+  return deleted.length > 0;
+}
+
+// === Multi-turn Threads & Messages ===
+
+export async function createThread(input: {
+  title: string;
+  agentProfileId?: string | null;
+  role?: AgentRole;
+}): Promise<ThreadRow> {
+  await ensureDbInitialized();
+  const now = new Date().toISOString();
+  const row: ThreadRow = {
+    id: crypto.randomUUID(),
+    title: input.title.trim().slice(0, 120) || "New thread",
+    agentProfileId: input.agentProfileId ?? "deep-researcher",
+    role: input.role ?? "viewer",
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.insert(threads).values(row);
+  return row;
+}
+
+export async function listThreads(limit = 40): Promise<ThreadRow[]> {
+  await ensureDbInitialized();
+  return db
+    .select()
+    .from(threads)
+    .orderBy(desc(threads.updatedAt))
+    .limit(limit);
+}
+
+export async function getThreadWithMessages(threadId: string): Promise<{
+  thread: ThreadRow;
+  messages: ThreadMessageRecord[];
+} | null> {
+  await ensureDbInitialized();
+  const [thread] = await db
+    .select()
+    .from(threads)
+    .where(eq(threads.id, threadId))
+    .limit(1);
+  if (!thread) return null;
+
+  const rows = await db
+    .select()
+    .from(messages)
+    .where(eq(messages.threadId, threadId))
+    .orderBy(asc(messages.createdAt));
+
+  return { thread, messages: rows.map(toMessageRecord) };
+}
+
+export async function addThreadMessage(input: {
+  threadId: string;
+  sender: MessageRow["sender"];
+  content: string;
+  runId?: string | null;
+  meta?: Record<string, unknown> | null;
+}): Promise<ThreadMessageRecord> {
+  await ensureDbInitialized();
+  const now = new Date().toISOString();
+  const row: MessageRow = {
+    id: crypto.randomUUID(),
+    threadId: input.threadId,
+    sender: input.sender,
+    content: input.content,
+    runId: input.runId ?? null,
+    metaJson: input.meta ? JSON.stringify(input.meta) : null,
+    createdAt: now,
+  };
+  await db.insert(messages).values(row);
+  await db
+    .update(threads)
+    .set({ updatedAt: now })
+    .where(eq(threads.id, input.threadId));
+  return toMessageRecord(row);
+}
+
+export async function deleteThread(threadId: string): Promise<boolean> {
+  await ensureDbInitialized();
+  const deleted = await db
+    .delete(threads)
+    .where(eq(threads.id, threadId))
+    .returning({ id: threads.id });
+  return deleted.length > 0;
+}

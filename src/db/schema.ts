@@ -104,8 +104,76 @@ export const researchSchedules = sqliteTable("research_schedules", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/**
+ * 6) agent_profiles: Dynamic Agent Registry stored in DB.
+ * Supports prompt versioning, per-agent token budgets, skill assignments,
+ * and server scopes (always intersected with caller RBAC role at runtime).
+ */
+export const agentProfiles = sqliteTable("agent_profiles", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull(),
+  rolePrompt: text("role_prompt").notNull(),
+  modelRole: text("model_role")
+    .$type<"orchestrator" | "researcher" | "critic" | "synthesizer">()
+    .notNull(),
+  tokenBudget: integer("token_budget").notNull(),
+  allowedMcpServersJson: text("allowed_mcp_servers_json").notNull(),
+  skillIdsJson: text("skill_ids_json").notNull(),
+  promptVersion: integer("prompt_version").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull(),
+  isSystem: integer("is_system", { mode: "boolean" }).notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * 7) skills: Progressive-disclosure Skills Registry.
+ * Only `name` + `description` enter the router context; full `instructions`
+ * are loaded on demand when matched to the user's request.
+ */
+export const skills = sqliteTable("skills", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  description: text("description").notNull(),
+  instructions: text("instructions").notNull(),
+  tagsJson: text("tags_json").notNull(),
+  version: integer("version").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * 8) threads & 9) messages: Multi-turn conversation threads linked to runs.
+ */
+export const threads = sqliteTable("threads", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  agentProfileId: text("agent_profile_id"),
+  role: text("role").$type<"viewer" | "product" | "infra" | "admin">().notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const messages = sqliteTable("messages", {
+  id: text("id").primaryKey(),
+  threadId: text("thread_id")
+    .notNull()
+    .references(() => threads.id, { onDelete: "cascade" }),
+  sender: text("sender").$type<"user" | "assistant" | "system">().notNull(),
+  content: text("content").notNull(),
+  runId: text("run_id"),
+  metaJson: text("meta_json"),
+  createdAt: text("created_at").notNull(),
+});
+
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;
 export type AgentLessonRow = typeof agentLessons.$inferSelect;
 export type ResearchScheduleRow = typeof researchSchedules.$inferSelect;
+export type AgentProfileRow = typeof agentProfiles.$inferSelect;
+export type SkillRow = typeof skills.$inferSelect;
+export type ThreadRow = typeof threads.$inferSelect;
+export type MessageRow = typeof messages.$inferSelect;

@@ -101,6 +101,155 @@ export function ensureDbInitialized(): Promise<void> {
           updated_at TEXT NOT NULL
         );
       `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS agent_profiles (
+          id TEXT PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL,
+          role_prompt TEXT NOT NULL,
+          model_role TEXT NOT NULL,
+          token_budget INTEGER NOT NULL,
+          allowed_mcp_servers_json TEXT NOT NULL,
+          skill_ids_json TEXT NOT NULL,
+          prompt_version INTEGER NOT NULL,
+          enabled INTEGER NOT NULL,
+          is_system INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS skills (
+          id TEXT PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL,
+          instructions TEXT NOT NULL,
+          tags_json TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          enabled INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS threads (
+          id TEXT PRIMARY KEY NOT NULL,
+          title TEXT NOT NULL,
+          agent_profile_id TEXT,
+          role TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS messages (
+          id TEXT PRIMARY KEY NOT NULL,
+          thread_id TEXT NOT NULL,
+          sender TEXT NOT NULL,
+          content TEXT NOT NULL,
+          run_id TEXT,
+          meta_json TEXT,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (thread_id) REFERENCES threads(id) ON DELETE CASCADE
+        );
+      `);
+
+      const now = new Date().toISOString();
+      const seedAgents = [
+        {
+          id: "deep-researcher",
+          name: "Deep Researcher",
+          description: "Orchestrates parallel research tracks with verified citations.",
+          rolePrompt:
+            "Decompose complex questions into focused parallel tracks, synthesize verified evidence, and cite only real sources [C#].",
+          modelRole: "orchestrator",
+          tokenBudget: 8000,
+          allowedMcpServersJson: JSON.stringify(["*"]),
+          skillIdsJson: JSON.stringify(["deep-research-vn"]),
+          isSystem: 1,
+        },
+        {
+          id: "gitlab-mr-auditor",
+          name: "GitLab MR Auditor",
+          description: "Reviews merge requests, risks, and test coverage across local GitLab instances.",
+          rolePrompt:
+            "Inspect merge requests focusing on breaking changes, security boundaries, auth checks, and missing tests. Cite MR links strictly.",
+          modelRole: "critic",
+          tokenBudget: 6000,
+          allowedMcpServersJson: JSON.stringify(["gitlab_local_1", "gitlab_local_2"]),
+          skillIdsJson: JSON.stringify(["gitlab-mr-audit"]),
+          isSystem: 1,
+        },
+        {
+          id: "mattermost-incident-analyst",
+          name: "Incident Analyst",
+          description: "Summarizes outage threads, timelines, and action items from Mattermost.",
+          rolePrompt:
+            "Extract chronological incident timelines, affected systems, root cause hypotheses, and owners directly from Mattermost threads.",
+          modelRole: "researcher",
+          tokenBudget: 6000,
+          allowedMcpServersJson: JSON.stringify(["mattermost_local_1", "mattermost_local_2"]),
+          skillIdsJson: JSON.stringify(["mattermost-incident-summary"]),
+          isSystem: 1,
+        },
+      ];
+
+      for (const a of seedAgents) {
+        await client.execute({
+          sql: `INSERT OR IGNORE INTO agent_profiles
+            (id, name, description, role_prompt, model_role, token_budget, allowed_mcp_servers_json, skill_ids_json, prompt_version, enabled, is_system, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`,
+          args: [
+            a.id,
+            a.name,
+            a.description,
+            a.rolePrompt,
+            a.modelRole,
+            a.tokenBudget,
+            a.allowedMcpServersJson,
+            a.skillIdsJson,
+            a.isSystem,
+            now,
+            now,
+          ],
+        });
+      }
+
+      const seedSkills = [
+        {
+          id: "deep-research-vn",
+          name: "Deep Research Citations",
+          description: "Strict inline citation rules [C1], [C2] and Vietnamese executive report structure.",
+          instructions:
+            "1. Start with a 2-sentence executive summary.\n2. Every factual section must include at least one verified [C#] citation.\n3. Never invent URLs or citation IDs.\n4. Note explicit limitations and unresolved questions.",
+          tagsJson: JSON.stringify(["research", "citation", "report", "nghien cuu", "so sanh"]),
+        },
+        {
+          id: "gitlab-mr-audit",
+          name: "GitLab MR Audit Checklist",
+          description: "Audit checklist for diffs, auth scopes, migrations, and test coverage on GitLab.",
+          instructions:
+            "1. Check auth/RBAC enforcement at code level (not prompt level).\n2. Flag schema migrations, breaking API changes, and leaked secrets.\n3. Filter by state=merged/opened before fetching large diffs.\n4. Summarize risks as High / Medium / Low with exact MR URLs.",
+          tagsJson: JSON.stringify(["gitlab", "mr", "diff", "review", "code", "security"]),
+        },
+        {
+          id: "mattermost-incident-summary",
+          name: "Incident Thread Digest",
+          description: "Builds timeline, impact, root cause, and action items from Mattermost outage threads.",
+          instructions:
+            "1. Build a UTC / Asia/Ho_Chi_Minh timeline of key events.\n2. Separate confirmed facts from hypotheses.\n3. List concrete follow-up action items with owners.\n4. Keep summary concise and scannable.",
+          tagsJson: JSON.stringify(["mattermost", "incident", "outage", "alert", "su co", "latency", "ops"]),
+        },
+      ];
+
+      for (const s of seedSkills) {
+        await client.execute({
+          sql: `INSERT OR IGNORE INTO skills
+            (id, name, description, instructions, tags_json, version, enabled, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)`,
+          args: [s.id, s.name, s.description, s.instructions, s.tagsJson, now, now],
+        });
+      }
     })();
   }
   return initPromise;

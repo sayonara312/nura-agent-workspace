@@ -5,46 +5,49 @@ import {
   ArrowUp,
   ArrowUpRight,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Copy,
   Loader2,
   Plus,
   Trash2,
 } from "lucide-react";
-import type {
-  CritiqueResult,
-  ResearchPlan,
-  ResearchReport,
-} from "@/mastra/schemas/research";
+import type { ResearchReport } from "@/mastra/schemas/research";
 import type { ReportEvalResult } from "@/mastra/evals/report-scorer";
 
-type RunSummary = {
+type AgentOption = {
   id: string;
-  query: string;
-  mode: "live" | "demo";
-  status: string;
-  title: string | null;
-  score: number | null;
-  createdAt: string;
+  name: string;
+  description: string;
+  enabled: boolean;
 };
 
-type RunDetail = {
+type ThreadSummary = {
   id: string;
-  query: string;
-  mode: "live" | "demo";
+  title: string;
+  agentProfileId: string | null;
+  role: string;
+  updatedAt: string;
+};
+
+type LinkedRun = {
+  id: string;
   status: string;
-  plan: ResearchPlan | null;
-  critique: CritiqueResult | null;
+  mode: "live" | "demo";
   report: ResearchReport | null;
-  eval?: ReportEvalResult | null;
+  eval: ReportEvalResult | null;
   errorMessage: string | null;
-  steps: Array<{
-    stepName: string;
-    subQueryId: string | null;
-    status: "running" | "done" | "failed";
-    payload: Record<string, unknown> | null;
-  }>;
+};
+
+type ThreadMessage = {
+  id: string;
+  sender: "user" | "assistant" | "system";
+  content: string;
+  runId: string | null;
+  meta: {
+    agentName?: string;
+    promptVersion?: number;
+    skillsLoaded?: string[];
+  } | null;
+  run: LinkedRun | null;
 };
 
 const ACTIVE_STATUSES = new Set([
@@ -54,18 +57,6 @@ const ACTIVE_STATUSES = new Set([
   "critiquing",
   "synthesizing",
 ]);
-
-function reportToMarkdown(report: ResearchReport): string {
-  const lines = [`# ${report.title}`, "", report.executiveSummary, ""];
-  for (const s of report.sections) {
-    lines.push(`## ${s.heading}`, s.bodyMarkdown, "");
-  }
-  lines.push("## Sources");
-  for (const c of report.citations) {
-    lines.push(`- [${c.id}] ${c.title} — ${c.url}`);
-  }
-  return lines.join("\n");
-}
 
 function renderCited(text: string) {
   return text.split(/(\[C\d+\])/g).map((part, i) => {
@@ -84,17 +75,31 @@ function renderCited(text: string) {
   });
 }
 
+function reportToMarkdown(report: ResearchReport): string {
+  const lines = [`# ${report.title}`, "", report.executiveSummary, ""];
+  for (const s of report.sections) {
+    lines.push(`## ${s.heading}`, s.bodyMarkdown, "");
+  }
+  lines.push("## Sources");
+  for (const c of report.citations) {
+    lines.push(`- [${c.id}] ${c.title} — ${c.url}`);
+  }
+  return lines.join("\n");
+}
+
 export function ChatWorkspace() {
-  const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [activeRun, setActiveRun] = useState<RunDetail | null>(null);
+  const [agents, setAgents] = useState<AgentOption[]>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState("deep-researcher");
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [activeThread, setActiveThread] = useState<ThreadSummary | null>(null);
+  const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [input, setInput] = useState("");
-  const [maxSubAgents, setMaxSubAgents] = useState(3);
   const [sending, setSending] = useState(false);
-  const [showDetails, setShowDetails] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current) {
@@ -103,27 +108,52 @@ export function ChatWorkspace() {
     }
   }, []);
 
-  const loadRuns = useCallback(async () => {
-    const res = await fetch("/api/runs", { cache: "no-store" });
+  const loadThreads = useCallback(async () => {
+    const res = await fetch("/api/threads", { cache: "no-store" });
     if (res.ok) {
-      const data = (await res.json()) as { runs: RunSummary[] };
-      setRuns(data.runs);
+      const data = (await res.json()) as { threads: ThreadSummary[] };
+      setThreads(data.threads);
     }
   }, []);
 
-  const pollRun = useCallback(
-    async (runId: string) => {
+  const loadAgents = useCallback(async () => {
+    const res = await fetch("/api/agents", { cache: "no-store" });
+    if (res.ok) {
+      const data = (await res.json()) as { agents: AgentOption[] };
+      const enabled = data.agents.filter((a) => a.enabled);
+      setAgents(enabled);
+      if (enabled.length > 0 && !enabled.some((a) => a.id === selectedAgentId)) {
+        setSelectedAgentId(enabled[0].id);
+      }
+    }
+  }, [selectedAgentId]);
+
+  const pollThread = useCallback(
+    async (threadId: string) => {
       stopPolling();
       const tick = async () => {
         try {
-          const res = await fetch(`/api/runs/${runId}`, { cache: "no-store" });
+          const res = await fetch(`/api/threads/${threadId}`, {
+            cache: "no-store",
+          });
           if (!res.ok) return;
-          const { run } = (await res.json()) as { run: RunDetail };
-          setActiveRun(run);
-          if (ACTIVE_STATUSES.has(run.status)) {
-            pollRef.current = setTimeout(tick, 800);
+          const data = (await res.json()) as {
+            thread: ThreadSummary;
+            messages: ThreadMessage[];
+          };
+          setActiveThread(data.thread);
+          setMessages(data.messages);
+          if (data.thread.agentProfileId) {
+            setSelectedAgentId(data.thread.agentProfileId);
+          }
+
+          const hasActive = data.messages.some(
+            (m) => m.run && ACTIVE_STATUSES.has(m.run.status),
+          );
+          if (hasActive) {
+            pollRef.current = setTimeout(tick, 900);
           } else {
-            loadRuns();
+            loadThreads();
           }
         } catch {
           stopPolling();
@@ -131,42 +161,70 @@ export function ChatWorkspace() {
       };
       await tick();
     },
-    [loadRuns, stopPolling],
+    [loadThreads, stopPolling],
   );
 
   useEffect(() => {
-    loadRuns();
-    const runParam = new URLSearchParams(window.location.search).get("run");
-    if (runParam) {
-      pollRun(runParam);
+    loadAgents();
+    loadThreads();
+    const threadParam = new URLSearchParams(window.location.search).get(
+      "thread",
+    );
+    if (threadParam) {
+      pollThread(threadParam);
     }
     return () => stopPolling();
-  }, [loadRuns, pollRun, stopPolling]);
+  }, [loadAgents, loadThreads, pollThread, stopPolling]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length]);
 
   async function handleSend(e?: React.FormEvent) {
     e?.preventDefault();
-    const query = input.trim();
-    if (query.length < 3 || sending) return;
+    const content = input.trim();
+    if (content.length < 2 || sending) return;
 
     setSending(true);
     setError(null);
     setInput("");
 
     try {
-      const res = await fetch("/api/research", {
+      let threadId = activeThread?.id;
+      if (!threadId) {
+        const createRes = await fetch("/api/threads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: content.slice(0, 60),
+            agentProfileId: selectedAgentId,
+          }),
+        });
+        if (!createRes.ok) {
+          throw new Error("Failed to create thread");
+        }
+        const created = (await createRes.json()) as { thread: ThreadSummary };
+        threadId = created.thread.id;
+        setActiveThread(created.thread);
+        window.history.replaceState(null, "", `?thread=${threadId}`);
+      }
+
+      const msgRes = await fetch(`/api/threads/${threadId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, maxSubAgents }),
+        body: JSON.stringify({
+          content,
+          agentProfileId: selectedAgentId,
+          maxSubAgents: 3,
+        }),
       });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `Request failed (${res.status})`);
+      if (!msgRes.ok) {
+        const body = (await msgRes.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? "Failed to send message");
       }
-      const data = (await res.json()) as { runId: string };
-      window.history.replaceState(null, "", `?run=${data.runId}`);
-      setShowDetails(false);
-      await pollRun(data.runId);
-      await loadRuns();
+
+      await pollThread(threadId);
+      await loadThreads();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send message.");
     } finally {
@@ -174,42 +232,33 @@ export function ChatWorkspace() {
     }
   }
 
-  function handleSelectRun(runId: string) {
-    window.history.replaceState(null, "", `?run=${runId}`);
-    setShowDetails(false);
+  function handleSelectThread(threadId: string) {
+    window.history.replaceState(null, "", `?thread=${threadId}`);
     setError(null);
-    pollRun(runId);
+    pollThread(threadId);
   }
 
-  function handleNewChat() {
+  function handleNewThread() {
     stopPolling();
-    setActiveRun(null);
+    setActiveThread(null);
+    setMessages([]);
     setError(null);
-    setShowDetails(false);
     window.history.replaceState(null, "", "/");
   }
 
-  async function handleDeleteRun(runId: string) {
-    const res = await fetch(`/api/runs/${runId}`, { method: "DELETE" });
+  async function handleDeleteThread(threadId: string) {
+    const res = await fetch(`/api/threads/${threadId}`, { method: "DELETE" });
     if (res.ok) {
-      setRuns((prev) => prev.filter((r) => r.id !== runId));
-      if (activeRun?.id === runId) handleNewChat();
+      setThreads((prev) => prev.filter((t) => t.id !== threadId));
+      if (activeThread?.id === threadId) handleNewThread();
     }
   }
 
-  async function handleCopy() {
-    if (!activeRun?.report) return;
-    await navigator.clipboard.writeText(reportToMarkdown(activeRun.report));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  async function handleCopyReport(msgId: string, report: ResearchReport) {
+    await navigator.clipboard.writeText(reportToMarkdown(report));
+    setCopiedId(msgId);
+    setTimeout(() => setCopiedId(null), 1500);
   }
-
-  const isWorking = activeRun ? ACTIVE_STATUSES.has(activeRun.status) : false;
-  const researcherCount = activeRun
-    ? activeRun.steps.filter(
-        (s) => s.stepName === "researcher" && s.status === "done",
-      ).length
-    : 0;
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -220,9 +269,9 @@ export function ChatWorkspace() {
             Threads
           </span>
           <button
-            id="new-chat-btn"
+            id="new-thread-btn"
             type="button"
-            onClick={handleNewChat}
+            onClick={handleNewThread}
             className="rounded p-1 text-[#4a5056] hover:bg-[#e8eaee] hover:text-[#14171a]"
             title="New thread"
           >
@@ -231,16 +280,14 @@ export function ChatWorkspace() {
         </div>
 
         <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
-          {runs.length === 0 ? (
-            <p className="px-2 py-6 text-xs text-[#8a9199]">
-              No threads yet.
-            </p>
+          {threads.length === 0 ? (
+            <p className="px-2 py-6 text-xs text-[#8a9199]">No threads yet.</p>
           ) : (
-            runs.map((r) => {
-              const selected = activeRun?.id === r.id;
+            threads.map((t) => {
+              const selected = activeThread?.id === t.id;
               return (
                 <div
-                  key={r.id}
+                  key={t.id}
                   className={`group flex items-center justify-between rounded-md px-2.5 py-2 text-xs transition-colors ${
                     selected
                       ? "bg-[#e8eaee] font-medium text-[#14171a]"
@@ -249,14 +296,14 @@ export function ChatWorkspace() {
                 >
                   <button
                     type="button"
-                    onClick={() => handleSelectRun(r.id)}
+                    onClick={() => handleSelectThread(t.id)}
                     className="min-w-0 flex-1 truncate text-left"
                   >
-                    {r.title ?? r.query}
+                    {t.title}
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeleteRun(r.id)}
+                    onClick={() => handleDeleteThread(t.id)}
                     className="ml-1 hidden shrink-0 rounded p-0.5 text-[#8a9199] hover:text-[#9c2b2b] group-hover:block"
                     aria-label="Delete thread"
                   >
@@ -269,45 +316,47 @@ export function ChatWorkspace() {
         </div>
       </div>
 
-      {/* Main chat pane */}
+      {/* Main multi-turn conversation pane */}
       <div className="flex min-w-0 flex-1 flex-col bg-white">
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#e6e8ec] px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-3">
             <h1 className="truncate text-sm font-semibold text-[#14171a]">
-              {activeRun?.report?.title ?? "Nura Assistant"}
+              {activeThread?.title ?? "New Thread"}
             </h1>
-            {activeRun && (
-              <span className="shrink-0 rounded bg-[#f5f6f8] px-2 py-0.5 font-mono text-[10px] uppercase text-[#5c636a]">
-                {activeRun.mode}
-              </span>
-            )}
-          </div>
-          {activeRun?.report && (
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#e6e8ec] px-2.5 py-1 text-xs font-medium text-[#4a5056] hover:bg-[#f5f6f8]"
+            <select
+              aria-label="Select agent"
+              value={selectedAgentId}
+              onChange={(e) => setSelectedAgentId(e.target.value)}
+              className="rounded-md border border-[#e6e8ec] bg-[#fafbfc] px-2 py-1 text-xs font-medium text-[#4a5056] focus:border-[#0f5c53] focus:outline-none"
             >
-              <Copy className="h-3.5 w-3.5" />
-              {copied ? "Copied" : "Copy"}
-            </button>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {activeThread && (
+            <span className="rounded bg-[#f5f6f8] px-2 py-0.5 font-mono text-[10px] uppercase text-[#5c636a]">
+              {activeThread.role}
+            </span>
           )}
         </header>
 
         <div className="flex-1 overflow-y-auto px-6 py-8">
-          {!activeRun ? (
+          {messages.length === 0 ? (
             <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center text-center">
               <p className="text-lg font-medium text-[#14171a]">
-                How can Nura help today?
+                Message your agents
               </p>
               <p className="mt-1.5 text-sm text-[#6b7280]">
-                Ask a question to dispatch parallel agents across web and connected MCP servers.
+                Multi-turn threads keep context across follow-ups and auto-load matching skills.
               </p>
               <div className="mt-6 flex flex-wrap justify-center gap-2">
                 {[
                   "So sánh MCP và A2A 2026",
-                  "Kiểm tra độ trễ webhook GitLab",
-                  "Tổng hợp sự cố Mattermost tuần qua",
+                  "Audit security cho GitLab MR mới nhất",
+                  "Tóm tắt incident latency trên Mattermost",
                 ].map((preset) => (
                   <button
                     key={preset}
@@ -322,127 +371,130 @@ export function ChatWorkspace() {
             </div>
           ) : (
             <div className="mx-auto max-w-2xl space-y-6">
-              {/* User message */}
-              <div className="flex gap-3">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#e6e8ec] text-xs font-medium text-[#4a5056]">
-                  U
-                </div>
-                <div className="pt-0.5 text-sm leading-relaxed text-[#14171a]">
-                  {activeRun.query}
-                </div>
-              </div>
-
-              {/* Assistant response */}
-              <div className="flex gap-3">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#0f5c53] text-xs font-medium text-white">
-                  N
-                </div>
-                <div className="min-w-0 flex-1 space-y-3 pt-0.5">
-                  {/* Single crisp status chip */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-[#e6e8ec] bg-[#fafbfc] px-2.5 py-1 text-xs text-[#4a5056]">
-                      {isWorking ? (
-                        <Loader2 className="h-3 w-3 animate-spin text-[#0f5c53]" />
-                      ) : (
-                        <CheckCircle2 className="h-3 w-3 text-[#0f5c53]" />
-                      )}
-                      {isWorking
-                        ? `${activeRun.status}…`
-                        : `${researcherCount} tracks · ${activeRun.report?.citations.length ?? 0} sources`}
-                    </span>
-
-                    {activeRun.eval && (
-                      <span
-                        className={`rounded px-2 py-1 font-mono text-[10px] font-medium uppercase ${
-                          activeRun.eval.verdict === "pass"
-                            ? "bg-[#e6f2ef] text-[#0f5c53]"
-                            : activeRun.eval.verdict === "warn"
-                              ? "bg-[#fbf4e4] text-[#7a5c1d]"
-                              : "bg-[#fdf4f4] text-[#8a2b2b]"
-                        }`}
-                      >
-                        Eval {activeRun.eval.overallScore}/100
-                      </span>
-                    )}
-                  </div>
-
-                  {activeRun.errorMessage && (
-                    <p className="rounded-lg border border-[#e7c4c4] bg-[#fdf4f4] px-3 py-2 text-xs text-[#8a2b2b]">
-                      {activeRun.errorMessage}
-                    </p>
-                  )}
-
-                  {activeRun.report && (
-                    <div className="space-y-4 text-sm leading-relaxed text-[#1f2428]">
-                      <p>{renderCited(activeRun.report.executiveSummary)}</p>
-
-                      {activeRun.report.sections.map((section, idx) => (
-                        <div key={idx}>
-                          <h2 className="mb-1 text-sm font-semibold text-[#14171a]">
-                            {section.heading}
-                          </h2>
-                          <p className="text-[#374151]">
-                            {renderCited(section.bodyMarkdown)}
-                          </p>
-                        </div>
-                      ))}
-
-                      {/* Clean inline source chips */}
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {activeRun.report.citations.map((c) => (
-                          <a
-                            key={c.id}
-                            href={c.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-md border border-[#e6e8ec] bg-[#fafbfc] px-2 py-1 text-xs text-[#4a5056] hover:border-[#0f5c53]/40 hover:text-[#0f5c53]"
-                          >
-                            <span className="font-mono text-[10px] font-semibold text-[#0f5c53]">
-                              {c.id}
-                            </span>
-                            <span className="max-w-[180px] truncate">{c.title}</span>
-                            <ArrowUpRight className="h-3 w-3 shrink-0" />
-                          </a>
-                        ))}
+              {messages.map((m) => {
+                if (m.sender === "user") {
+                  return (
+                    <div key={m.id} className="flex gap-3">
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#e6e8ec] text-xs font-medium text-[#4a5056]">
+                        U
                       </div>
-
-                      {/* Collapsible trace details */}
-                      <div className="pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setShowDetails((v) => !v)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[#6b7280] hover:text-[#14171a]"
-                        >
-                          {showDetails ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                          {showDetails ? "Hide run details" : "Show run details"}
-                        </button>
-
-                        {showDetails && activeRun.eval && (
-                          <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-lg border border-[#e6e8ec] bg-[#fafbfc] p-3 sm:grid-cols-3">
-                            {activeRun.eval.metrics.map((m) => (
-                              <div key={m.id}>
-                                <p className="text-[10px] text-[#6b7280]">{m.label}</p>
-                                <p className="font-mono text-xs font-semibold text-[#14171a]">
-                                  {m.score}%
-                                </p>
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                      <div className="pt-0.5 text-sm leading-relaxed text-[#14171a]">
+                        {m.content}
                       </div>
                     </div>
-                  )}
-                </div>
-              </div>
+                  );
+                }
+
+                const working = m.run
+                  ? ACTIVE_STATUSES.has(m.run.status)
+                  : false;
+                const skillsLoaded = m.meta?.skillsLoaded ?? [];
+
+                return (
+                  <div key={m.id} className="flex gap-3">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#0f5c53] text-xs font-medium text-white">
+                      N
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-2.5 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-[#14171a]">
+                          {m.meta?.agentName ?? "Nura"}
+                        </span>
+                        {m.run && (
+                          <span className="inline-flex items-center gap-1 rounded border border-[#e6e8ec] bg-[#fafbfc] px-2 py-0.5 font-mono text-[10px] text-[#4a5056]">
+                            {working ? (
+                              <Loader2 className="h-2.5 w-2.5 animate-spin text-[#0f5c53]" />
+                            ) : (
+                              <CheckCircle2 className="h-2.5 w-2.5 text-[#0f5c53]" />
+                            )}
+                            {m.run.status}
+                          </span>
+                        )}
+                        {skillsLoaded.map((sid) => (
+                          <span
+                            key={sid}
+                            className="rounded bg-[#f0f4ff] px-1.5 py-0.5 font-mono text-[10px] text-[#2b4cb0]"
+                          >
+                            skill:{sid}
+                          </span>
+                        ))}
+                        {m.run?.eval && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase ${
+                              m.run.eval.verdict === "pass"
+                                ? "bg-[#e6f2ef] text-[#0f5c53]"
+                                : m.run.eval.verdict === "warn"
+                                  ? "bg-[#fbf4e4] text-[#7a5c1d]"
+                                  : "bg-[#fdf4f4] text-[#8a2b2b]"
+                            }`}
+                          >
+                            eval {m.run.eval.overallScore}
+                          </span>
+                        )}
+                      </div>
+
+                      {m.run?.errorMessage && (
+                        <p className="rounded-lg border border-[#e7c4c4] bg-[#fdf4f4] px-3 py-2 text-xs text-[#8a2b2b]">
+                          {m.run.errorMessage}
+                        </p>
+                      )}
+
+                      {m.run?.report && (
+                        <div className="space-y-3 text-sm leading-relaxed text-[#1f2428]">
+                          <p>{renderCited(m.run.report.executiveSummary)}</p>
+
+                          {m.run.report.sections.map((section, idx) => (
+                            <div key={idx}>
+                              <h2 className="mb-0.5 text-sm font-semibold text-[#14171a]">
+                                {section.heading}
+                              </h2>
+                              <p className="text-[#374151]">
+                                {renderCited(section.bodyMarkdown)}
+                              </p>
+                            </div>
+                          ))}
+
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            {m.run.report.citations.map((c) => (
+                              <a
+                                key={c.id}
+                                href={c.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded border border-[#e6e8ec] bg-[#fafbfc] px-2 py-0.5 text-[11px] text-[#4a5056] hover:border-[#0f5c53]/40 hover:text-[#0f5c53]"
+                              >
+                                <span className="font-mono text-[10px] font-semibold text-[#0f5c53]">
+                                  {c.id}
+                                </span>
+                                <span className="max-w-[160px] truncate">
+                                  {c.title}
+                                </span>
+                                <ArrowUpRight className="h-3 w-3 shrink-0" />
+                              </a>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyReport(m.id, m.run!.report!)
+                              }
+                              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[#6b7280] hover:bg-[#f5f6f8] hover:text-[#14171a]"
+                            >
+                              <Copy className="h-3 w-3" />
+                              {copiedId === m.id ? "Copied" : "Copy MD"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              <div ref={bottomRef} />
             </div>
           )}
         </div>
 
-        {/* Minimal composer */}
+        {/* Clean multi-turn composer */}
         <div className="shrink-0 border-t border-[#e6e8ec] bg-white px-6 py-4">
           <form
             onSubmit={handleSend}
@@ -459,25 +511,17 @@ export function ChatWorkspace() {
                   handleSend();
                 }
               }}
-              placeholder="Message Nura…"
+              placeholder={
+                activeThread
+                  ? "Reply in thread…"
+                  : "Message Nura…"
+              }
               className="max-h-32 flex-1 resize-none bg-transparent py-1.5 text-sm text-[#14171a] placeholder:text-[#9aa1a8] focus:outline-none"
             />
-            <select
-              aria-label="Parallel agents"
-              value={maxSubAgents}
-              onChange={(e) => setMaxSubAgents(Number(e.target.value))}
-              className="rounded-md bg-[#f5f6f8] px-2 py-1.5 font-mono text-[11px] text-[#4a5056] focus:outline-none"
-            >
-              {[2, 3, 4, 5].map((n) => (
-                <option key={n} value={n}>
-                  {n}x
-                </option>
-              ))}
-            </select>
             <button
               id="chat-send-btn"
               type="submit"
-              disabled={sending || input.trim().length < 3}
+              disabled={sending || input.trim().length < 2}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0f5c53] text-white transition-colors hover:bg-[#0c4a43] disabled:opacity-40"
               aria-label="Send message"
             >
@@ -489,7 +533,9 @@ export function ChatWorkspace() {
             </button>
           </form>
           {error && (
-            <p className="mx-auto mt-2 max-w-2xl text-xs text-[#8a2b2b]">{error}</p>
+            <p className="mx-auto mt-2 max-w-2xl text-xs text-[#8a2b2b]">
+              {error}
+            </p>
           )}
         </div>
       </div>
