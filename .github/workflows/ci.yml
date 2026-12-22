@@ -17,5 +17,12 @@ jobs:
           cache: "npm"
       - run: npm ci
       - run: npx tsc --noEmit
+      - run: npm run test:rbac
+      - run: npm run test:schema
+      - run: npm run test:tools
+      - run: npm run test:invariants
+      - run: npm run test:models
+      - run: npm run test:l4
       - run: npm run eval
+      - run: npm run lint
       - run: npm run build

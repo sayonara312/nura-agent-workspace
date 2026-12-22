@@ -49,3 +49,6 @@ next-env.d.ts
 
 # local model routing overrides
 /models.config.json
+
+# local MCP session telemetry stats
+/.github/context-mode/

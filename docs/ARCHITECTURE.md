@@ -1,0 +1,109 @@
+# Kiến trúc `nura-agent-workspace`
+
+> Tài liệu chuẩn xuyên suốt dự án. Mọi thay đổi ở tầng agent, schema, routing, RBAC hoặc eval đều phải tuân thủ các bất biến bên dưới.
+
+## 1. Khung 6 lớp kiến trúc Agent (2026)
+
+Trọng tâm dịch chuyển từ *Prompt Engineering* → **Context Engineering** + **Harness Engineering** (hạ tầng kiểm soát, bộ nhớ, bảo mật xung quanh model):
+
+```text
+┌──────────────────────────────────────────────────────────┐
+│  1. Interface Layer   (Chat, API, AG-UI / A2UI, Event)   │
+├──────────────────────────────────────────────────────────┤
+│  2. Control & Safety  (Guardrails, HITL, Model Gateway)  │
+├──────────────────────────────────────────────────────────┤
+│  3. Orchestration     (State Graph, Planner, Runtime,    │
+│     & Harness          Durable Execution, Checkpoints)   │
+├──────────────────────────────────────────────────────────┤
+│  4. Context & Memory  (Context Engine, Compaction, RAG,  │
+│                        Working / Episodic / Long-term)   │
+├──────────────────────────────────────────────────────────┤
+│  5. Model Layer       (Frontier / Small / Routing LLM)   │
+├──────────────────────────────────────────────────────────┤
+│  6. Tool & Sandbox    (MCP, A2A, MicroVM/gVisor Sandbox, │
+│                        Egress Allowlist, Secret Proxy)   │
+└──────────────────────────────────────────────────────────┘
+```
+
+- **Ưu tiên workflow xác định trước, chỉ thêm tự chủ ở chỗ cần thiết.**
+- **Chuẩn giao tiếp:** `MCP` (*Agent ↔ Tool/Data*), `A2A` (*Agent ↔ Agent*), `AG-UI / A2UI` (*Agent ↔ UI*).
+- **Bảo mật:** Ép quyền ở tầng code / OS sandbox / egress allowlist, **không ép trong prompt**.
+
+## 2. Luồng Deep Research Multi-Agent
+
+Pattern: **Orchestrator-Workers (song song, context cô lập) + Evaluator-Optimizer (Critic Gate)**
+
+```text
+[Next.js App Router UI]
+   │  (Streaming tiến độ từng agent & nguồn trích dẫn)
+   ▼
+[API Route / Background Job]
+   │
+   ▼
+┌─────────────────────────────────────────────────────────────┐
+│  Lead Orchestrator Agent (Planner & Coordinator)            │
+│  1. Phân rã câu hỏi → 2–5 câu hỏi con độc lập               │
+│  2. Giới hạn ngân sách (maxSteps, maxSubAgents, timeout)    │
+└───────────┬───────────────────┬───────────────────┬─────────┘
+            │ (song song)       │ (song song)       │ (song song)
+            ▼                   ▼                   ▼
+     [Researcher 1]      [Researcher 2]      [Researcher N]
+     Context cô lập      Context cô lập      Context cô lập
+     (Web / Academic)    (Docs / Internal)   (Market / News)
+            │                   │                   │
+            └───────────────────┼───────────────────┘
+                                ▼
+              [Shared Research Store (JSON / DB)]
+              (Chỉ lưu findings đã chắt lọc + URL/citations,
+               KHÔNG đẩy raw HTML ngược lại Orchestrator)
+                                │
+                                ▼
+                  [Critic / Fact-Checker Agent]
+                  (Kiểm tra thiếu sót, mâu thuẫn, nguồn;
+                   nếu thiếu → đào sâu tối đa 1 vòng)
+                                │
+                                ▼
+                  [Synthesizer / Writer Agent]
+                  (Tổng hợp báo cáo + inline citations [C1], [C2])
+```
+
+## 3. Tech Stack & Model Routing
+
+- **UI & Streaming:** Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4
+- **Agent Framework:** **Mastra** (`@mastra/core`, `@mastra/mcp`, `Zod` contract-first)
+- **Tools:** Web search/scrape Markdown (cắt `maxChars`) → mở rộng qua **MCP**
+- **Storage & Scheduling:** LibSQL + Drizzle ORM; `croner` cho lịch định kỳ
+- **Model Routing 3 tầng (`fast` / `standard` / `deep`)** tại `src/mastra/models/config.ts`:
+  - *Orchestrator & Synthesizer:* Model reasoning mạnh (`standard`/`deep`)
+  - *Sub-Researchers (chạy song song nhiều nhất):* Model nhanh & rẻ (`fast`)
+  - *Critic:* Model tầm trung–mạnh có `structuredOutput` (Zod)
+
+## 4. Ba "bẫy" & Bất biến cứng (ép ở tầng code)
+
+| Bẫy | Cơ chế ép | File nguồn |
+|---|---|---|
+| **1. Lặp vô tận** | Giới hạn cứng bằng Zod (`subQueries` ≤ 5, `followUpQueries` ≤ 2) và ngân sách `maxSteps`/`maxSubAgents` | `src/mastra/schemas/research.ts` |
+| **2. Bịa trích dẫn** | Quét toàn bộ `executiveSummary`, `sections`, `keyTakeaways`, `limitations`; bắt cả `[c1, C2]`/`[C1; C2]`; chặn trùng `citation.id`; chuẩn hóa URL trước khi dedup; chỉ chấp nhận `http:`/`https:` | `src/mastra/schemas/research.ts`, `src/mastra/evals/report-scorer.ts` |
+| **3. Hợp nhất văn xuôi sớm / raw HTML** | Output sub-agent ép JSON có cấu trúc (`claim`, `evidence`, `citationIds`, `confidence`) kèm giới hạn `.max(...)` cho mọi trường văn bản | `src/mastra/schemas/research.ts` |
+| **Model Routing an toàn** | Bỏ qua mọi provider thiếu key hoặc key chỉ chứa khoảng trắng (`?.trim()`); không nuốt lỗi JSON/schema khi đọc `models.config.json` | `src/mastra/models/config.ts` |
+| **RBAC tối thiểu quyền** | `resolveAllowedMcpServers` lấy giao chặt với role policy, chuẩn hóa & dedup server ID; header role lạ rơi về `viewer`; `PATCH /api/approvals/[id]` ép `canDecideApprovals` (chỉ `infra`/`admin`) | `src/mastra/auth/scopes.ts`, `src/app/api/approvals/[id]/route.ts` |
+| **Budget Cap Fail-Closed** | `enforceBudgetCap()` kiểm tra `maxCostUsdPerRun`, `maxCostUsdPerDay`, `maxSteps` trước mỗi lời gọi LLM; vượt ngưỡng sẽ dừng ngay, tạo `approval_requests` (`pending`) và ghi `audit_logs` đã redact | `src/mastra/governance/budget.ts`, `src/mastra/models/runner.ts` |
+| **Persistence & Zero-Secret** | Telemetry, circuit breaker, probe snapshot lưu bền vững vào SQLite (`runtime_telemetry`, `provider_circuit_breakers`, `provider_probe_snapshots`); mọi log/approval/probe đều qua `redactSecrets()` | `src/db/telemetry-repository.ts`, `src/db/governance-repository.ts` |
+
+## 5. Cổng kiểm chứng & Biên giới trung thực (*Honest Floor*)
+
+Lệnh kiểm chứng bắt buộc khi sửa logic lõi (blocking trong `.github/workflows/ci.yml`):
+
+```bash
+npm run test:invariants   # 1.210 case fuzz/property-based deterministic
+npm run test:models       # 13 contract test 3-tier routing & provider control plane
+npm run test:l4           # Integration test SQLite cô lập (persistence, budget cap, sentinel secret)
+npm run eval              # 60 golden eval scenarios (citation, injection, RBAC, routing, budget, schema)
+npm run lint              # ESLint
+npm run build             # TypeScript + Next.js production build
+```
+
+**Biên giới chưa chứng minh được thuần túy bằng code trong repo:**
+- *Semantic entailment* giữa `claim` và `snippet` (cần verifier LLM/human eval riêng).
+- *MicroVM / OS Sandbox / Egress Allowlist* (cần hạ tầng triển khai bên ngoài repo Next.js).
+- Header `x-nura-role` trong `resolveRoleFromHeaders` chỉ an toàn khi reverse proxy phía trước luôn strip header từ client.
