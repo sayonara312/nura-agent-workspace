@@ -46,6 +46,9 @@ export const tierModelConfigSchema = z.object({
   model: modelIdSchema,
   maxRetries: z.number().int().min(0).max(5).default(2),
   fallback: z.array(modelIdSchema).max(4).default([]),
+  temperature: z.number().finite().min(0).max(2).optional(),
+  maxTokens: z.number().int().min(64).max(128_000).optional(),
+  timeoutMs: z.number().int().min(1_000).max(300_000).optional(),
 });
 
 export const roleRoutingSchema = z.object({
@@ -271,6 +274,9 @@ export interface ExecutionCandidate {
   maxRetries: number;
   source: "primary" | "fallback";
   capabilities: ModelCapabilities;
+  temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
 }
 
 export interface SkippedCandidate {
@@ -383,6 +389,9 @@ export function resolveExecutionChain(
         maxRetries: entry.maxRetries,
         source: entry.source,
         capabilities: getModelCapabilities(entry.model),
+        temperature: tierCfg.temperature,
+        maxTokens: tierCfg.maxTokens,
+        timeoutMs: tierCfg.timeoutMs,
       });
     }
   }
@@ -404,6 +413,130 @@ export function simulateAllRoles(
     researcher: resolveExecutionChain("researcher", routing, { escalate: true }),
     critic: resolveExecutionChain("critic", routing, { escalate: true }),
     synthesizer: resolveExecutionChain("synthesizer", routing, { escalate: true }),
+  };
+}
+
+export const ROLE_CAPABILITY_REQUIREMENTS: Record<
+  AgentRoleKey,
+  { structuredOutput: boolean; toolCalling: boolean }
+> = {
+  orchestrator: { structuredOutput: true, toolCalling: true },
+  researcher: { structuredOutput: true, toolCalling: true },
+  critic: { structuredOutput: true, toolCalling: false },
+  synthesizer: { structuredOutput: true, toolCalling: false },
+};
+
+export interface RoutingValidationIssue {
+  severity: "error" | "warning";
+  role: AgentRoleKey;
+  tier: ModelTier;
+  model: string;
+  code:
+    | "dead_chain"
+    | "missing_provider_key"
+    | "circuit_open"
+    | "missing_structured_output"
+    | "missing_tool_calling";
+  message: string;
+}
+
+export interface RoutingValidationReport {
+  ok: boolean;
+  checkedSlots: number;
+  errors: RoutingValidationIssue[];
+  warnings: RoutingValidationIssue[];
+}
+
+/**
+ * Pre-flight validator scanning all 12/12 routing slots (4 roles × 3 tiers)
+ * for dead chains, missing keys, open circuit breakers, and explicit
+ * capability mismatches against each role's requirements.
+ */
+export function validateRoutingPreFlight(
+  routing: ModelRoutingConfig = loadModelRoutingConfig().routing,
+  options?: { nowMs?: number },
+): RoutingValidationReport {
+  const nowMs = options?.nowMs ?? Date.now();
+  const errors: RoutingValidationIssue[] = [];
+  const warnings: RoutingValidationIssue[] = [];
+  let checkedSlots = 0;
+
+  for (const role of AGENT_ROLES) {
+    const req = ROLE_CAPABILITY_REQUIREMENTS[role];
+    const roleCfg = routing[role];
+    const chain = resolveExecutionChain(role, routing, {
+      startTier: roleCfg.defaultTier,
+      escalate: true,
+      respectCircuitBreaker: true,
+      nowMs,
+    });
+    if (chain.candidates.length === 0) {
+      errors.push({
+        severity: "error",
+        role,
+        tier: roleCfg.defaultTier,
+        model: roleCfg.tiers[roleCfg.defaultTier].model,
+        code: "dead_chain",
+        message: `Role "${role}" has 0 executable models from tier "${roleCfg.defaultTier}".`,
+      });
+    }
+
+    for (const tier of MODEL_TIERS) {
+      checkedSlots += 1;
+      const primaryModel = roleCfg.tiers[tier].model;
+      const missingEnv = getMissingEnvForModel(primaryModel);
+      if (missingEnv || !isModelConfigured(primaryModel)) {
+        warnings.push({
+          severity: "warning",
+          role,
+          tier,
+          model: primaryModel,
+          code: "missing_provider_key",
+          message: `Primary model "${primaryModel}" is missing provider key${missingEnv ? ` (${missingEnv})` : ""}.`,
+        });
+      } else {
+        const providerId = getProviderIdFromModel(primaryModel);
+        if (providerId && getCircuitBreakerState(providerId, nowMs).state === "open") {
+          warnings.push({
+            severity: "warning",
+            role,
+            tier,
+            model: primaryModel,
+            code: "circuit_open",
+            message: `Provider "${providerId}" circuit breaker is currently open.`,
+          });
+        }
+      }
+
+      const caps = getModelCapabilities(primaryModel);
+      if (req.structuredOutput && caps.structuredOutput === false) {
+        warnings.push({
+          severity: "warning",
+          role,
+          tier,
+          model: primaryModel,
+          code: "missing_structured_output",
+          message: `Model "${primaryModel}" does not advertise structuredOutput required by "${role}".`,
+        });
+      }
+      if (req.toolCalling && caps.toolCalling === false) {
+        warnings.push({
+          severity: "warning",
+          role,
+          tier,
+          model: primaryModel,
+          code: "missing_tool_calling",
+          message: `Model "${primaryModel}" does not advertise toolCalling required by "${role}".`,
+        });
+      }
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    checkedSlots,
+    errors,
+    warnings,
   };
 }
 

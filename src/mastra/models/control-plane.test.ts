@@ -42,13 +42,22 @@ async function runTests() {
     getCredentialDefinition,
     listCredentialDefinitions,
     listCredentialStatuses,
+    probeCredentialWithOverrides,
+    resolveCredentialOrigin,
   } = await import("./credentials");
+  const {
+    getDefaultModelRouting,
+    modelRoutingSchema,
+    validateRoutingPreFlight,
+  } = await import("./config");
   const { upsertProviderEnvVars } = await import("./env-store");
   const {
     clearProbeCache,
     getCircuitBreakerState,
     probeWithOverrides,
+    recordProviderFailure,
     redactSecrets,
+    resetCircuitBreaker,
     resetCircuitBreakers,
   } = await import("./registry");
   const {
@@ -499,6 +508,183 @@ async function runTests() {
       delete process.env.NURA_VAULT_MASTER_KEY;
       delete process.env.TAVILY_API_KEY;
       delete process.env.FIRECRAWL_API_KEY;
+    }
+  });
+
+  // 12. Secret origin detection (vault | env_file | os_env | unset)
+  await test("resolveCredentialOrigin distinguishes vault, env_file, os_env, and unset", () => {
+    delete process.env.SECRET_STORE_MODE;
+    delete process.env.NURA_VAULT_MASTER_KEY;
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+
+    // unset
+    assert.equal(resolveCredentialOrigin("OPENAI_API_KEY"), "unset");
+
+    // os_env (set in process.env only, not in .env.local)
+    process.env.ANTHROPIC_API_KEY = "sk-ant-os-only-123456";
+    assert.equal(resolveCredentialOrigin("ANTHROPIC_API_KEY"), "os_env");
+
+    // env_file (written via upsertProviderEnvVars in env mode)
+    upsertProviderEnvVars("openai", { apiKey: "sk-openai-file-654321" });
+    assert.equal(resolveCredentialOrigin("OPENAI_API_KEY"), "env_file");
+
+    // cleanup
+    upsertProviderEnvVars("openai", { apiKey: null });
+    delete process.env.ANTHROPIC_API_KEY;
+    assert.equal(resolveCredentialOrigin("OPENAI_API_KEY"), "unset");
+    assert.equal(resolveCredentialOrigin("ANTHROPIC_API_KEY"), "unset");
+  });
+
+  // 13. Breaker reset RBAC + auto-reset on configure_provider
+  await test("reset_breaker enforces admin RBAC and configure_provider auto-resets open breaker", async () => {
+    resetCircuitBreakers();
+    recordProviderFailure("anthropic", "auth");
+    assert.equal(getCircuitBreakerState("anthropic").state, "open");
+
+    // Viewer denied reset_breaker
+    const deniedReq = new NextRequest("http://localhost/api/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-nura-role": "viewer" },
+      body: JSON.stringify({ action: "reset_breaker", providerId: "anthropic" }),
+    });
+    const deniedRes = await modelsRoute.POST(deniedReq);
+    assert.equal(deniedRes.status, 403);
+    assert.equal(getCircuitBreakerState("anthropic").state, "open");
+
+    // Admin allowed reset_breaker
+    const okReq = new NextRequest("http://localhost/api/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-nura-role": "admin" },
+      body: JSON.stringify({ action: "reset_breaker", providerId: "anthropic" }),
+    });
+    const okRes = await modelsRoute.POST(okReq);
+    assert.equal(okRes.status, 200);
+    assert.equal(getCircuitBreakerState("anthropic").state, "closed");
+
+    // Re-open breaker and verify unit resetCircuitBreaker helper clears it
+    recordProviderFailure("anthropic", "auth");
+    assert.equal(getCircuitBreakerState("anthropic").state, "open");
+    const resetSnap = resetCircuitBreaker("anthropic");
+    assert.equal(resetSnap.state, "closed");
+    assert.equal(resetSnap.consecutiveFailures, 0);
+
+    // Re-open breaker and verify configure_provider auto-resets it
+    recordProviderFailure("anthropic", "auth");
+    assert.equal(getCircuitBreakerState("anthropic").state, "open");
+    const cfgReq = new NextRequest("http://localhost/api/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-nura-role": "admin" },
+      body: JSON.stringify({
+        action: "configure_provider",
+        providerId: "anthropic",
+        apiKey: null,
+        probeAfterSave: false,
+      }),
+    });
+    const cfgRes = await modelsRoute.POST(cfgReq);
+    assert.equal(cfgRes.status, 200);
+    assert.equal(getCircuitBreakerState("anthropic").state, "closed");
+  });
+
+  // 14. 10/10 dry-run probe covers all 4 non-LLM credentials (zero side effect + redaction)
+  await test("probeCredentialWithOverrides probes tools & queues cleanly with zero side effects", async () => {
+    const draft = "secret-tool-queue-draft-999111";
+
+    for (const id of ["tavily", "firecrawl", "inngest", "trigger"] as const) {
+      // Healthy probe
+      const okProbe = await probeCredentialWithOverrides({
+        credentialId: id,
+        apiKey: draft,
+        fetchImpl: async () => new Response("{}", { status: id === "tavily" ? 422 : 200 }),
+      });
+      assert.equal(okProbe.status, "healthy", `Expected healthy probe for ${id}`);
+      assert.equal(okProbe.cached, false);
+
+      // Auth error redacts draft key
+      const errProbe = await probeCredentialWithOverrides({
+        credentialId: id,
+        apiKey: draft,
+        fetchImpl: async () => {
+          throw new Error(`Rejected ${draft}`);
+        },
+      });
+      assert.equal(errProbe.status, "unhealthy");
+      assert.ok(!errProbe.errorMessage?.includes(draft), `Draft leaked for ${id}`);
+    }
+
+    // Invalid URL rejected for queue providers
+    const badUrl = await probeCredentialWithOverrides({
+      credentialId: "inngest",
+      apiKey: draft,
+      baseUrl: "ftp://evil.local",
+      fetchImpl: async () => {
+        throw new Error("should not call fetch");
+      },
+    });
+    assert.equal(badUrl.errorClass, "invalid_url");
+
+    // Control characters rejected
+    const badCtrl = await probeCredentialWithOverrides({
+      credentialId: "tavily",
+      apiKey: "valid\ninjection",
+      fetchImpl: async () => {
+        throw new Error("should not call fetch");
+      },
+    });
+    assert.equal(badCtrl.errorClass, "invalid_request");
+  });
+
+  // 15. 12/12 routing slots Zod bounds + pre-flight validation gate
+  await test("tierModelConfigSchema bounds and validateRoutingPreFlight scan all 12/12 slots", () => {
+    resetCircuitBreakers();
+    const base = getDefaultModelRouting();
+
+    // Valid runtime params accepted
+    const valid = structuredClone(base);
+    valid.orchestrator.tiers.standard.temperature = 0.3;
+    valid.orchestrator.tiers.standard.maxTokens = 4096;
+    valid.orchestrator.tiers.standard.timeoutMs = 30_000;
+    assert.equal(modelRoutingSchema.safeParse(valid).success, true);
+
+    // Out-of-bounds runtime params rejected
+    const badTemp = structuredClone(base);
+    badTemp.orchestrator.tiers.standard.temperature = 2.5;
+    assert.equal(modelRoutingSchema.safeParse(badTemp).success, false);
+
+    const badTokens = structuredClone(base);
+    badTokens.researcher.tiers.fast.maxTokens = 10;
+    assert.equal(modelRoutingSchema.safeParse(badTokens).success, false);
+
+    const badTimeout = structuredClone(base);
+    badTimeout.critic.tiers.deep.timeoutMs = 500;
+    assert.equal(modelRoutingSchema.safeParse(badTimeout).success, false);
+
+    // Pre-flight scans all 12 slots and flags dead chains when 0 keys set
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    const deadReport = validateRoutingPreFlight(base);
+    assert.equal(deadReport.checkedSlots, 12);
+    assert.equal(deadReport.ok, false);
+    assert.equal(deadReport.errors.length, 4);
+
+    // With Google configured and Google-only routing, pre-flight passes 0 errors
+    process.env.GOOGLE_API_KEY = "AIza-preflight-test-key";
+    try {
+      const googleOnly = structuredClone(base);
+      for (const role of ["orchestrator", "researcher", "critic", "synthesizer"] as const) {
+        googleOnly[role].tiers.fast.model = "google/gemini-3.5-flash-lite";
+        googleOnly[role].tiers.standard.model = "google/gemini-3.8-flash";
+        googleOnly[role].tiers.deep.model = "google/gemini-3.8-flash";
+      }
+      const okReport = validateRoutingPreFlight(googleOnly);
+      assert.equal(okReport.checkedSlots, 12);
+      assert.equal(okReport.ok, true);
+      assert.equal(okReport.errors.length, 0);
+      assert.equal(okReport.warnings.length, 0);
+    } finally {
+      delete process.env.GOOGLE_API_KEY;
     }
   });
 

@@ -581,6 +581,19 @@ export function recordProviderFailure(
   return getCircuitBreakerState(id, nowMs);
 }
 
+export function resetCircuitBreaker(id: ProviderId): CircuitBreakerSnapshot {
+  circuitBreakers.delete(id);
+  const reset = getCircuitBreakerState(id);
+  persistenceHooks.onCircuitChange?.({
+    providerId: id,
+    state: "closed",
+    consecutiveFailures: 0,
+    lastErrorClass: null,
+    openedAtMs: null,
+  });
+  return reset;
+}
+
 export function resetCircuitBreakers(): void {
   circuitBreakers.clear();
 }

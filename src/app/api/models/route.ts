@@ -10,11 +10,13 @@ import {
   modelRoutingSchema,
   saveModelRoutingConfig,
   simulateAllRoles,
+  validateRoutingPreFlight,
 } from "@/mastra/models/config";
 import {
   getCredentialDefinition,
   listCredentialDefinitions,
   listCredentialStatuses,
+  probeCredentialWithOverrides,
   type ExternalCredentialId,
 } from "@/mastra/models/credentials";
 import { upsertProviderEnvVars } from "@/mastra/models/env-store";
@@ -24,8 +26,8 @@ import {
   listProviderDefinitions,
   probeAllProviders,
   probeProvider,
-  probeWithOverrides,
   redactSecrets,
+  resetCircuitBreaker,
   type ProviderId,
 } from "@/mastra/models/registry";
 import { listExecutionTelemetry } from "@/mastra/models/runner";
@@ -54,10 +56,14 @@ const postActionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("test_connection"),
-    providerId: providerIdEnum,
+    providerId: credentialIdEnum,
     apiKey: z.string().max(400).nullable().optional(),
     baseUrl: z.string().max(400).nullable().optional(),
     timeoutMs: z.number().int().min(500).max(15_000).optional(),
+  }),
+  z.object({
+    action: z.literal("reset_breaker"),
+    providerId: providerIdEnum,
   }),
   z.object({
     action: z.literal("configure_provider"),
@@ -77,6 +83,7 @@ function buildControlPlaneSnapshot() {
     credentials: listCredentialStatuses(),
     pricing: listPricingTable(),
     routing,
+    routingValidation: validateRoutingPreFlight(routing),
     simulations: simulateAllRoles(routing),
     telemetry: listExecutionTelemetry(25),
   };
@@ -131,10 +138,11 @@ export async function POST(request: NextRequest) {
   if (parsed.data.action === "simulate") {
     return NextResponse.json({
       simulations: simulateAllRoles(parsed.data.routing),
+      routingValidation: validateRoutingPreFlight(parsed.data.routing),
     });
   }
 
-  // Live probes, dry-run tests with draft keys, and credential writes are admin-only.
+  // Live probes, breaker resets, dry-run tests with draft keys, and credential writes are admin-only.
   const actorRole = resolveRoleFromHeaders(request.headers);
   if (!getRolePolicy(actorRole).canManageModels) {
     const auditAction =
@@ -142,13 +150,17 @@ export async function POST(request: NextRequest) {
         ? "models.provider_config_denied"
         : parsed.data.action === "test_connection"
           ? "models.test_connection_denied"
-          : "models.probe_denied";
+          : parsed.data.action === "reset_breaker"
+            ? "models.breaker_reset_denied"
+            : "models.probe_denied";
     const errorMessage =
       parsed.data.action === "configure_provider"
         ? "Forbidden: only admin can configure provider API keys."
         : parsed.data.action === "test_connection"
           ? "Forbidden: only admin can test provider connections."
-          : "Forbidden: only admin can trigger live provider probes.";
+          : parsed.data.action === "reset_breaker"
+            ? "Forbidden: only admin can reset provider circuit breakers."
+            : "Forbidden: only admin can trigger live provider probes.";
     await appendAuditLog({
       actorRole,
       action: auditAction,
@@ -159,9 +171,22 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: errorMessage }, { status: 403 });
   }
 
+  if (parsed.data.action === "reset_breaker") {
+    resetCircuitBreaker(parsed.data.providerId);
+    clearProbeCache();
+    await appendAuditLog({
+      actorRole,
+      action: "models.breaker_reset",
+      targetType: "provider",
+      targetId: parsed.data.providerId,
+      detail: { state: "closed" },
+    });
+    return NextResponse.json(buildControlPlaneSnapshot());
+  }
+
   if (parsed.data.action === "test_connection") {
-    const probe = await probeWithOverrides({
-      providerId: parsed.data.providerId,
+    const probe = await probeCredentialWithOverrides({
+      credentialId: parsed.data.providerId,
       apiKey: parsed.data.apiKey,
       baseUrl: parsed.data.baseUrl,
       timeoutMs: parsed.data.timeoutMs,
@@ -204,8 +229,12 @@ export async function POST(request: NextRequest) {
       });
 
       const credDef = getCredentialDefinition(parsed.data.providerId);
-      if (credDef?.category === "llm" && parsed.data.probeAfterSave !== false) {
-        await probeProvider(parsed.data.providerId as ProviderId, { force: true });
+      if (credDef?.category === "llm") {
+        // Rotating or clearing an API key resets any stale open circuit breaker.
+        resetCircuitBreaker(parsed.data.providerId as ProviderId);
+        if (parsed.data.probeAfterSave !== false) {
+          await probeProvider(parsed.data.providerId as ProviderId, { force: true });
+        }
       }
     } catch (err) {
       const rawMsg =

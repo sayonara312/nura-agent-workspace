@@ -16,6 +16,7 @@ import type {
   ProbeResult,
   Provider,
   Routing,
+  RoutingValidationReport,
   SecretStoreMode,
   Simulation,
   TelemetryEvent,
@@ -30,6 +31,7 @@ export default function ModelsPage() {
   const [credentials, setCredentials] = useState<CredentialStatusItem[]>([]);
   const [pricing, setPricing] = useState<PricingEntry[]>([]);
   const [routing, setRouting] = useState<Routing | null>(null);
+  const [routingValidation, setRoutingValidation] = useState<RoutingValidationReport | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState("");
   const [simulations, setSimulations] = useState<Record<AgentRoleKey, Simulation> | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
@@ -53,6 +55,7 @@ export default function ModelsPage() {
     if (data.secretStoreMode) setSecretStoreMode(data.secretStoreMode);
     setPricing(data.pricing ?? []);
     setRouting(data.routing);
+    if (data.routingValidation) setRoutingValidation(data.routingValidation);
     setSavedSnapshot(JSON.stringify(data.routing));
     if (data.simulations) setSimulations(data.simulations);
     if (data.telemetry) setTelemetry(data.telemetry);
@@ -85,8 +88,12 @@ export default function ModelsPage() {
         signal: controller.signal,
       })
         .then((r) => (r.ok ? r.json() : null))
-        .then((data: { simulations?: Record<AgentRoleKey, Simulation> } | null) => {
+        .then((data: {
+          simulations?: Record<AgentRoleKey, Simulation>;
+          routingValidation?: RoutingValidationReport;
+        } | null) => {
           if (data?.simulations) setSimulations(data.simulations);
+          if (data?.routingValidation) setRoutingValidation(data.routingValidation);
         })
         .catch(() => {});
     }, 350);
@@ -141,8 +148,29 @@ export default function ModelsPage() {
     }
   }
 
+  async function handleResetBreaker(providerId: string) {
+    setProbeError(null);
+    setConfigNotice(null);
+    try {
+      const res = await fetch("/api/models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset_breaker", providerId }),
+      });
+      if (res.status === 403) return setProbeError(t.models.probeForbidden);
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        return setProbeError(err.error ?? t.models.probeError);
+      }
+      applyPayload((await res.json()) as ModelsApiPayload);
+      setConfigNotice(`Circuit breaker reset for ${providerId}.`);
+    } catch {
+      setProbeError(t.models.probeError);
+    }
+  }
+
   async function handleTestConnection() {
-    if (!editingCredential || editingCredential.category !== "llm") return;
+    if (!editingCredential) return;
     setProbeError(null);
     setTestResult(null);
     setTesting(true);
@@ -342,6 +370,7 @@ export default function ModelsPage() {
             onOpenSetup={openSetup}
             onCloseSetup={() => setEditingId(null)}
             onProbe={handleProbe}
+            onResetBreaker={handleResetBreaker}
             onApiKeyChange={setApiKeyDraft}
             onBaseUrlChange={setBaseUrlDraft}
             onTestConnection={handleTestConnection}
@@ -354,6 +383,7 @@ export default function ModelsPage() {
             providers={providers}
             pricing={pricing}
             routing={routing}
+            routingValidation={routingValidation}
             simulations={simulations}
             isDirty={isDirty}
             showSim={showSim}

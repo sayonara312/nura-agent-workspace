@@ -2,6 +2,7 @@ export type AgentRoleKey = "orchestrator" | "researcher" | "critic" | "synthesiz
 export type ModelTier = "fast" | "standard" | "deep";
 export type ModelsPageTab = "providers" | "routing" | "pricing" | "telemetry";
 export type CredentialCategory = "llm" | "tools" | "queue";
+export type CredentialOrigin = "vault" | "env_file" | "os_env" | "unset";
 export type SecretStoreMode = "env" | "vault";
 
 export type ProbeStatus =
@@ -75,6 +76,7 @@ export type CredentialStatusItem = {
   baseUrlConfigured: boolean;
   baseUrlOrigin: string | null;
   source: "vault" | "env" | "unset";
+  origin?: CredentialOrigin;
   updatedAt: string | null;
 };
 
@@ -93,6 +95,25 @@ export type TierConfig = {
   model: string;
   maxRetries: number;
   fallback: string[];
+  temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+};
+
+export type RoutingValidationIssue = {
+  severity: "error" | "warning";
+  role: AgentRoleKey;
+  tier: ModelTier;
+  model: string;
+  code: string;
+  message: string;
+};
+
+export type RoutingValidationReport = {
+  ok: boolean;
+  checkedSlots: number;
+  errors: RoutingValidationIssue[];
+  warnings: RoutingValidationIssue[];
 };
 
 export type RoleRouting = {
@@ -151,6 +172,7 @@ export type ModelsApiPayload = {
   credentials?: CredentialStatusItem[];
   pricing?: PricingEntry[];
   routing: Routing;
+  routingValidation?: RoutingValidationReport;
   simulations?: Record<AgentRoleKey, Simulation>;
   telemetry?: TelemetryEvent[];
 };

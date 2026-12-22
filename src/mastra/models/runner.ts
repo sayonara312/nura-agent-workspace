@@ -215,6 +215,9 @@ export interface ExecuteWithRoutingOptions<T> {
     tier: ModelTier;
     attempt: number;
     source: "primary" | "fallback";
+    temperature?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
   }) => Promise<T>;
 }
 
@@ -323,6 +326,9 @@ export async function executeWithRoutingChain<T>(
               tier: candidate.tier,
               attempt,
               source: candidate.source,
+              temperature: candidate.temperature,
+              maxTokens: candidate.maxTokens,
+              timeoutMs: candidate.timeoutMs,
             }),
         );
 

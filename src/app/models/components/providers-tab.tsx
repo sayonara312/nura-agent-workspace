@@ -40,6 +40,7 @@ type ProvidersTabProps = {
   onOpenSetup: (cred: CredentialStatusItem) => void;
   onCloseSetup: () => void;
   onProbe: (providerId: string) => void;
+  onResetBreaker: (providerId: string) => void;
   onApiKeyChange: (val: string) => void;
   onBaseUrlChange: (val: string) => void;
   onTestConnection: () => void;
@@ -61,6 +62,7 @@ export function ProvidersTab({
   onOpenSetup,
   onCloseSetup,
   onProbe,
+  onResetBreaker,
   onApiKeyChange,
   onBaseUrlChange,
   onTestConnection,
@@ -107,8 +109,13 @@ export function ProvidersTab({
                       </div>
                       <span
                         className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] ${getSourceBadgeClass(cred.source)}`}
+                        title={`origin: ${cred.origin ?? cred.source}`}
                       >
-                        {cred.source}
+                        {cred.origin === "os_env"
+                          ? "os_env"
+                          : cred.origin === "env_file"
+                            ? "env_file"
+                            : cred.source}
                       </span>
                     </div>
                     <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-[10px] text-ink-faint">
@@ -118,16 +125,29 @@ export function ProvidersTab({
                       )}
                     </div>
                     {provider && (
-                      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[10px] text-ink-muted tabular-nums">
-                        <span>probe: {provider.probe.status}</span>
-                        {provider.probe.latencyMs !== null && (
-                          <span>{provider.probe.latencyMs}ms</span>
-                        )}
-                        <span
-                          className={`rounded px-1 py-0.5 text-[9px] ${getCircuitBadgeClass(provider.circuit.state)}`}
-                        >
-                          {provider.circuit.state}
-                        </span>
+                      <div className="mt-2 space-y-1 font-mono text-[10px] text-ink-muted tabular-nums">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <span>probe: {provider.probe.status}</span>
+                          {provider.probe.latencyMs !== null && (
+                            <span>{provider.probe.latencyMs}ms</span>
+                          )}
+                          <span
+                            className={`rounded px-1 py-0.5 text-[9px] ${getCircuitBadgeClass(provider.circuit.state)}`}
+                          >
+                            {provider.circuit.state}
+                          </span>
+                        </div>
+                        {(provider.probe.errorClass || provider.probe.errorMessage) &&
+                          provider.probe.status !== "healthy" &&
+                          provider.probe.status !== "unconfigured" && (
+                            <p
+                              className="truncate text-[10px] text-danger-text"
+                              title={provider.probe.errorMessage ?? provider.probe.errorClass ?? undefined}
+                            >
+                              {provider.probe.errorClass ? `[${provider.probe.errorClass}] ` : ""}
+                              {provider.probe.errorMessage ?? ""}
+                            </p>
+                          )}
                       </div>
                     )}
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line-subtle pt-2.5">
@@ -148,6 +168,15 @@ export function ProvidersTab({
                         >
                           <RefreshCw className={`h-3 w-3 ${isProbing ? "animate-spin" : ""}`} />
                           {labels.fetchModels}
+                        </button>
+                      )}
+                      {provider && provider.circuit.state !== "closed" && (
+                        <button
+                          type="button"
+                          onClick={() => onResetBreaker(cred.id)}
+                          className="inline-flex items-center gap-1 rounded border border-danger-border bg-danger-soft px-2 py-1 text-[11px] font-medium text-danger-text hover:opacity-90"
+                        >
+                          Reset Breaker
                         </button>
                       )}
                     </div>
@@ -176,6 +205,7 @@ export function ProvidersTab({
           onApiKeyChange={onApiKeyChange}
           onBaseUrlChange={onBaseUrlChange}
           onTestConnection={onTestConnection}
+          onResetBreaker={onResetBreaker}
           onSave={onSave}
           onClose={onCloseSetup}
         />

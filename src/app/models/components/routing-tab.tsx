@@ -13,6 +13,7 @@ import {
   type PricingEntry,
   type Provider,
   type Routing,
+  type RoutingValidationReport,
   type Simulation,
   type TierConfig,
 } from "./types";
@@ -21,6 +22,7 @@ type RoutingTabProps = {
   providers: Provider[];
   pricing: PricingEntry[];
   routing: Routing | null;
+  routingValidation?: RoutingValidationReport | null;
   simulations: Record<AgentRoleKey, Simulation> | null;
   isDirty: boolean;
   showSim: boolean;
@@ -53,6 +55,7 @@ export function RoutingTab({
   providers,
   pricing,
   routing,
+  routingValidation,
   simulations,
   isDirty,
   showSim,
@@ -190,24 +193,94 @@ export function RoutingTab({
     });
   }
 
+  function applySingleProviderPreset(primaryModel: string, fastModel: string) {
+    if (!routing) return;
+    const next = structuredClone(routing);
+    for (const { key } of ROLES) {
+      const fb = primaryModel === fastModel ? [] : [fastModel];
+      next[key].tiers.fast = { ...next[key].tiers.fast, model: fastModel, fallback: [] };
+      next[key].tiers.standard = { ...next[key].tiers.standard, model: primaryModel, fallback: fb };
+      next[key].tiers.deep = { ...next[key].tiers.deep, model: primaryModel, fallback: fb };
+    }
+    onRoutingChange(next);
+  }
+
+  const googleConfigured = configuredProviderIds.has("google");
+
   return (
     <div className="mt-5">
-      <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
-        {TIERS.map((tier) => (
-          <button
-            key={tier}
-            type="button"
-            onClick={() => setActiveTier(tier)}
-            className={`rounded px-3.5 py-1 text-xs font-medium transition-colors ${
-              activeTier === tier
-                ? "bg-surface-sidebar text-ink"
-                : "text-ink-faint hover:text-ink"
-            }`}
-          >
-            {tierLabels[tier]}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
+          {TIERS.map((tier) => (
+            <button
+              key={tier}
+              type="button"
+              onClick={() => setActiveTier(tier)}
+              className={`rounded px-3.5 py-1 text-xs font-medium transition-colors ${
+                activeTier === tier
+                  ? "bg-surface-sidebar text-ink"
+                  : "text-ink-faint hover:text-ink"
+              }`}
+            >
+              {tierLabels[tier]}
+            </button>
+          ))}
+        </div>
+
+        {routing && googleConfigured && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                applySingleProviderPreset("google/gemini-3.8-flash", "google/gemini-3.5-flash-lite")
+              }
+              className="rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface-sidebar"
+            >
+              Preset: Google Only
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applySingleProviderPreset(
+                  "google/gemini-3.5-flash-lite",
+                  "google/gemini-3.5-flash-lite",
+                )
+              }
+              className="rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:bg-surface-sidebar hover:text-ink"
+            >
+              Preset: Flash Lite All
+            </button>
+          </div>
+        )}
       </div>
+
+      {routingValidation && (routingValidation.errors.length > 0 || routingValidation.warnings.length > 0) && (
+        <div
+          className={`mt-3 rounded-md border px-3.5 py-2.5 text-[11px] ${
+            routingValidation.errors.length > 0
+              ? "border-danger-border bg-danger-soft text-danger-text"
+              : "border-line bg-warn-soft/50 text-warn-text"
+          }`}
+        >
+          <p className="font-semibold">
+            Pre-Flight Check ({routingValidation.checkedSlots} slots):{" "}
+            {routingValidation.errors.length} error(s), {routingValidation.warnings.length}{" "}
+            warning(s)
+          </p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4 font-mono text-[10px]">
+            {routingValidation.errors.slice(0, 4).map((issue, idx) => (
+              <li key={`err-${idx}`}>
+                [{issue.role}/{issue.tier}] {issue.message}
+              </li>
+            ))}
+            {routingValidation.warnings.slice(0, 4).map((issue, idx) => (
+              <li key={`warn-${idx}`}>
+                [{issue.role}/{issue.tier}] {issue.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {routing && (
         <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-surface">
@@ -353,21 +426,86 @@ export function RoutingTab({
                       </div>
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      <input
-                        type="number"
-                        min={0}
-                        max={5}
-                        value={tierCfg.maxRetries}
-                        onChange={(e) =>
-                          updateTier(key, activeTier, {
-                            maxRetries: Math.max(
-                              0,
-                              Math.min(5, Number(e.target.value) || 0),
-                            ),
-                          })
-                        }
-                        className="w-16 rounded-md border border-line bg-surface px-2 py-1.5 text-right font-mono text-xs text-ink tabular-nums focus:border-accent focus:outline-none"
-                      />
+                      <div className="flex flex-col items-end gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          max={5}
+                          aria-label={`${label} ${activeTier} maxRetries`}
+                          value={tierCfg.maxRetries}
+                          onChange={(e) =>
+                            updateTier(key, activeTier, {
+                              maxRetries: Math.max(
+                                0,
+                                Math.min(5, Number(e.target.value) || 0),
+                              ),
+                            })
+                          }
+                          className="w-16 rounded-md border border-line bg-surface px-2 py-1 text-right font-mono text-xs text-ink tabular-nums focus:border-accent focus:outline-none"
+                        />
+                        <div className="flex flex-wrap justify-end gap-1 font-mono text-[9px] text-ink-faint">
+                          <label className="flex items-center gap-1" title="temperature (0-2)">
+                            <span>T</span>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min={0}
+                              max={2}
+                              placeholder="-"
+                              value={tierCfg.temperature ?? ""}
+                              onChange={(e) =>
+                                updateTier(key, activeTier, {
+                                  temperature:
+                                    e.target.value === ""
+                                      ? undefined
+                                      : Math.max(0, Math.min(2, Number(e.target.value))),
+                                })
+                              }
+                              className="w-11 rounded border border-line bg-surface-subtle px-1 py-0.5 text-right text-[10px] text-ink tabular-nums focus:border-accent focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1" title="maxTokens (64-128000)">
+                            <span>Tok</span>
+                            <input
+                              type="number"
+                              step="256"
+                              min={64}
+                              max={128000}
+                              placeholder="-"
+                              value={tierCfg.maxTokens ?? ""}
+                              onChange={(e) =>
+                                updateTier(key, activeTier, {
+                                  maxTokens:
+                                    e.target.value === ""
+                                      ? undefined
+                                      : Math.max(64, Math.min(128000, Number(e.target.value))),
+                                })
+                              }
+                              className="w-14 rounded border border-line bg-surface-subtle px-1 py-0.5 text-right text-[10px] text-ink tabular-nums focus:border-accent focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1" title="timeoutMs (1000-300000)">
+                            <span>ms</span>
+                            <input
+                              type="number"
+                              step="1000"
+                              min={1000}
+                              max={300000}
+                              placeholder="-"
+                              value={tierCfg.timeoutMs ?? ""}
+                              onChange={(e) =>
+                                updateTier(key, activeTier, {
+                                  timeoutMs:
+                                    e.target.value === ""
+                                      ? undefined
+                                      : Math.max(1000, Math.min(300000, Number(e.target.value))),
+                                })
+                              }
+                              className="w-14 rounded border border-line bg-surface-subtle px-1 py-0.5 text-right text-[10px] text-ink tabular-nums focus:border-accent focus:outline-none"
+                            />
+                          </label>
+                        </div>
+                      </div>
                     </td>
                   </tr>
                 );
