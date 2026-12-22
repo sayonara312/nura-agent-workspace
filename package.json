@@ -14,7 +14,8 @@
     "test:rbac": "tsx src/mastra/auth/api-rbac-contract.test.ts",
     "test:schema": "tsx src/db/schema-drift.test.ts",
     "test:tools": "tsx src/mastra/tools/tool-guardrails-contract.test.ts",
-    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools"
+    "test:queue": "tsx src/worker/queue-contract.test.ts",
+    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.142",
