@@ -141,7 +141,10 @@ export const PROVIDER_DEFINITIONS: readonly ProviderDefinition[] = [
     probePath: "/models",
     discoveryPath: "/models",
     authStyle: "google-query-key",
-    suggestedModels: ["google/gemini-3.8-flash"],
+    suggestedModels: [
+      "google/gemini-3.8-flash",
+      "google/gemini-3.5-flash-lite",
+    ],
   },
   {
     id: "openrouter",

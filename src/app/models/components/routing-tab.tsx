@@ -71,7 +71,9 @@ export function RoutingTab({
     return providers.map((p) => {
       const liveModels = p.discoveredModels;
       const hasLive = p.discoverySource === "live" && liveModels.length > 0;
-      const models = hasLive ? liveModels : p.suggestedModels;
+      const models = hasLive
+        ? Array.from(new Set([...liveModels, ...p.suggestedModels]))
+        : p.suggestedModels;
       return {
         id: p.id,
         label: p.label,
