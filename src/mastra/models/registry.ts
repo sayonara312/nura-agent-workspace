@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { DEFAULT_POLICY, loadPolicyConfig } from "@/mastra/governance/policy";
 
 export type ProviderId =
   | "openai"
@@ -271,10 +272,10 @@ const STATIC_CAPABILITIES: Array<{
   },
 ];
 
-export const PROBE_CACHE_TTL_MS = 60_000;
-export const PROBE_TIMEOUT_MS = 4_000;
-export const CIRCUIT_FAILURE_THRESHOLD = 3;
-export const CIRCUIT_COOLDOWN_MS = 30_000;
+export const PROBE_CACHE_TTL_MS = DEFAULT_POLICY.resilience.probeCacheTtlMs;
+export const PROBE_TIMEOUT_MS = DEFAULT_POLICY.resilience.probeTimeoutMs;
+export const CIRCUIT_FAILURE_THRESHOLD = DEFAULT_POLICY.resilience.failureThreshold;
+export const CIRCUIT_COOLDOWN_MS = DEFAULT_POLICY.resilience.cooldownMs;
 const MAX_DISCOVERED_MODELS = 50;
 
 interface MutableCircuitBreaker {
@@ -327,7 +328,7 @@ export function hydrateCircuitBreaker(snapshot: {
 
 export function hydrateProbeSnapshot(
   probe: ProviderProbeResult,
-  cacheTtlMs: number = PROBE_CACHE_TTL_MS,
+  cacheTtlMs: number = loadPolicyConfig().policy.resilience.probeCacheTtlMs,
 ): void {
   const checkedMs = probe.checkedAt ? Date.parse(probe.checkedAt) : NaN;
   const expiresAtMs = Number.isFinite(checkedMs)
@@ -501,7 +502,7 @@ function getOrCreateBreaker(id: ProviderId): MutableCircuitBreaker {
 export function getCircuitBreakerState(
   id: ProviderId,
   nowMs: number = Date.now(),
-  cooldownMs: number = CIRCUIT_COOLDOWN_MS,
+  cooldownMs: number = loadPolicyConfig().policy.resilience.cooldownMs,
 ): CircuitBreakerSnapshot {
   const breaker = getOrCreateBreaker(id);
   if (breaker.state === "open" && breaker.openedAtMs !== null) {
@@ -558,7 +559,9 @@ export function recordProviderFailure(
   options?: { nowMs?: number; failureThreshold?: number },
 ): CircuitBreakerSnapshot {
   const nowMs = options?.nowMs ?? Date.now();
-  const threshold = options?.failureThreshold ?? CIRCUIT_FAILURE_THRESHOLD;
+  const threshold =
+    options?.failureThreshold ??
+    loadPolicyConfig().policy.resilience.failureThreshold;
   const breaker = getOrCreateBreaker(id);
 
   breaker.consecutiveFailures += 1;
@@ -723,8 +726,9 @@ export async function probeProvider(
 
   const nowMs = options?.nowMs ?? Date.now();
   const force = options?.force ?? false;
-  const cacheTtlMs = options?.cacheTtlMs ?? PROBE_CACHE_TTL_MS;
-  const timeoutMs = options?.timeoutMs ?? PROBE_TIMEOUT_MS;
+  const resilience = loadPolicyConfig().policy.resilience;
+  const cacheTtlMs = options?.cacheTtlMs ?? resilience.probeCacheTtlMs;
+  const timeoutMs = options?.timeoutMs ?? resilience.probeTimeoutMs;
   const fetchFn = options?.fetchImpl ?? fetch;
 
   if (!isProviderConfigured(providerId)) {

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { loadPolicyConfig } from "@/mastra/governance/policy";
 import {
   type ProviderStatus,
   getActiveModelOverride,
@@ -457,6 +458,8 @@ export function validateRoutingPreFlight(
   options?: { nowMs?: number },
 ): RoutingValidationReport {
   const nowMs = options?.nowMs ?? Date.now();
+  const enforceStructuredOutput =
+    loadPolicyConfig().policy.quality.enforceStructuredOutput;
   const errors: RoutingValidationIssue[] = [];
   const warnings: RoutingValidationIssue[] = [];
   let checkedSlots = 0;
@@ -509,14 +512,18 @@ export function validateRoutingPreFlight(
       }
 
       const caps = getModelCapabilities(primaryModel);
-      if (req.structuredOutput && caps.structuredOutput === false) {
-        warnings.push({
-          severity: "warning",
+      if (
+        enforceStructuredOutput &&
+        req.structuredOutput &&
+        caps.structuredOutput === false
+      ) {
+        errors.push({
+          severity: "error",
           role,
           tier,
           model: primaryModel,
           code: "missing_structured_output",
-          message: `Model "${primaryModel}" does not advertise structuredOutput required by "${role}".`,
+          message: `Model "${primaryModel}" does not support structuredOutput required by policy invariant for "${role}".`,
         });
       }
       if (req.toolCalling && caps.toolCalling === false) {

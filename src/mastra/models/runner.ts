@@ -19,8 +19,14 @@ import {
 import {
   BudgetExceededError,
   type BudgetPolicy,
+  type BudgetSnapshot,
   enforceBudgetCap,
 } from "../governance/budget";
+import {
+  decideTierEscalation,
+  loadPolicyConfig,
+  type PolicyConfig,
+} from "../governance/policy";
 
 export { getActiveModelOverride };
 
@@ -201,6 +207,8 @@ export interface ExecuteWithRoutingOptions<T> {
   actorRole?: string;
   stepsUsed?: number;
   budgetPolicy?: BudgetPolicy;
+  budgetSnapshot?: BudgetSnapshot;
+  policy?: PolicyConfig;
   enforceBudget?: boolean;
   routing?: ModelRoutingConfig;
   startTier?: ModelTier;
@@ -209,6 +217,13 @@ export interface ExecuteWithRoutingOptions<T> {
   baseDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
   nowMs?: () => number;
+  /**
+   * Optional quality/validation scorer evaluated after a successful call.
+   * When `score < policy.escalation.escalationScoreThreshold` or
+   * `validationFailed === true`, auto-escalates `fast -> standard -> deep`
+   * if budget cap and approval threshold allow.
+   */
+  evaluateQuality?: (value: T) => { score: number; validationFailed?: boolean };
   execute: (ctx: {
     model: string;
     providerId: ProviderId | null;
@@ -233,6 +248,7 @@ export async function executeWithRoutingChain<T>(
   options: ExecuteWithRoutingOptions<T>,
 ): Promise<ExecutionResult<T>> {
   const routing = options.routing ?? loadModelRoutingConfig().routing;
+  const activePolicy = options.policy ?? loadPolicyConfig().policy;
   const resolved = resolveExecutionChain(options.role, routing, {
     startTier: options.startTier,
     escalate: options.escalate ?? true,
@@ -245,14 +261,15 @@ export async function executeWithRoutingChain<T>(
   const startedAt = nowFn();
 
   const shouldEnforceBudget = options.enforceBudget ?? Boolean(options.runId);
+  let liveBudgetSnapshot: BudgetSnapshot | undefined = options.budgetSnapshot;
   if (shouldEnforceBudget) {
     try {
-      await enforceBudgetCap({
+      liveBudgetSnapshot = await enforceBudgetCap({
         runId: options.runId,
         actorRole: options.actorRole,
         role: options.role,
         stepsUsed: options.stepsUsed ?? 0,
-        policy: options.budgetPolicy,
+        policy: options.budgetPolicy ?? activePolicy.budget,
       });
     } catch (err) {
       if (err instanceof BudgetExceededError) {
@@ -308,7 +325,14 @@ export async function executeWithRoutingChain<T>(
   for (let candIdx = 0; candIdx < resolved.candidates.length; candIdx += 1) {
     const candidate = resolved.candidates[candIdx];
     const providerId = getProviderIdFromModel(candidate.model);
-    const maxAttempts = 1 + Math.max(0, candidate.maxRetries);
+    const maxAttempts =
+      1 +
+      Math.max(
+        0,
+        Math.min(candidate.maxRetries, activePolicy.resilience.maxRetries),
+      );
+    const effectiveTimeoutMs =
+      candidate.timeoutMs ?? activePolicy.resilience.timeoutMs;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       totalAttempts += 1;
@@ -328,13 +352,55 @@ export async function executeWithRoutingChain<T>(
               source: candidate.source,
               temperature: candidate.temperature,
               maxTokens: candidate.maxTokens,
-              timeoutMs: candidate.timeoutMs,
+              timeoutMs: effectiveTimeoutMs,
             }),
         );
 
         const attemptLatency = Math.max(0, nowFn() - attemptStart);
         const totalLatency = Math.max(0, nowFn() - startedAt);
         if (providerId) recordProviderSuccess(providerId);
+
+        if (options.evaluateQuality) {
+          const qualityCheck = options.evaluateQuality(value);
+          const escalation = decideTierEscalation({
+            currentTier: candidate.tier,
+            score: qualityCheck.score,
+            validationFailed: qualityCheck.validationFailed,
+            budgetSnapshot: liveBudgetSnapshot,
+            policy: activePolicy,
+          });
+          if (escalation.shouldEscalate && escalation.nextTier) {
+            const tierRank: Record<ModelTier, number> = {
+              fast: 0,
+              standard: 1,
+              deep: 2,
+            };
+            const curRank = tierRank[candidate.tier];
+            const maxRank = tierRank[activePolicy.escalation.maxEscalationTier];
+            const nextIdx = resolved.candidates.findIndex(
+              (c, i) =>
+                i > candIdx &&
+                tierRank[c.tier] > curRank &&
+                tierRank[c.tier] <= maxRank,
+            );
+            if (nextIdx > candIdx) {
+              const targetTier = resolved.candidates[nextIdx].tier;
+              history.push({
+                tier: candidate.tier,
+                model: candidate.model,
+                providerId,
+                source: candidate.source,
+                attempt,
+                ok: false,
+                latencyMs: attemptLatency,
+                errorClass: null,
+                errorMessage: `Auto-escalated ${candidate.tier} -> ${targetTier} (${escalation.reason}, score=${qualityCheck.score})`,
+              });
+              candIdx = nextIdx - 1;
+              break;
+            }
+          }
+        }
 
         history.push({
           tier: candidate.tier,
@@ -396,6 +462,7 @@ export async function executeWithRoutingChain<T>(
         if (providerId) {
           recordProviderFailure(providerId, classified.errorClass, {
             nowMs: nowFn(),
+            failureThreshold: activePolicy.resilience.failureThreshold,
           });
         }
 

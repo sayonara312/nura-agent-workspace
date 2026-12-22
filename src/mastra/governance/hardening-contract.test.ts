@@ -40,6 +40,7 @@ const API_GET_POLICY_MATRIX: Record<string, "public_read" | "redacted_governance
   "/api/lessons": "public_read",
   "/api/mcp/servers": "secret_stripped_read",
   "/api/models": "secret_stripped_read",
+  "/api/policy": "secret_stripped_read",
   "/api/readiness": "secret_stripped_read",
   "/api/runs": "public_read",
   "/api/runs/[id]": "public_read",

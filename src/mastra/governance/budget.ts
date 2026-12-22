@@ -4,14 +4,20 @@ import {
   getDailyUsageTotal,
   getRunUsageTotal,
 } from "@/db/governance-repository";
+import { loadPolicyConfig } from "./policy";
 
 export interface BudgetPolicy {
   maxCostUsdPerRun: number;
   maxCostUsdPerDay: number;
   maxSteps: number;
+  requireApprovalAboveUsd?: number;
 }
 
-export type BudgetRuleId = "max_cost_per_run" | "max_cost_per_day" | "max_steps";
+export type BudgetRuleId =
+  | "max_cost_per_run"
+  | "max_cost_per_day"
+  | "max_steps"
+  | "require_approval_above_usd";
 
 export interface BudgetSnapshot {
   runCostUsd: number;
@@ -27,20 +33,8 @@ export interface BudgetGateDecision {
   reason: string | null;
 }
 
-function parsePositiveEnvNumber(key: string, fallback: number): number {
-  const raw = process.env[key]?.trim();
-  if (!raw) return fallback;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
-  return parsed;
-}
-
 export function getBudgetPolicy(): BudgetPolicy {
-  return {
-    maxCostUsdPerRun: parsePositiveEnvNumber("MAX_COST_USD_PER_RUN", 1.0),
-    maxCostUsdPerDay: parsePositiveEnvNumber("MAX_COST_USD_PER_DAY", 10.0),
-    maxSteps: Math.max(1, Math.floor(parsePositiveEnvNumber("MAX_STEPS_PER_RUN", 25))),
-  };
+  return { ...loadPolicyConfig().policy.budget };
 }
 
 /**
@@ -78,6 +72,20 @@ export function evaluateBudgetGate(
       currentValue: snapshot.dailyCostUsd,
       limitValue: policy.maxCostUsdPerDay,
       reason: `Daily budget exceeded ($${snapshot.dailyCostUsd.toFixed(4)} / $${policy.maxCostUsdPerDay.toFixed(2)}). Approval required to continue.`,
+    };
+  }
+
+  if (
+    typeof policy.requireApprovalAboveUsd === "number" &&
+    Number.isFinite(policy.requireApprovalAboveUsd) &&
+    snapshot.runCostUsd >= policy.requireApprovalAboveUsd
+  ) {
+    return {
+      allowed: false,
+      violatedRule: "require_approval_above_usd",
+      currentValue: snapshot.runCostUsd,
+      limitValue: policy.requireApprovalAboveUsd,
+      reason: `Run cost ($${snapshot.runCostUsd.toFixed(4)}) reached approval threshold ($${policy.requireApprovalAboveUsd.toFixed(2)}). Human approval required to continue.`,
     };
   }
 

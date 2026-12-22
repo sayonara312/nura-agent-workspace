@@ -166,6 +166,22 @@ const API_RBAC_MATRIX: MatrixEntry[] = [
     note: "canManageModels",
   },
   {
+    route: "/api/policy",
+    method: "POST",
+    allowedRoles: ["viewer", "product", "infra", "admin"],
+    authMode: "action_scoped",
+    note: "action=dry_run is a read-only impact simulation across 62 golden evals",
+  },
+  {
+    route: "/api/policy",
+    method: "PUT",
+    allowedRoles: ["admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "policy.update_denied",
+    auditActionOnAllow: "policy.updated",
+    note: "Versioned unified policy control plane; admin only with optimistic locking (409)",
+  },
+  {
     route: "/api/research",
     method: "POST",
     allowedRoles: ["viewer", "product", "infra", "admin"],
@@ -388,7 +404,7 @@ async function main() {
     const stale = Array.from(matrixKeys).filter((k) => !discoveredKeys.has(k));
     assert.deepEqual(unmapped, [], `Unmapped mutating routes: ${unmapped.join(", ")}`);
     assert.deepEqual(stale, [], `Stale matrix entries: ${stale.join(", ")}`);
-    assert.equal(discovered.length, 27, `Expected 27 mutating endpoints, found ${discovered.length}`);
+    assert.equal(discovered.length, 29, `Expected 29 mutating endpoints, found ${discovered.length}`);
   });
 
   await check("every mutating route file references code-level auth/audit guard", async () => {

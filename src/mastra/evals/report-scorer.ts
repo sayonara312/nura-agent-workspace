@@ -1,3 +1,4 @@
+import { loadPolicyConfig, type QualityPolicyConfig } from "@/mastra/governance/policy";
 import type { ResearchReport } from "@/mastra/schemas/research";
 
 export type EvalStatus = "pass" | "warn" | "fail";
@@ -81,17 +82,32 @@ function normalizeUrlForDedup(raw: string): string {
   }
 }
 
-function statusFromScore(score: number): EvalStatus {
-  if (score >= 85) return "pass";
-  if (score >= 60) return "warn";
+function statusFromScore(
+  score: number,
+  quality: Pick<QualityPolicyConfig, "passScoreThreshold" | "warnScoreThreshold">,
+): EvalStatus {
+  if (score >= quality.passScoreThreshold) return "pass";
+  if (score >= quality.warnScoreThreshold) return "warn";
   return "fail";
 }
 
 /**
  * Deterministic, zero-cost evaluation scorer for Deep Research reports.
  * Runs in milliseconds in CI and production without spending LLM tokens.
+ * Thresholds come from the unified Policy Control Plane (zero magic numbers).
  */
-export function evaluateReport(report: ResearchReport): ReportEvalResult {
+export function evaluateReport(
+  report: ResearchReport,
+  qualityOverride?: Partial<QualityPolicyConfig>,
+): ReportEvalResult {
+  const baseQuality = loadPolicyConfig().policy.quality;
+  const quality: QualityPolicyConfig = {
+    ...baseQuality,
+    ...qualityOverride,
+    // Hard-locked invariants: callers can NEVER weaken these gates.
+    maxHallucinatedCitations: 0,
+    enforceStructuredOutput: true,
+  };
   const knownIds = new Set<string>();
   const duplicateCitationIdSet = new Set<string>();
   for (const c of report.citations) {
@@ -225,7 +241,7 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
       label: "Citation Integrity",
       score: integrityScore,
       weight: 0.35,
-      status: statusFromScore(integrityScore),
+      status: statusFromScore(integrityScore, quality),
       detail:
         hallucinatedIds.length === 0 && duplicateCitationIds.length === 0
           ? "Tất cả trích dẫn [C#] đều khớp với nguồn thật."
@@ -245,7 +261,7 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
       label: "Section Coverage",
       score: coverageScore,
       weight: 0.25,
-      status: statusFromScore(coverageScore),
+      status: statusFromScore(coverageScore, quality),
       detail:
         uncitedSections.length === 0
           ? `${report.sections.length}/${report.sections.length} mục đều có dẫn chứng.`
@@ -256,7 +272,7 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
       label: "Source Utilization",
       score: utilizationScore,
       weight: 0.15,
-      status: statusFromScore(utilizationScore),
+      status: statusFromScore(utilizationScore, quality),
       detail:
         unusedCitationIds.length === 0
           ? "100% nguồn thu thập được dùng trong bài."
@@ -267,7 +283,7 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
       label: "URL Hygiene",
       score: urlHygieneScore,
       weight: 0.15,
-      status: statusFromScore(urlHygieneScore),
+      status: statusFromScore(urlHygieneScore, quality),
       detail:
         badUrlCount === 0
           ? "Tất cả URL hợp lệ và không trùng lặp."
@@ -278,7 +294,7 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
       label: "Completeness",
       score: structureScore,
       weight: 0.1,
-      status: statusFromScore(structureScore),
+      status: statusFromScore(structureScore, quality),
       detail: `${checks.filter(Boolean).length}/${checks.length} thành phần báo cáo đầy đủ.`,
     },
   ];
@@ -287,11 +303,17 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
     metrics.reduce((acc, m) => acc + m.score * m.weight, 0),
   );
 
-  // Hard gate: any hallucinated or duplicate citation ID fails the report
-  const verdict: EvalStatus =
-    hallucinatedIds.length > 0 || duplicateCitationIds.length > 0
+  // Hard gate: any hallucinated or duplicate citation ID ALWAYS fails the report.
+  let verdict: EvalStatus =
+    hallucinatedIds.length > quality.maxHallucinatedCitations ||
+    duplicateCitationIds.length > 0
       ? "fail"
-      : statusFromScore(overallScore);
+      : statusFromScore(overallScore, quality);
+
+  // Policy gate: coverage below `minCitationCoverage` cannot receive a PASS verdict.
+  if (verdict === "pass" && coverageScore < quality.minCitationCoverage) {
+    verdict = "warn";
+  }
 
   return {
     overallScore,

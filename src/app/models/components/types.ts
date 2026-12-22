@@ -1,6 +1,6 @@
 export type AgentRoleKey = "orchestrator" | "researcher" | "critic" | "synthesizer";
 export type ModelTier = "fast" | "standard" | "deep";
-export type ModelsPageTab = "providers" | "routing" | "pricing" | "telemetry";
+export type ModelsPageTab = "providers" | "routing" | "thresholds" | "pricing" | "telemetry";
 export type CredentialCategory = "llm" | "tools" | "queue";
 export type CredentialOrigin = "vault" | "env_file" | "os_env" | "unset";
 export type SecretStoreMode = "env" | "vault";

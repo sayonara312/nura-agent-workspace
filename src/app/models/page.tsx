@@ -7,6 +7,7 @@ import { useI18n } from "@/i18n/context";
 import { PricingTab, TelemetryTab } from "./components/pricing-telemetry-tab";
 import { ProvidersTab } from "./components/providers-tab";
 import { RoutingTab } from "./components/routing-tab";
+import { ThresholdsQualityTab } from "./components/thresholds-quality-tab";
 import type {
   AgentRoleKey,
   CredentialStatusItem,
@@ -260,6 +261,7 @@ export default function ModelsPage() {
   const tabs: Array<{ key: ModelsPageTab; label: string }> = [
     { key: "providers", label: "Providers & Keys" },
     { key: "routing", label: "Routing (3-tier)" },
+    { key: "thresholds", label: "Thresholds & Quality" },
     { key: "pricing", label: "Pricing" },
     { key: "telemetry", label: "Telemetry" },
   ];
@@ -401,6 +403,7 @@ export default function ModelsPage() {
           />
         )}
 
+        {activeTab === "thresholds" && <ThresholdsQualityTab />}
         {activeTab === "pricing" && <PricingTab pricing={pricing} />}
         {activeTab === "telemetry" && (
           <TelemetryTab telemetry={telemetry} title={t.models.telemetryTitle} emptyText={t.models.telemetryEmpty} />
