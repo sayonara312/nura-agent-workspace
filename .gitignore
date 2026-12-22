@@ -41,8 +41,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# local sqlite / libsql database
+# local sqlite / libsql database & runtime config files
 /data/*.db*
+/data/*.json
 
 # local multi-instance MCP config (copy from mcp.servers.example.json)
 /mcp.servers.json

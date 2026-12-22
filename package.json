@@ -16,7 +16,8 @@
     "test:tools": "tsx src/mastra/tools/tool-guardrails-contract.test.ts",
     "test:queue": "tsx src/worker/queue-contract.test.ts",
     "test:hardening": "tsx src/mastra/governance/hardening-contract.test.ts",
-    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:hardening"
+    "test:layout": "tsx src/layout/layout-contract.test.ts",
+    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:hardening && npm run test:layout"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.142",

@@ -1,0 +1,41 @@
+"use client";
+
+import {
+  Activity,
+  BookOpen,
+  Bot,
+  CalendarClock,
+  Cpu,
+  FileCheck2,
+  Languages,
+  LayoutGrid,
+  MessageSquare,
+  Plug,
+  Shield,
+} from "lucide-react";
+import type { NavIconName } from "@/layout/registry";
+
+const ICON_MAP: Record<NavIconName, typeof MessageSquare> = {
+  "message-square": MessageSquare,
+  bot: Bot,
+  plug: Plug,
+  "calendar-clock": CalendarClock,
+  cpu: Cpu,
+  shield: Shield,
+  "file-check": FileCheck2,
+  activity: Activity,
+  "book-open": BookOpen,
+  languages: Languages,
+  "layout-grid": LayoutGrid,
+};
+
+export function NavIcon({
+  name,
+  className,
+}: {
+  name: NavIconName;
+  className?: string;
+}) {
+  const Icon = ICON_MAP[name];
+  return <Icon className={className} />;
+}

@@ -29,6 +29,8 @@ const vi = {
     governance: "Kiểm duyệt",
     readiness: "Giám sát",
     lessons: "Bài học",
+    languages: "Ngôn ngữ",
+    layout: "Giao diện",
     localWorkspace: "Workspace cục bộ",
     languageLabel: "Ngôn ngữ",
     themeLabel: "Giao diện",
@@ -218,6 +220,141 @@ const vi = {
     statusApproved: "đã duyệt",
     statusRejected: "từ chối",
   },
+  languages: {
+    title: "Quản lý đa ngôn ngữ",
+    subtitle: "Chỉnh sửa, kiểm tra độ phủ và nhập/xuất chuỗi giao diện toàn hệ thống.",
+    totalKeys: "Tổng số key",
+    customized: "Đã tùy chỉnh",
+    missing: "Thiếu nội dung",
+    versionLabel: "Phiên bản",
+    searchPlaceholder: "Tìm theo key, tiếng Việt hoặc tiếng Anh…",
+    allNamespaces: "Tất cả nhóm",
+    filterAll: "Tất cả",
+    filterCustomized: "Đã sửa",
+    filterMissing: "Thiếu / lỗi",
+    filterDefault: "Mặc định",
+    colKey: "Key / Nhóm",
+    colVi: "Tiếng Việt (VI)",
+    colEn: "English (EN)",
+    kindString: "chuỗi",
+    kindArray: "danh sách",
+    kindTemplate: "mẫu",
+    badgeModified: "Đã sửa",
+    badgeMissing: "Thiếu",
+    saveRow: "Lưu",
+    resetRow: "Mặc định",
+    exportJson: "Xuất JSON",
+    importJson: "Nhập JSON",
+    resetAll: "Khôi phục mặc định",
+    resetLocale: "Đặt lại ngôn ngữ",
+    importTitle: "Nhập bản dịch JSON",
+    importHint: "Dán đối tượng JSON dạng { \"nav.chat\": \"...\" }. Chỉ các key hợp lệ trong hệ thống được áp dụng.",
+    importReplaceLabel: "Thay thế toàn bộ bản ghi đè hiện tại của ngôn ngữ này",
+    applyImport: "Áp dụng",
+    cancel: "Hủy",
+    arrayHint: "Mỗi dòng là một mục trong danh sách.",
+    placeholderHint: "Giữ nguyên biến động:",
+    missingPlaceholderWarn: "Thiếu biến bắt buộc",
+    emptyResults: "Không tìm thấy key nào phù hợp bộ lọc.",
+    noticeSaved: "Đã lưu bản dịch và áp dụng ngay cho giao diện.",
+    noticeReset: "Đã khôi phục về mặc định.",
+    noticeImported: "Đã nhập thành công bản dịch.",
+    noticeConflict: "Dữ liệu đã được cập nhật ở phiên khác. Vui lòng tải lại trang.",
+    noticeForbidden: "Chỉ vai trò infra hoặc admin mới có quyền chỉnh sửa bản dịch.",
+    noticeError: "Không thể cập nhật bản dịch. Vui lòng thử lại.",
+    confirmResetAll: "Xóa toàn bộ bản dịch tùy chỉnh và quay về mặc định của hệ thống?",
+    activePreviewLabel: "Ngôn ngữ hiển thị:",
+    reload: "Tải lại",
+    pageSizeLabel: "Mỗi trang:",
+    showingRange: "Hiển thị",
+    prevPage: "Trước",
+    nextPage: "Sau",
+    firstPage: "Trang đầu",
+    lastPage: "Trang cuối",
+    pageOf: "Trang",
+    addLanguage: "Thêm ngôn ngữ",
+    addLanguageTitle: "Thiết lập ngôn ngữ mới",
+    codeLabel: "Mã ngôn ngữ (code)",
+    codePlaceholder: "vd: ja, ko, zh-cn, fr",
+    shortLabel: "Nhãn ngắn",
+    shortLabelPlaceholder: "vd: JA",
+    nativeNameLabel: "Tên bản ngữ",
+    nativeNamePlaceholder: "vd: 日本語",
+    intlLocaleLabel: "Mã Intl",
+    intlLocalePlaceholder: "vd: ja-JP",
+    fallbackLabel: "Ngôn ngữ dự phòng",
+    createLanguage: "Tạo ngôn ngữ",
+    editTargetLabel: "Ngôn ngữ đích:",
+    builtInBadge: "Mặc định",
+    customBadge: "Tùy chỉnh",
+    disabledBadge: "Đã tắt",
+    enableLanguage: "Bật ngôn ngữ",
+    disableLanguage: "Tắt ngôn ngữ",
+    deleteLanguage: "Xóa ngôn ngữ",
+    confirmDeleteLanguage: "Xóa ngôn ngữ này và toàn bộ bản dịch liên quan?",
+    noticeLanguageAdded: "Đã thêm ngôn ngữ mới. Bạn có thể dịch hoặc nhập JSON ngay bên dưới.",
+    noticeLanguageUpdated: "Đã cập nhật trạng thái ngôn ngữ.",
+    noticeLanguageDeleted: "Đã xóa ngôn ngữ tùy chỉnh.",
+    fallbackHint: "Chưa dịch — dùng dự phòng",
+  },
+  layout: {
+    title: "Quản lý giao diện & Layout",
+    subtitle: "Sắp xếp, ẩn/hiện menu sidebar và điều chỉnh bố cục toàn hệ thống.",
+    save: "Lưu cấu hình",
+    saving: "Đang lưu…",
+    resetDefault: "Khôi phục mặc định",
+    versionLabel: "Phiên bản",
+    unsavedBadge: "Chưa lưu",
+    sidebarSettingsTitle: "Bố cục thanh điều hướng (Sidebar)",
+    positionLabel: "Vị trí sidebar",
+    positionLeft: "Bên trái",
+    positionRight: "Bên phải",
+    widthLabel: "Độ rộng sidebar",
+    widthCompact: "Thu gọn (icon)",
+    widthNormal: "Tiêu chuẩn",
+    widthWide: "Rộng",
+    densityLabel: "Mật độ menu",
+    densityCompact: "Gọn",
+    densityComfortable: "Thoải mái",
+    footerTitle: "Thành phần hiển thị",
+    showBrandTitle: "Hiện tên thương hiệu (Nura)",
+    showThemeToggle: "Hiện bộ chuyển theme (Sáng / Tối / Hệ thống)",
+    showLanguageToggle: "Hiện bộ chuyển ngôn ngữ (VI / EN)",
+    showWorkspaceStatus: "Hiện trạng thái workspace cục bộ",
+    menuOrderTitle: "Thứ tự & hiển thị menu",
+    menuOrderHint: "Dùng mũi tên để đổi thứ tự và nút mắt để ẩn/hiện từng mục. Mục Giao diện luôn hiển thị để tránh tự khóa.",
+    lockedLabel: "Cố định",
+    moveUp: "Lên",
+    moveDown: "Xuống",
+    showItem: "Hiện mục",
+    hideItem: "Ẩn mục",
+    previewTitle: "Xem trước trực tiếp",
+    noticeSaved: "Đã lưu cấu hình layout và áp dụng ngay.",
+    noticeReset: "Đã khôi phục layout về mặc định.",
+    noticeConflict: "Cấu hình đã được cập nhật ở phiên khác. Vui lòng tải lại.",
+    noticeForbidden: "Chỉ vai trò infra hoặc admin mới có quyền chỉnh sửa layout.",
+    noticeError: "Không thể lưu cấu hình layout. Vui lòng thử lại.",
+    manageLanguagesLink: "Đổi tên nhãn menu tại trang Ngôn ngữ",
+    reload: "Tải lại",
+    shellModeLabel: "Chế độ khung điều hướng",
+    modeSidebarLeft: "Sidebar trái",
+    modeSidebarRight: "Sidebar phải",
+    modeCompactRail: "Rail icon gọn",
+    enableCommandPalette: "Bật tìm nhanh Command Palette (Ctrl+K)",
+    commandPalettePlaceholder: "Tìm nhanh trang hoặc lệnh…",
+    commandPaletteTrigger: "Tìm nhanh",
+    commandPaletteEmpty: "Không tìm thấy trang phù hợp.",
+    groupCore: "Cốt lõi",
+    groupOperations: "Vận hành",
+    groupGovernance: "Quản trị",
+    groupSystem: "Hệ thống",
+    groupCollapseHint: "Nhấn để thu gọn / mở rộng nhóm",
+    dragHint: "Kéo thả mục để đổi thứ tự hoặc chuyển nhóm, hoặc dùng nút mũi tên.",
+    rolePresetsTitle: "Hiển thị mặc định theo vai trò",
+    rolePresetsHint: "Chọn vai trò để bật/tắt mục menu hiển thị mặc định cho từng nhóm người dùng.",
+    openMenuLabel: "Mở menu điều hướng",
+    closeMenuLabel: "Đóng menu điều hướng",
+  },
 };
 
 export type Messages = {
@@ -232,6 +369,8 @@ export type Messages = {
     governance: string;
     readiness: string;
     lessons: string;
+    languages: string;
+    layout: string;
     localWorkspace: string;
     languageLabel: string;
     themeLabel: string;
@@ -414,6 +553,141 @@ export type Messages = {
     statusApproved: string;
     statusRejected: string;
   };
+  languages: {
+    title: string;
+    subtitle: string;
+    totalKeys: string;
+    customized: string;
+    missing: string;
+    versionLabel: string;
+    searchPlaceholder: string;
+    allNamespaces: string;
+    filterAll: string;
+    filterCustomized: string;
+    filterMissing: string;
+    filterDefault: string;
+    colKey: string;
+    colVi: string;
+    colEn: string;
+    kindString: string;
+    kindArray: string;
+    kindTemplate: string;
+    badgeModified: string;
+    badgeMissing: string;
+    saveRow: string;
+    resetRow: string;
+    exportJson: string;
+    importJson: string;
+    resetAll: string;
+    resetLocale: string;
+    importTitle: string;
+    importHint: string;
+    importReplaceLabel: string;
+    applyImport: string;
+    cancel: string;
+    arrayHint: string;
+    placeholderHint: string;
+    missingPlaceholderWarn: string;
+    emptyResults: string;
+    noticeSaved: string;
+    noticeReset: string;
+    noticeImported: string;
+    noticeConflict: string;
+    noticeForbidden: string;
+    noticeError: string;
+    confirmResetAll: string;
+    activePreviewLabel: string;
+    reload: string;
+    pageSizeLabel: string;
+    showingRange: string;
+    prevPage: string;
+    nextPage: string;
+    firstPage: string;
+    lastPage: string;
+    pageOf: string;
+    addLanguage: string;
+    addLanguageTitle: string;
+    codeLabel: string;
+    codePlaceholder: string;
+    shortLabel: string;
+    shortLabelPlaceholder: string;
+    nativeNameLabel: string;
+    nativeNamePlaceholder: string;
+    intlLocaleLabel: string;
+    intlLocalePlaceholder: string;
+    fallbackLabel: string;
+    createLanguage: string;
+    editTargetLabel: string;
+    builtInBadge: string;
+    customBadge: string;
+    disabledBadge: string;
+    enableLanguage: string;
+    disableLanguage: string;
+    deleteLanguage: string;
+    confirmDeleteLanguage: string;
+    noticeLanguageAdded: string;
+    noticeLanguageUpdated: string;
+    noticeLanguageDeleted: string;
+    fallbackHint: string;
+  };
+  layout: {
+    title: string;
+    subtitle: string;
+    save: string;
+    saving: string;
+    resetDefault: string;
+    versionLabel: string;
+    unsavedBadge: string;
+    sidebarSettingsTitle: string;
+    positionLabel: string;
+    positionLeft: string;
+    positionRight: string;
+    widthLabel: string;
+    widthCompact: string;
+    widthNormal: string;
+    widthWide: string;
+    densityLabel: string;
+    densityCompact: string;
+    densityComfortable: string;
+    footerTitle: string;
+    showBrandTitle: string;
+    showThemeToggle: string;
+    showLanguageToggle: string;
+    showWorkspaceStatus: string;
+    menuOrderTitle: string;
+    menuOrderHint: string;
+    lockedLabel: string;
+    moveUp: string;
+    moveDown: string;
+    showItem: string;
+    hideItem: string;
+    previewTitle: string;
+    noticeSaved: string;
+    noticeReset: string;
+    noticeConflict: string;
+    noticeForbidden: string;
+    noticeError: string;
+    manageLanguagesLink: string;
+    reload: string;
+    shellModeLabel: string;
+    modeSidebarLeft: string;
+    modeSidebarRight: string;
+    modeCompactRail: string;
+    enableCommandPalette: string;
+    commandPalettePlaceholder: string;
+    commandPaletteTrigger: string;
+    commandPaletteEmpty: string;
+    groupCore: string;
+    groupOperations: string;
+    groupGovernance: string;
+    groupSystem: string;
+    groupCollapseHint: string;
+    dragHint: string;
+    rolePresetsTitle: string;
+    rolePresetsHint: string;
+    openMenuLabel: string;
+    closeMenuLabel: string;
+  };
 };
 
 const en: Messages = {
@@ -428,6 +702,8 @@ const en: Messages = {
     governance: "Governance",
     readiness: "Readiness",
     lessons: "Lessons",
+    languages: "Languages",
+    layout: "Layout",
     localWorkspace: "Local Workspace",
     languageLabel: "Language",
     themeLabel: "Theme",
@@ -616,6 +892,141 @@ const en: Messages = {
     statusDraft: "draft",
     statusApproved: "approved",
     statusRejected: "rejected",
+  },
+  languages: {
+    title: "Language Management",
+    subtitle: "Edit, audit coverage, and import/export system UI strings.",
+    totalKeys: "Total keys",
+    customized: "Customized",
+    missing: "Missing",
+    versionLabel: "Version",
+    searchPlaceholder: "Search by key, Vietnamese, or English…",
+    allNamespaces: "All namespaces",
+    filterAll: "All",
+    filterCustomized: "Modified",
+    filterMissing: "Missing / warn",
+    filterDefault: "Default",
+    colKey: "Key / Namespace",
+    colVi: "Vietnamese (VI)",
+    colEn: "English (EN)",
+    kindString: "string",
+    kindArray: "list",
+    kindTemplate: "template",
+    badgeModified: "Modified",
+    badgeMissing: "Missing",
+    saveRow: "Save",
+    resetRow: "Reset",
+    exportJson: "Export JSON",
+    importJson: "Import JSON",
+    resetAll: "Reset all",
+    resetLocale: "Reset locale",
+    importTitle: "Import JSON translations",
+    importHint: "Paste a JSON object like { \"nav.chat\": \"...\" }. Only valid system keys are applied.",
+    importReplaceLabel: "Replace all existing overrides for this locale",
+    applyImport: "Apply",
+    cancel: "Cancel",
+    arrayHint: "One item per line.",
+    placeholderHint: "Keep placeholders:",
+    missingPlaceholderWarn: "Missing placeholder",
+    emptyResults: "No keys match the current filter.",
+    noticeSaved: "Translation saved and applied live.",
+    noticeReset: "Reverted to built-in default.",
+    noticeImported: "Translations imported successfully.",
+    noticeConflict: "Overrides were updated elsewhere. Please reload and retry.",
+    noticeForbidden: "Only infra or admin roles can edit system translations.",
+    noticeError: "Failed to update translations. Please try again.",
+    confirmResetAll: "Delete all custom translation overrides and restore built-in defaults?",
+    activePreviewLabel: "Active locale:",
+    reload: "Reload",
+    pageSizeLabel: "Per page:",
+    showingRange: "Showing",
+    prevPage: "Prev",
+    nextPage: "Next",
+    firstPage: "First page",
+    lastPage: "Last page",
+    pageOf: "Page",
+    addLanguage: "Add language",
+    addLanguageTitle: "Configure a new language",
+    codeLabel: "Locale code",
+    codePlaceholder: "e.g. ja, ko, zh-cn, fr",
+    shortLabel: "Short label",
+    shortLabelPlaceholder: "e.g. JA",
+    nativeNameLabel: "Native name",
+    nativeNamePlaceholder: "e.g. 日本語",
+    intlLocaleLabel: "Intl locale",
+    intlLocalePlaceholder: "e.g. ja-JP",
+    fallbackLabel: "Fallback locale",
+    createLanguage: "Create language",
+    editTargetLabel: "Target locale:",
+    builtInBadge: "Built-in",
+    customBadge: "Custom",
+    disabledBadge: "Disabled",
+    enableLanguage: "Enable language",
+    disableLanguage: "Disable language",
+    deleteLanguage: "Delete language",
+    confirmDeleteLanguage: "Delete this custom language and all of its translations?",
+    noticeLanguageAdded: "Language added. You can translate inline or import JSON below.",
+    noticeLanguageUpdated: "Language status updated.",
+    noticeLanguageDeleted: "Custom language deleted.",
+    fallbackHint: "Not translated — fallback",
+  },
+  layout: {
+    title: "Layout & Navigation",
+    subtitle: "Reorder, show/hide sidebar menu items, and customize the workspace shell.",
+    save: "Save layout",
+    saving: "Saving…",
+    resetDefault: "Reset defaults",
+    versionLabel: "Version",
+    unsavedBadge: "Unsaved",
+    sidebarSettingsTitle: "Sidebar Layout",
+    positionLabel: "Sidebar position",
+    positionLeft: "Left",
+    positionRight: "Right",
+    widthLabel: "Sidebar width",
+    widthCompact: "Compact (icons)",
+    widthNormal: "Normal",
+    widthWide: "Wide",
+    densityLabel: "Menu density",
+    densityCompact: "Compact",
+    densityComfortable: "Comfortable",
+    footerTitle: "Visible Elements",
+    showBrandTitle: "Show brand title (Nura)",
+    showThemeToggle: "Show theme toggle (Light / Dark / System)",
+    showLanguageToggle: "Show language toggle (VI / EN)",
+    showWorkspaceStatus: "Show local workspace status",
+    menuOrderTitle: "Menu Order & Visibility",
+    menuOrderHint: "Use arrows to reorder and eye buttons to toggle items. Layout stays visible so admins cannot lock themselves out.",
+    lockedLabel: "Locked",
+    moveUp: "Move up",
+    moveDown: "Move down",
+    showItem: "Show item",
+    hideItem: "Hide item",
+    previewTitle: "Live Preview",
+    noticeSaved: "Layout saved and applied live.",
+    noticeReset: "Layout restored to defaults.",
+    noticeConflict: "Layout was updated elsewhere. Please reload and retry.",
+    noticeForbidden: "Only infra or admin roles can update system layout.",
+    noticeError: "Failed to save layout configuration. Please try again.",
+    manageLanguagesLink: "Edit menu labels in Languages",
+    reload: "Reload",
+    shellModeLabel: "Shell mode",
+    modeSidebarLeft: "Left sidebar",
+    modeSidebarRight: "Right sidebar",
+    modeCompactRail: "Compact rail",
+    enableCommandPalette: "Enable Command Palette (Ctrl+K)",
+    commandPalettePlaceholder: "Jump to a page…",
+    commandPaletteTrigger: "Quick jump",
+    commandPaletteEmpty: "No matching pages.",
+    groupCore: "Core",
+    groupOperations: "Operations",
+    groupGovernance: "Governance",
+    groupSystem: "System",
+    groupCollapseHint: "Click to collapse / expand group",
+    dragHint: "Drag items to reorder or move between groups, or use arrow buttons.",
+    rolePresetsTitle: "Default Visibility by Role",
+    rolePresetsHint: "Choose a role to toggle which menu items appear by default for that role.",
+    openMenuLabel: "Open navigation menu",
+    closeMenuLabel: "Close navigation menu",
   },
 };
 

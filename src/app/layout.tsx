@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { I18nProvider } from "@/i18n/context";
 import { DEFAULT_LOCALE } from "@/i18n/messages";
+import { LAYOUT_STORAGE_KEY } from "@/layout/config";
+import { LayoutProvider } from "@/layout/context";
 import { THEME_STORAGE_KEY } from "@/theme/constants";
 import { ThemeProvider } from "@/theme/context";
 import "./globals.css";
@@ -26,6 +28,10 @@ const themeInitScript = `try{var t=localStorage.getItem(${JSON.stringify(
   THEME_STORAGE_KEY,
 )});if(t==="light"||t==="dark"){document.documentElement.setAttribute("data-theme",t)}}catch(e){}`;
 
+const layoutInitScript = `try{var l=JSON.parse(localStorage.getItem(${JSON.stringify(
+  LAYOUT_STORAGE_KEY,
+)})||"null");if(l&&l.shellMode){document.documentElement.setAttribute("data-shell-mode",l.shellMode)}if(l&&l.navDensity){document.documentElement.setAttribute("data-nav-density",l.navDensity)}}catch(e){}`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -42,10 +48,16 @@ export default function RootLayout({
           suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: themeInitScript }}
         />
+        <script
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: layoutInitScript }}
+        />
       </head>
       <body className="antialiased bg-surface text-ink min-h-screen font-sans">
         <ThemeProvider>
-          <I18nProvider initialLocale={DEFAULT_LOCALE}>{children}</I18nProvider>
+          <I18nProvider initialLocale={DEFAULT_LOCALE}>
+            <LayoutProvider>{children}</LayoutProvider>
+          </I18nProvider>
         </ThemeProvider>
       </body>
     </html>

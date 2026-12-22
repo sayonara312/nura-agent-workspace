@@ -11,6 +11,8 @@ const tempDbPath = path.join(tempDir, "rbac.db");
 const tempMcpPath = path.join(tempDir, "mcp.servers.json");
 process.env.DATABASE_URL = `file:${tempDbPath.replace(/\\/g, "/")}`;
 process.env.MCP_CONFIG_PATH = tempMcpPath;
+process.env.NURA_I18N_OVERRIDES_PATH = path.join(tempDir, "i18n-overrides.json");
+process.env.NURA_LAYOUT_CONFIG_PATH = path.join(tempDir, "layout-config.json");
 delete process.env.NURA_DEFAULT_ROLE;
 delete process.env.CRON_SECRET;
 delete process.env.MATTERMOST_WEBHOOK_TOKENS;
@@ -22,8 +24,8 @@ delete process.env.TAVILY_API_KEY;
 const exampleMcpPath = path.resolve(process.cwd(), "mcp.servers.example.json");
 fs.copyFileSync(exampleMcpPath, tempMcpPath);
 
-type HttpMethod = "POST" | "PATCH" | "DELETE";
-const MUTATING_METHODS: HttpMethod[] = ["POST", "PATCH", "DELETE"];
+type HttpMethod = "POST" | "PUT" | "PATCH" | "DELETE";
+const MUTATING_METHODS: HttpMethod[] = ["POST", "PUT", "PATCH", "DELETE"];
 const ALL_ROLES: AgentRole[] = ["viewer", "product", "infra", "admin"];
 
 interface MatrixEntry {
@@ -84,6 +86,24 @@ const API_RBAC_MATRIX: MatrixEntry[] = [
     authMode: "rbac",
     auditActionOnDeny: "approval.decision_denied",
     note: "canDecideApprovals",
+  },
+  {
+    route: "/api/i18n",
+    method: "PUT",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "i18n.update_denied",
+    auditActionOnAllow: "i18n.key_updated",
+    note: "Versioned i18n overrides; infra/admin only with optimistic locking (409)",
+  },
+  {
+    route: "/api/layout",
+    method: "PUT",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "layout.update_denied",
+    auditActionOnAllow: "layout.updated",
+    note: "Versioned layout config; infra/admin only with optimistic locking (409)",
   },
   {
     route: "/api/integrations/mattermost/webhook",
@@ -314,6 +334,8 @@ async function main() {
   const agentIdRoute = await import("@/app/api/agents/[id]/route");
   const approvalsRoute = await import("@/app/api/approvals/route");
   const approvalIdRoute = await import("@/app/api/approvals/[id]/route");
+  const i18nRoute = await import("@/app/api/i18n/route");
+  const layoutRoute = await import("@/app/api/layout/route");
   const mmWebhookRoute = await import("@/app/api/integrations/mattermost/webhook/route");
   const lessonsRoute = await import("@/app/api/lessons/route");
   const lessonIdRoute = await import("@/app/api/lessons/[id]/route");
@@ -366,7 +388,7 @@ async function main() {
     const stale = Array.from(matrixKeys).filter((k) => !discoveredKeys.has(k));
     assert.deepEqual(unmapped, [], `Unmapped mutating routes: ${unmapped.join(", ")}`);
     assert.deepEqual(stale, [], `Stale matrix entries: ${stale.join(", ")}`);
-    assert.equal(discovered.length, 25, `Expected 25 mutating endpoints, found ${discovered.length}`);
+    assert.equal(discovered.length, 27, `Expected 27 mutating endpoints, found ${discovered.length}`);
   });
 
   await check("every mutating route file references code-level auth/audit guard", async () => {
@@ -421,6 +443,28 @@ async function main() {
         agentIdRoute.DELETE(
           makeReq("http://localhost/api/agents/custom-x", "DELETE", role),
           { params: Promise.resolve({ id: "custom-x" }) },
+        ),
+    },
+    {
+      label: "PUT /api/i18n",
+      roles: ["viewer", "product"],
+      expectedAction: "i18n.update_denied",
+      invoke: (role) =>
+        i18nRoute.PUT(
+          makeReq("http://localhost/api/i18n", "PUT", role, {
+            action: "reset_all",
+          }),
+        ),
+    },
+    {
+      label: "PUT /api/layout",
+      roles: ["viewer", "product"],
+      expectedAction: "layout.update_denied",
+      invoke: (role) =>
+        layoutRoute.PUT(
+          makeReq("http://localhost/api/layout", "PUT", role, {
+            action: "reset",
+          }),
         ),
     },
     {

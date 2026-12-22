@@ -35,6 +35,8 @@ const API_GET_POLICY_MATRIX: Record<string, "public_read" | "redacted_governance
   "/api/approvals": "redacted_governance_read",
   "/api/audit": "redacted_governance_read",
   "/api/health": "public_read",
+  "/api/i18n": "public_read",
+  "/api/layout": "public_read",
   "/api/lessons": "public_read",
   "/api/mcp/servers": "secret_stripped_read",
   "/api/models": "secret_stripped_read",
@@ -47,9 +49,6 @@ const API_GET_POLICY_MATRIX: Record<string, "public_read" | "redacted_governance
   "/api/threads/[id]": "public_read",
   "/api/usage": "redacted_governance_read",
 };
-
-// Optional untracked workspace-local UI routes intentionally excluded from core BASE contract.
-const IGNORED_UNTRACKED_ROUTES = new Set(["/api/i18n", "/api/layout"]);
 
 function findRouteFiles(dir: string): string[] {
   const out: string[] = [];
@@ -109,10 +108,7 @@ async function main() {
     for (const file of routeFiles) {
       const content = fs.readFileSync(file, "utf8");
       if (/export\s+async\s+function\s+GET\s*\(/.test(content)) {
-        const route = toApiRoutePath(file, apiRoot);
-        if (!IGNORED_UNTRACKED_ROUTES.has(route)) {
-          discoveredGetRoutes.push(route);
-        }
+        discoveredGetRoutes.push(toApiRoutePath(file, apiRoot));
       }
     }
 
