@@ -41,8 +41,22 @@ export default function SchedulesPage() {
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/schedules", { cache: "no-store" });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as { schedules: Schedule[] };
+          if (!cancelled) setItems(data.schedules);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();

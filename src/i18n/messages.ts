@@ -27,6 +27,7 @@ const vi = {
     models: "Mô hình",
     permissions: "Phân quyền",
     governance: "Kiểm duyệt",
+    readiness: "Sẵn sàng L4",
     lessons: "Bài học",
     localWorkspace: "Workspace cục bộ",
     languageLabel: "Ngôn ngữ",
@@ -153,6 +154,24 @@ const vi = {
     dryRunSkipped: "Đã bỏ qua",
     saveForbidden: "Chỉ admin mới có quyền lưu cấu hình mô hình.",
     saveError: "Không thể lưu cấu hình mô hình.",
+    probeAll: "Kiểm tra kết nối",
+    probing: "Đang kiểm tra…",
+    probeForbidden: "Chỉ admin mới có quyền chạy kiểm tra kết nối trực tiếp.",
+    probeError: "Không thể kiểm tra provider.",
+    unsavedBadge: "Bản nháp chưa lưu",
+    telemetryTitle: "Nhật ký thực thi Runtime gần đây",
+    telemetryEmpty: "Chưa có lượt gọi model thật nào trong phiên process hiện tại.",
+    setupApi: "Cấu hình API",
+    fetchModels: "Lấy model",
+    saveAndFetch: "Lưu & lấy model",
+    clearKey: "Xoá key",
+    customModelOption: "+ Nhập model khác…",
+    addFallbackPlaceholder: "+ Thêm model dự phòng…",
+    liveGroupSuffix: "live",
+    suggestedGroupSuffix: "gợi ý",
+    configSaved: "Đã lưu vào .env.local và kiểm tra kết nối.",
+    configForbidden: "Chỉ admin mới có quyền cấu hình API key.",
+    configError: "Không thể lưu cấu hình provider.",
   },
   permissions: {
     title: "Phân quyền",
@@ -210,6 +229,7 @@ export type Messages = {
     models: string;
     permissions: string;
     governance: string;
+    readiness: string;
     lessons: string;
     localWorkspace: string;
     languageLabel: string;
@@ -329,6 +349,24 @@ export type Messages = {
     dryRunSkipped: string;
     saveForbidden: string;
     saveError: string;
+    probeAll: string;
+    probing: string;
+    probeForbidden: string;
+    probeError: string;
+    unsavedBadge: string;
+    telemetryTitle: string;
+    telemetryEmpty: string;
+    setupApi: string;
+    fetchModels: string;
+    saveAndFetch: string;
+    clearKey: string;
+    customModelOption: string;
+    addFallbackPlaceholder: string;
+    liveGroupSuffix: string;
+    suggestedGroupSuffix: string;
+    configSaved: string;
+    configForbidden: string;
+    configError: string;
   };
   permissions: {
     title: string;
@@ -386,6 +424,7 @@ const en: Messages = {
     models: "Models",
     permissions: "Permissions",
     governance: "Governance",
+    readiness: "L4 Readiness",
     lessons: "Lessons",
     localWorkspace: "Local Workspace",
     languageLabel: "Language",
@@ -512,6 +551,24 @@ const en: Messages = {
     dryRunSkipped: "Skipped",
     saveForbidden: "Only admin can save model routing.",
     saveError: "Failed to save model routing.",
+    probeAll: "Probe Providers",
+    probing: "Probing…",
+    probeForbidden: "Only admin can trigger live provider probes.",
+    probeError: "Failed to probe providers.",
+    unsavedBadge: "Unsaved draft",
+    telemetryTitle: "Recent Runtime Telemetry",
+    telemetryEmpty: "No live model executions recorded in this process yet.",
+    setupApi: "Setup API",
+    fetchModels: "Fetch models",
+    saveAndFetch: "Save & fetch models",
+    clearKey: "Clear key",
+    customModelOption: "+ Custom model ID…",
+    addFallbackPlaceholder: "+ Add fallback model…",
+    liveGroupSuffix: "live",
+    suggestedGroupSuffix: "suggested",
+    configSaved: "Saved to .env.local and probed provider.",
+    configForbidden: "Only admin can configure provider API keys.",
+    configError: "Failed to save provider configuration.",
   },
   permissions: {
     title: "Permissions",

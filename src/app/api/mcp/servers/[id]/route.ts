@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
-import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { setMcpServerEnabled } from "@/mastra/mcp/registry";
 
 const patchSchema = z.object({
@@ -13,6 +13,15 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const auth = await requireAuthorization(request, {
+    permission: "canManageMcp",
+    deniedAction: "mcp.update_denied",
+    targetType: "mcp_server",
+    targetId: id,
+    message: "Forbidden: only infra or admin can modify MCP servers.",
+  });
+  if (!auth.ok) return auth.response;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -31,7 +40,7 @@ export async function PATCH(
   try {
     const server = setMcpServerEnabled(id, parsed.data.enabled);
     await appendAuditLog({
-      actorRole: resolveRoleFromHeaders(request.headers),
+      actorRole: auth.role,
       action: server.enabled ? "mcp.enabled" : "mcp.disabled",
       targetType: "mcp_server",
       targetId: id,

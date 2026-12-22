@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { appendAuditLog } from "@/db/governance-repository";
 import { createResearchRun } from "@/db/repository";
+import { matchesAnyToken } from "@/mastra/auth/api-guard";
 import {
   resolveAllowedMcpServers,
   resolveRoleFromMattermost,
@@ -14,12 +16,28 @@ import { enqueueResearchJob } from "@/worker/queue";
  * - Callback URL: https://<your-app>/api/integrations/mattermost/webhook
  * - Set `MATTERMOST_WEBHOOK_TOKENS` as comma-separated tokens (one per Mattermost server)
  *   so multiple self-hosted Mattermost servers can share one endpoint securely.
+ *
+ * Always fails closed (401) when `MATTERMOST_WEBHOOK_TOKENS` is missing or invalid.
  */
 export async function POST(request: NextRequest) {
   const allowedTokens = (process.env.MATTERMOST_WEBHOOK_TOKENS ?? "")
     .split(",")
     .map((t) => t.trim())
     .filter(Boolean);
+
+  if (allowedTokens.length === 0) {
+    await appendAuditLog({
+      actorRole: "anonymous",
+      action: "webhook.mattermost_denied",
+      targetType: "webhook",
+      targetId: "mattermost",
+      detail: { reason: "tokens_not_configured" },
+    });
+    return NextResponse.json(
+      { error: "Mattermost webhook tokens are not configured." },
+      { status: 401 },
+    );
+  }
 
   // Support both application/x-www-form-urlencoded (Mattermost default) and JSON
   const contentType = request.headers.get("content-type") ?? "";
@@ -34,22 +52,28 @@ export async function POST(request: NextRequest) {
       string,
       unknown
     >;
-    token = String(body.token ?? "");
-    text = String(body.text ?? "");
-    userName = String(body.user_name ?? userName);
-    channelName = String(body.channel_name ?? "");
-    teamDomain = String(body.team_domain ?? "");
+    token = String(body.token ?? "").trim();
+    text = String(body.text ?? "").slice(0, 1000);
+    userName = String(body.user_name ?? userName).slice(0, 80);
+    channelName = String(body.channel_name ?? "").slice(0, 80);
+    teamDomain = String(body.team_domain ?? "").slice(0, 80);
   } else {
     const form = await request.formData();
-    token = String(form.get("token") ?? "");
-    text = String(form.get("text") ?? "");
-    userName = String(form.get("user_name") ?? userName);
-    channelName = String(form.get("channel_name") ?? "");
-    teamDomain = String(form.get("team_domain") ?? "");
+    token = String(form.get("token") ?? "").trim();
+    text = String(form.get("text") ?? "").slice(0, 1000);
+    userName = String(form.get("user_name") ?? userName).slice(0, 80);
+    channelName = String(form.get("channel_name") ?? "").slice(0, 80);
+    teamDomain = String(form.get("team_domain") ?? "").slice(0, 80);
   }
 
-  // Fail closed in production when tokens are configured or missing
-  if (allowedTokens.length > 0 && !allowedTokens.includes(token)) {
+  if (!matchesAnyToken(token, allowedTokens)) {
+    await appendAuditLog({
+      actorRole: "anonymous",
+      action: "webhook.mattermost_denied",
+      targetType: "webhook",
+      targetId: "mattermost",
+      detail: { reason: "invalid_token", teamDomain },
+    });
     return NextResponse.json({ error: "Invalid Mattermost token" }, { status: 401 });
   }
 
@@ -81,6 +105,14 @@ export async function POST(request: NextRequest) {
     query: enrichedQuery,
     mode,
     maxSubAgents: 3,
+  });
+
+  await appendAuditLog({
+    actorRole: role,
+    action: "webhook.mattermost_accepted",
+    targetType: "research_run",
+    targetId: runId,
+    detail: { teamDomain, channelName, mode },
   });
 
   await enqueueResearchJob({

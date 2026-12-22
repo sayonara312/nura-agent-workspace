@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { I18nProvider } from "@/i18n/context";
 import { DEFAULT_LOCALE } from "@/i18n/messages";
-import { THEME_STORAGE_KEY, ThemeProvider } from "@/theme/context";
+import { THEME_STORAGE_KEY } from "@/theme/constants";
+import { ThemeProvider } from "@/theme/context";
 import "./globals.css";
 
 const inter = Inter({
@@ -37,7 +38,10 @@ export default function RootLayout({
       className={`${inter.variable} ${jetbrainsMono.variable}`}
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: themeInitScript }}
+        />
       </head>
       <body className="antialiased bg-surface text-ink min-h-screen font-sans">
         <ThemeProvider>

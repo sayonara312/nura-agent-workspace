@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import { createResearchRun } from "@/db/repository";
 import {
   resolveAllowedMcpServers,
@@ -53,6 +54,18 @@ export async function POST(request: NextRequest) {
     query: parsed.data.query,
     mode,
     maxSubAgents: parsed.data.maxSubAgents,
+  });
+
+  await appendAuditLog({
+    actorRole: role,
+    action: "run.created",
+    targetType: "research_run",
+    targetId: runId,
+    detail: {
+      mode,
+      maxSubAgents: parsed.data.maxSubAgents,
+      allowedServerCount: allowedMcpServers ? allowedMcpServers.length : "all",
+    },
   });
 
   const enqueueInfo = await enqueueResearchJob({

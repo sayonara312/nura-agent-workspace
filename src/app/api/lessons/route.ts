@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import {
   createAgentLesson,
   listAgentLessons,
   type LessonStatus,
 } from "@/db/repository";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 
 const createSchema = z.object({
   domain: z.string().min(2).max(60).default("general"),
@@ -29,6 +31,15 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuthorization(request, {
+    allowedRoles: ["product", "infra", "admin"],
+    deniedAction: "lesson.create_denied",
+    targetType: "agent_lesson",
+    targetId: "new",
+    message: "Forbidden: viewers cannot create lesson drafts.",
+  });
+  if (!auth.ok) return auth.response;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -48,6 +59,14 @@ export async function POST(request: NextRequest) {
   const lesson = await createAgentLesson({
     ...parsed.data,
     status: "draft",
+  });
+
+  await appendAuditLog({
+    actorRole: auth.role,
+    action: "lesson.created",
+    targetType: "agent_lesson",
+    targetId: lesson.id,
+    detail: { domain: lesson.domain, kind: lesson.kind, status: lesson.status },
   });
 
   return NextResponse.json({ lesson }, { status: 201 });

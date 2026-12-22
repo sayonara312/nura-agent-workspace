@@ -67,8 +67,26 @@ export default function AgentsPage() {
   }, []);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    let cancelled = false;
+    void (async () => {
+      const [aRes, sRes] = await Promise.all([
+        fetch("/api/agents", { cache: "no-store" }),
+        fetch("/api/skills", { cache: "no-store" }),
+      ]);
+      if (cancelled) return;
+      if (aRes.ok) {
+        const data = (await aRes.json()) as { agents: AgentProfile[] };
+        if (!cancelled) setAgents(data.agents);
+      }
+      if (sRes.ok) {
+        const data = (await sRes.json()) as { skills: Skill[] };
+        if (!cancelled) setSkills(data.skills);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleCreateAgent(e: React.FormEvent) {
     e.preventDefault();

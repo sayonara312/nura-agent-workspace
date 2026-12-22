@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import { createThread, listThreads } from "@/db/platform-repository";
 import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
 
@@ -31,6 +32,13 @@ export async function POST(request: NextRequest) {
     title: parsed.data.title ?? "New thread",
     agentProfileId: parsed.data.agentProfileId ?? "deep-researcher",
     role,
+  });
+  await appendAuditLog({
+    actorRole: role,
+    action: "thread.created",
+    targetType: "thread",
+    targetId: thread.id,
+    detail: { agentProfileId: thread.agentProfileId },
   });
   return NextResponse.json({ thread }, { status: 201 });
 }

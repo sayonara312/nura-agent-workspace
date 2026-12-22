@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import { deleteSkill, updateSkill } from "@/db/platform-repository";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 
 const patchSchema = z.object({
   name: z.string().min(2).max(80).optional(),
@@ -15,6 +17,15 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const auth = await requireAuthorization(request, {
+    permission: "canManageMcp",
+    deniedAction: "skill.update_denied",
+    targetType: "skill",
+    targetId: id,
+    message: "Forbidden: only infra or admin can modify skills.",
+  });
+  if (!auth.ok) return auth.response;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -34,17 +45,39 @@ export async function PATCH(
   if (!skill) {
     return NextResponse.json({ error: "Skill not found" }, { status: 404 });
   }
+  await appendAuditLog({
+    actorRole: auth.role,
+    action: "skill.updated",
+    targetType: "skill",
+    targetId: skill.id,
+    detail: { fields: Object.keys(parsed.data) },
+  });
   return NextResponse.json({ skill });
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const auth = await requireAuthorization(req, {
+    permission: "canManageMcp",
+    deniedAction: "skill.delete_denied",
+    targetType: "skill",
+    targetId: id,
+    message: "Forbidden: only infra or admin can delete skills.",
+  });
+  if (!auth.ok) return auth.response;
+
   const ok = await deleteSkill(id);
   if (!ok) {
     return NextResponse.json({ error: "Skill not found" }, { status: 404 });
   }
+  await appendAuditLog({
+    actorRole: auth.role,
+    action: "skill.deleted",
+    targetType: "skill",
+    targetId: id,
+  });
   return NextResponse.json({ deleted: true });
 }

@@ -37,8 +37,19 @@ export default function LessonsPage() {
   }, []);
 
   useEffect(() => {
-    load(tab);
-  }, [tab, load]);
+    let cancelled = false;
+    const qs = tab === "all" ? "" : `?status=${tab}`;
+    void (async () => {
+      const res = await fetch(`/api/lessons${qs}`, { cache: "no-store" });
+      if (res.ok && !cancelled) {
+        const data = (await res.json()) as { lessons: Lesson[] };
+        if (!cancelled) setItems(data.lessons);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
 
   async function handleStatus(id: string, status: "approved" | "rejected") {
     await fetch(`/api/lessons/${id}`, {

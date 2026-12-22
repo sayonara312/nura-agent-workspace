@@ -1,12 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { appendAuditLog, cancelResearchRun } from "@/db/governance-repository";
-import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const auth = await requireAuthorization(request, {
+    permission: "canManageMcp",
+    deniedAction: "run.cancel_denied",
+    targetType: "research_run",
+    targetId: id,
+    message: "Forbidden: only infra or admin can cancel research runs.",
+  });
+  if (!auth.ok) return auth.response;
+
   const ok = await cancelResearchRun(id);
   if (!ok) {
     return NextResponse.json(
@@ -15,9 +24,8 @@ export async function POST(
     );
   }
 
-  const role = resolveRoleFromHeaders(request.headers);
   await appendAuditLog({
-    actorRole: role,
+    actorRole: auth.role,
     action: "run.cancelled",
     targetType: "research_run",
     targetId: id,

@@ -52,7 +52,30 @@ export default function ConnectionsPage() {
   }
 
   useEffect(() => {
-    load(false);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/mcp/servers", { cache: "no-store" });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as {
+            servers: McpServerSummary[];
+            probe?: ProbeInfo;
+          };
+          if (!cancelled) {
+            setServers(data.servers);
+            if (data.probe) setProbe(data.probe);
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+          setProbing(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   async function handleToggle(server: McpServerSummary) {

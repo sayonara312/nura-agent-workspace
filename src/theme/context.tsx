@@ -6,13 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
+  useSyncExternalStore,
 } from "react";
 
-export const THEMES = ["light", "dark", "system"] as const;
-export type Theme = (typeof THEMES)[number];
+import { THEME_STORAGE_KEY, THEMES, type Theme } from "./constants";
 
-export const THEME_STORAGE_KEY = "nura_theme";
+export { THEME_STORAGE_KEY, THEMES, type Theme };
 
 function isTheme(value: string | null | undefined): value is Theme {
   return value === "light" || value === "dark" || value === "system";
@@ -28,6 +27,39 @@ function applyThemeToDocument(theme: Theme) {
   }
 }
 
+const themeListeners = new Set<() => void>();
+let fallbackTheme: Theme | null = null;
+
+function subscribeTheme(listener: () => void): () => void {
+  themeListeners.add(listener);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === THEME_STORAGE_KEY || event.key === null) {
+      fallbackTheme = null;
+      listener();
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", handleStorage);
+  }
+  return () => {
+    themeListeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", handleStorage);
+    }
+  };
+}
+
+function readStoredTheme(): Theme {
+  if (fallbackTheme !== null) return fallbackTheme;
+  if (typeof window === "undefined") return "system";
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return isTheme(saved) ? saved : "system";
+  } catch {
+    return "system";
+  }
+}
+
 type ThemeContextValue = {
   theme: Theme;
   setTheme: (next: Theme) => void;
@@ -36,28 +68,26 @@ type ThemeContextValue = {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("system");
+  const theme = useSyncExternalStore(
+    subscribeTheme,
+    readStoredTheme,
+    () => "system" as Theme,
+  );
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-      if (isTheme(saved)) {
-        setThemeState(saved);
-        applyThemeToDocument(saved);
-      }
-    } catch {
-      // Ignore storage access errors (e.g. private mode).
-    }
-  }, []);
+    applyThemeToDocument(theme);
+  }, [theme]);
 
   const setTheme = useCallback((next: Theme) => {
-    setThemeState(next);
+    fallbackTheme = next;
     applyThemeToDocument(next);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      fallbackTheme = null;
     } catch {
-      // Ignore storage access errors.
+      // Ignore storage access errors (e.g. private mode).
     }
+    themeListeners.forEach((listener) => listener());
   }, []);
 
   const value = useMemo<ThemeContextValue>(

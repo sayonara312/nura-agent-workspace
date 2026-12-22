@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { appendAuditLog } from "@/db/governance-repository";
 import {
   deleteThread,
   getThreadWithMessages,
 } from "@/db/platform-repository";
 import { getResearchRunById } from "@/db/repository";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
 
 export async function GET(
@@ -39,13 +41,28 @@ export async function GET(
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const auth = await requireAuthorization(req, {
+    permission: "canManageMcp",
+    deniedAction: "thread.delete_denied",
+    targetType: "thread",
+    targetId: id,
+    message: "Forbidden: only infra or admin can delete threads.",
+  });
+  if (!auth.ok) return auth.response;
+
   const ok = await deleteThread(id);
   if (!ok) {
     return NextResponse.json({ error: "Thread not found" }, { status: 404 });
   }
+  await appendAuditLog({
+    actorRole: auth.role,
+    action: "thread.deleted",
+    targetType: "thread",
+    targetId: id,
+  });
   return NextResponse.json({ deleted: true });
 }

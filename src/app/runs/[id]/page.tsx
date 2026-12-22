@@ -1,0 +1,265 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { ArrowLeft, ShieldAlert } from "lucide-react";
+import { WorkspaceShell } from "@/components/workspace-shell";
+import {
+  TraceWaterfall,
+  type TraceStepItem,
+  type TraceTelemetryItem,
+} from "@/components/trace-waterfall";
+
+interface RunTraceResponse {
+  run: {
+    id: string;
+    query: string;
+    mode: "live" | "demo";
+    status: string;
+    maxSubAgents: number;
+    title: string | null;
+    errorMessage: string | null;
+    createdAt: string;
+    updatedAt: string;
+    steps: TraceStepItem[];
+    eval: { overallScore: number; verdict: string } | null;
+    trace: {
+      totalCostUsd: number;
+      totalInputTokens: number;
+      totalOutputTokens: number;
+      usage: Array<{
+        id: string;
+        agentRole: string;
+        model: string;
+        estimatedInputTokens: number;
+        estimatedOutputTokens: number;
+        estimatedCostUsd: string;
+        createdAt: string;
+      }>;
+      telemetry: TraceTelemetryItem[];
+      auditLogs: Array<{
+        id: string;
+        actorRole: string;
+        action: string;
+        targetType: string;
+        detailJson: string | null;
+        createdAt: string;
+      }>;
+      approvals: Array<{
+        id: string;
+        actionType: string;
+        summary: string;
+        status: string;
+        createdAt: string;
+      }>;
+    };
+  };
+}
+
+function RunTraceContent() {
+  const params = useParams<{ id: string }>();
+  const runId = params?.id;
+  const [data, setData] = useState<RunTraceResponse["run"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!runId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/runs/${runId}`, { cache: "no-store" });
+        if (!res.ok) {
+          if (!cancelled) setError(`Không tải được run (${res.status}).`);
+          return;
+        }
+        const json = (await res.json()) as RunTraceResponse;
+        if (!cancelled) setData(json.run);
+      } catch {
+        if (!cancelled) setError("Lỗi kết nối khi tải trace.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [runId]);
+
+  return (
+    <WorkspaceShell>
+      <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <Link
+              href="/readiness"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-faint hover:text-ink"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Quay lại Readiness</span>
+            </Link>
+            <h1 className="truncate text-xl font-semibold tracking-tight text-ink">
+              {data?.title || data?.query || `Run Trace`}
+            </h1>
+            <p className="font-mono text-xs text-ink-subtle">{runId}</p>
+          </div>
+          {data ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded border border-line bg-surface-sidebar px-2.5 py-1 font-mono uppercase text-ink">
+                {data.status}
+              </span>
+              <span className="rounded border border-line bg-surface-sidebar px-2.5 py-1 font-mono uppercase text-ink-muted">
+                {data.mode}
+              </span>
+              {data.eval ? (
+                <span className="rounded border border-line bg-surface-sidebar px-2.5 py-1 font-mono tabular-nums text-ink">
+                  Eval: {data.eval.overallScore}/100 ({data.eval.verdict})
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        {error ? (
+          <div className="rounded-lg border border-[#ef4444]/40 bg-surface p-4 text-sm text-[#ef4444]">
+            {error}
+          </div>
+        ) : !data ? (
+          <div className="rounded-lg border border-line bg-surface p-6 text-sm text-ink-faint">
+            Đang tải trace từ SQLite…
+          </div>
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-lg border border-line bg-surface p-4">
+                <div className="text-xs text-ink-faint">Chi phí ước tính</div>
+                <div className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">
+                  ${data.trace.totalCostUsd.toFixed(6)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-line bg-surface p-4">
+                <div className="text-xs text-ink-faint">Tokens (In / Out)</div>
+                <div className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">
+                  {data.trace.totalInputTokens} / {data.trace.totalOutputTokens}
+                </div>
+              </div>
+              <div className="rounded-lg border border-line bg-surface p-4">
+                <div className="text-xs text-ink-faint">Checkpoints</div>
+                <div className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">
+                  {data.steps.length}
+                </div>
+              </div>
+              <div className="rounded-lg border border-line bg-surface p-4">
+                <div className="text-xs text-ink-faint">LLM Telemetry Spans</div>
+                <div className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">
+                  {data.trace.telemetry.length}
+                </div>
+              </div>
+            </div>
+
+            {data.errorMessage ? (
+              <div className="flex items-start gap-2.5 rounded-lg border border-[#f59e0b]/40 bg-surface p-4 text-sm text-ink">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#f59e0b]" />
+                <div className="min-w-0 break-words">{data.errorMessage}</div>
+              </div>
+            ) : null}
+
+            <TraceWaterfall
+              runCreatedAt={data.createdAt}
+              runUpdatedAt={data.updatedAt}
+              steps={data.steps}
+              telemetry={data.trace.telemetry}
+            />
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface">
+                <div className="border-b border-line px-4 py-3 text-xs font-semibold uppercase tracking-wider text-ink-faint">
+                  Usage Ledger ({data.trace.usage.length})
+                </div>
+                {data.trace.usage.length === 0 ? (
+                  <div className="p-4 text-xs text-ink-faint">
+                    Không có bản ghi chi phí (demo mode hoặc chưa phát sinh LLM call).
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-line text-ink-faint">
+                          <th className="px-4 py-2">Role</th>
+                          <th className="px-4 py-2">Model</th>
+                          <th className="px-4 py-2 text-right">Tokens</th>
+                          <th className="px-4 py-2 text-right">Cost</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line-subtle">
+                        {data.trace.usage.map((u) => (
+                          <tr key={u.id}>
+                            <td className="px-4 py-2 font-mono text-ink">{u.agentRole}</td>
+                            <td className="px-4 py-2 font-mono text-ink-muted">{u.model}</td>
+                            <td className="px-4 py-2 text-right font-mono tabular-nums text-ink-muted">
+                              {u.estimatedInputTokens + u.estimatedOutputTokens}
+                            </td>
+                            <td className="px-4 py-2 text-right font-mono tabular-nums text-ink">
+                              ${Number(u.estimatedCostUsd).toFixed(6)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface">
+                <div className="border-b border-line px-4 py-3 text-xs font-semibold uppercase tracking-wider text-ink-faint">
+                  Approvals & Audit ({data.trace.approvals.length} / {data.trace.auditLogs.length})
+                </div>
+                <div className="divide-y divide-line-subtle p-4 text-xs">
+                  {data.trace.approvals.length === 0 && data.trace.auditLogs.length === 0 ? (
+                    <div className="text-ink-faint">Chưa có sự kiện audit hoặc approval nào.</div>
+                  ) : (
+                    <>
+                      {data.trace.approvals.map((a) => (
+                        <div key={a.id} className="py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-semibold text-[#f59e0b]">
+                              {a.actionType}
+                            </span>
+                            <span className="font-mono uppercase text-ink-subtle">
+                              {a.status}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-ink-muted">{a.summary}</div>
+                        </div>
+                      ))}
+                      {data.trace.auditLogs.map((l) => (
+                        <div key={l.id} className="py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-ink">{l.action}</span>
+                            <span className="font-mono text-ink-subtle">{l.actorRole}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </WorkspaceShell>
+  );
+}
+
+export default function RunTracePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-surface px-4 py-8 text-sm text-ink-faint sm:px-8">
+          Đang tải trace…
+        </div>
+      }
+    >
+      <RunTraceContent />
+    </Suspense>
+  );
+}

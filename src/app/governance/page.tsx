@@ -47,8 +47,26 @@ export default function GovernancePage() {
   }, []);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    let cancelled = false;
+    void (async () => {
+      const [aRes, lRes] = await Promise.all([
+        fetch("/api/approvals", { cache: "no-store" }),
+        fetch("/api/audit", { cache: "no-store" }),
+      ]);
+      if (cancelled) return;
+      if (aRes.ok) {
+        const data = (await aRes.json()) as { approvals: Approval[] };
+        if (!cancelled) setApprovals(data.approvals);
+      }
+      if (lRes.ok) {
+        const data = (await lRes.json()) as { logs: AuditLog[] };
+        if (!cancelled) setLogs(data.logs);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function decide(id: string, status: "approved" | "rejected") {
     await fetch(`/api/approvals/${id}`, {

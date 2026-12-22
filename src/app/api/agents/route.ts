@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import {
   createAgentProfile,
   listAgentProfiles,
 } from "@/db/platform-repository";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 
 const createSchema = z.object({
   id: z.string().min(2).max(48).optional(),
@@ -25,6 +27,15 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuthorization(request, {
+    permission: "canManageMcp",
+    deniedAction: "agent.create_denied",
+    targetType: "agent_profile",
+    targetId: "new",
+    message: "Forbidden: only infra or admin can create agents.",
+  });
+  if (!auth.ok) return auth.response;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -40,8 +51,29 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  if (parsed.data.allowedMcpServers.includes("*") && auth.role !== "admin") {
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "agent.create_denied",
+      targetType: "agent_profile",
+      targetId: parsed.data.id ?? "new",
+      detail: { reason: "wildcard_mcp_requires_admin" },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: only admin can grant wildcard MCP server access." },
+      { status: 403 },
+    );
+  }
+
   try {
     const agent = await createAgentProfile(parsed.data);
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "agent.created",
+      targetType: "agent_profile",
+      targetId: agent.id,
+      detail: { modelRole: agent.modelRole, tokenBudget: agent.tokenBudget },
+    });
     return NextResponse.json({ agent }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

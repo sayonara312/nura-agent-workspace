@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Activity,
   BookOpen,
   Bot,
   CalendarClock,
@@ -33,6 +34,7 @@ const NAV_ITEMS: Array<{
     | "models"
     | "permissions"
     | "governance"
+    | "readiness"
     | "lessons"
   >;
   icon: typeof MessageSquare;
@@ -44,6 +46,7 @@ const NAV_ITEMS: Array<{
   { href: "/models", key: "models", icon: Cpu },
   { href: "/permissions", key: "permissions", icon: Shield },
   { href: "/governance", key: "governance", icon: FileCheck2 },
+  { href: "/readiness", key: "readiness", icon: Activity },
   { href: "/lessons", key: "lessons", icon: BookOpen },
 ];
 

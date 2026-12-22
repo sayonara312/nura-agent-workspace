@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import {
   addThreadMessage,
   getAgentProfileById,
@@ -129,6 +130,18 @@ export async function POST(
       promptVersion: agentProfile?.promptVersion ?? 1,
       skillsLoaded: skillMatch.loaded.map((s) => s.id),
       role,
+    },
+  });
+
+  await appendAuditLog({
+    actorRole: role,
+    action: "thread.message_created",
+    targetType: "thread",
+    targetId: threadId,
+    detail: {
+      runId,
+      agentId: agentProfile?.id ?? "deep-researcher",
+      allowedServerCount: allowedMcpServers ? allowedMcpServers.length : "all",
     },
   });
 

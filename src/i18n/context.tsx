@@ -6,7 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
+  useSyncExternalStore,
 } from "react";
 import {
   DEFAULT_LOCALE,
@@ -28,6 +28,14 @@ type I18nContextValue = {
 const I18nContext = createContext<I18nContextValue | null>(null);
 
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365;
+const localeListeners = new Set<() => void>();
+
+function subscribeLocale(listener: () => void): () => void {
+  localeListeners.add(listener);
+  return () => {
+    localeListeners.delete(listener);
+  };
+}
 
 function readLocaleCookie(): Locale | null {
   if (typeof document === "undefined") return null;
@@ -45,22 +53,25 @@ export function I18nProvider({
   initialLocale?: Locale;
   children: React.ReactNode;
 }) {
-  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const savedLocale = useSyncExternalStore(
+    subscribeLocale,
+    readLocaleCookie,
+    () => null,
+  );
+  const locale = savedLocale ?? initialLocale;
 
   useEffect(() => {
-    const saved = readLocaleCookie();
-    if (saved && saved !== initialLocale) {
-      setLocaleState(saved);
-      document.documentElement.lang = saved;
+    if (savedLocale && savedLocale !== initialLocale) {
+      document.documentElement.lang = savedLocale;
     }
-  }, [initialLocale]);
+  }, [savedLocale, initialLocale]);
 
   const setLocale = useCallback((next: Locale) => {
-    setLocaleState(next);
     if (typeof document !== "undefined") {
       document.cookie = `${LOCALE_COOKIE}=${next}; path=/; max-age=${ONE_YEAR_SECONDS}; samesite=lax`;
       document.documentElement.lang = next;
     }
+    localeListeners.forEach((listener) => listener());
   }, []);
 
   const value = useMemo<I18nContextValue>(

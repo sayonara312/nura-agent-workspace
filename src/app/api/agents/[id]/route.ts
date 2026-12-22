@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import {
   deleteAgentProfile,
   updateAgentProfile,
 } from "@/db/platform-repository";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 
 const patchSchema = z.object({
   name: z.string().min(2).max(80).optional(),
@@ -23,6 +25,15 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const auth = await requireAuthorization(request, {
+    permission: "canManageMcp",
+    deniedAction: "agent.update_denied",
+    targetType: "agent_profile",
+    targetId: id,
+    message: "Forbidden: only infra or admin can modify agents.",
+  });
+  if (!auth.ok) return auth.response;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -38,18 +49,48 @@ export async function PATCH(
     );
   }
 
+  if (parsed.data.allowedMcpServers?.includes("*") && auth.role !== "admin") {
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "agent.update_denied",
+      targetType: "agent_profile",
+      targetId: id,
+      detail: { reason: "wildcard_mcp_requires_admin" },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: only admin can grant wildcard MCP server access." },
+      { status: 403 },
+    );
+  }
+
   const agent = await updateAgentProfile(id, parsed.data);
   if (!agent) {
     return NextResponse.json({ error: "Agent not found" }, { status: 404 });
   }
+  await appendAuditLog({
+    actorRole: auth.role,
+    action: "agent.updated",
+    targetType: "agent_profile",
+    targetId: agent.id,
+    detail: { fields: Object.keys(parsed.data) },
+  });
   return NextResponse.json({ agent });
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const auth = await requireAuthorization(req, {
+    permission: "canManageMcp",
+    deniedAction: "agent.delete_denied",
+    targetType: "agent_profile",
+    targetId: id,
+    message: "Forbidden: only infra or admin can delete agents.",
+  });
+  if (!auth.ok) return auth.response;
+
   const ok = await deleteAgentProfile(id);
   if (!ok) {
     return NextResponse.json(
@@ -57,5 +98,11 @@ export async function DELETE(
       { status: 400 },
     );
   }
+  await appendAuditLog({
+    actorRole: auth.role,
+    action: "agent.deleted",
+    targetType: "agent_profile",
+    targetId: id,
+  });
   return NextResponse.json({ deleted: true });
 }

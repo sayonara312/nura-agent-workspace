@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { appendAuditLog } from "@/db/governance-repository";
 import {
   createResearchRun,
   getDueSchedules,
   markScheduleTriggered,
 } from "@/db/repository";
+import {
+  requireAuthorization,
+  verifyBearerToken,
+} from "@/mastra/auth/api-guard";
 import { resolveAllowedMcpServers } from "@/mastra/auth/scopes";
 import { enqueueResearchJob } from "@/worker/queue";
 
@@ -17,16 +22,37 @@ function hasLiveKeys(): boolean {
 
 /**
  * Cron tick endpoint (call every minute from Docker crond, Vercel Cron, or Inngest).
- * Protected by `CRON_SECRET` when configured (`Authorization: Bearer <secret>`).
+ * Protected by `CRON_SECRET` (`Authorization: Bearer <secret>`) when configured,
+ * and falls back strictly to `infra`/`admin` RBAC when unset (never fail-open).
  * Advances `nextRunAt` immediately after enqueueing so the same window never double-fires.
  */
 export async function POST(request: NextRequest) {
-  const cronSecret = process.env.CRON_SECRET;
+  const cronSecret = process.env.CRON_SECRET?.trim() ?? "";
+  let actorRole = "cron";
+
   if (cronSecret) {
-    const auth = request.headers.get("authorization") ?? "";
-    if (auth !== `Bearer ${cronSecret}`) {
+    const authHeader = request.headers.get("authorization") ?? "";
+    if (!verifyBearerToken(authHeader, cronSecret)) {
+      await appendAuditLog({
+        actorRole: "anonymous",
+        action: "schedule.tick_denied",
+        targetType: "schedule_tick",
+        targetId: "global",
+        detail: { reason: "invalid_cron_secret" },
+      });
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+  } else {
+    const auth = await requireAuthorization(request, {
+      permission: "canManageMcp",
+      deniedAction: "schedule.tick_denied",
+      targetType: "schedule_tick",
+      targetId: "global",
+      message: "Forbidden: configure CRON_SECRET or call as infra/admin.",
+      detail: { cronSecretConfigured: false },
+    });
+    if (!auth.ok) return auth.response;
+    actorRole = auth.role;
   }
 
   const now = new Date();
@@ -56,6 +82,14 @@ export async function POST(request: NextRequest) {
 
     triggered.push({ scheduleId: schedule.id, name: schedule.name, runId });
   }
+
+  await appendAuditLog({
+    actorRole,
+    action: "schedule.tick_executed",
+    targetType: "schedule_tick",
+    targetId: "global",
+    detail: { dueCount: due.length, triggeredCount: triggered.length },
+  });
 
   return NextResponse.json({
     checkedAt: now.toISOString(),

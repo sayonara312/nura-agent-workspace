@@ -4,7 +4,7 @@ import {
   appendAuditLog,
   decideApprovalRequest,
 } from "@/db/governance-repository";
-import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
+import { getRolePolicy, resolveRoleFromHeaders } from "@/mastra/auth/scopes";
 
 const patchSchema = z.object({
   status: z.enum(["approved", "rejected"]),
@@ -29,6 +29,20 @@ export async function PATCH(
   }
 
   const role = resolveRoleFromHeaders(request.headers);
+  if (!getRolePolicy(role).canDecideApprovals) {
+    await appendAuditLog({
+      actorRole: role,
+      action: "approval.decision_denied",
+      targetType: "approval_request",
+      targetId: id,
+      detail: { requestedStatus: parsed.data.status, reason: "insufficient_role" },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: only infra or admin can decide approval requests." },
+      { status: 403 },
+    );
+  }
+
   const decidedBy = parsed.data.decidedBy?.trim() || `role:${role}`;
   const updated = await decideApprovalRequest(id, parsed.data.status, decidedBy);
 
