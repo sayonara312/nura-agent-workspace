@@ -4,6 +4,12 @@ import path from "node:path";
 
 export type SecretStoreMode = "env" | "vault";
 
+export interface VaultHydrationResult {
+  mode: SecretStoreMode;
+  hydratedKeys: string[];
+  skippedKeys: string[];
+}
+
 export class SecretVaultError extends Error {
   constructor(message: string) {
     super(message);
@@ -168,4 +174,76 @@ export function resolveSecretSource(envVar: string): "vault" | "env" | "unset" {
   }
   const raw = process.env[envVar]?.trim();
   return raw ? "env" : "unset";
+}
+
+let vaultHydrated = false;
+let lastHydratedVaultPath: string | null = null;
+let lastHydrationResult: VaultHydrationResult | null = null;
+
+/**
+ * Resets the per-process hydration guard (for tests simulating a restart).
+ */
+export function resetVaultHydrationForTest(): void {
+  vaultHydrated = false;
+  lastHydratedVaultPath = null;
+  lastHydrationResult = null;
+}
+
+/**
+ * Hydrates encrypted entries from `secrets.vault.json` into `process.env`.
+ *
+ * Precedence rule: explicit non-empty `process.env` values take precedence over
+ * vault entries during startup hydration (they are preserved and recorded in
+ * `skippedKeys`).
+ *
+ * Fail-closed contract:
+ * - `SECRET_STORE_MODE="env"` (or unset): immediate no-op.
+ * - `SECRET_STORE_MODE="vault"`: validates `NURA_VAULT_MASTER_KEY`, parses the
+ *   vault file, and decrypts every entry up front before mutating `process.env`
+ *   so any 1-bit tamper or wrong key throws `SecretVaultError` atomically.
+ * - Idempotent when called repeatedly for the same vault path.
+ */
+export function hydrateVaultSecrets(): VaultHydrationResult {
+  const mode = resolveSecretStoreMode();
+  if (mode === "env") {
+    return { mode: "env", hydratedKeys: [], skippedKeys: [] };
+  }
+
+  const vaultPath = getVaultPath();
+  if (vaultHydrated && lastHydratedVaultPath === vaultPath && lastHydrationResult) {
+    return lastHydrationResult;
+  }
+
+  const masterKey = parseMasterKey();
+  const vault = readVaultFile();
+
+  // Decrypt all entries before applying any so a single tampered entry fails
+  // atomically with zero partial mutation to process.env.
+  const decryptedEntries: Array<[string, string]> = [];
+  for (const [envVar, entry] of Object.entries(vault.entries)) {
+    const plaintext = decryptSecret(entry, masterKey);
+    decryptedEntries.push([envVar, plaintext]);
+  }
+
+  const hydratedKeys: string[] = [];
+  const skippedKeys: string[] = [];
+
+  for (const [envVar, plaintext] of decryptedEntries) {
+    if (process.env[envVar]?.trim()) {
+      skippedKeys.push(envVar);
+      continue;
+    }
+    process.env[envVar] = plaintext;
+    hydratedKeys.push(envVar);
+  }
+
+  const result: VaultHydrationResult = {
+    mode: "vault",
+    hydratedKeys,
+    skippedKeys,
+  };
+  vaultHydrated = true;
+  lastHydratedVaultPath = vaultPath;
+  lastHydrationResult = result;
+  return result;
 }

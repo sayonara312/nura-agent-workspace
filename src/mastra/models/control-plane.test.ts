@@ -55,10 +55,14 @@ async function runTests() {
     SecretVaultError,
     decryptSecret,
     encryptSecret,
+    hydrateVaultSecrets,
+    resetVaultHydrationForTest,
     resolveSecretSource,
     resolveSecretStoreMode,
     upsertVaultSecrets,
   } = await import("./secret-vault");
+  const { ensureTelemetryHydrated } = await import("@/db/telemetry-bootstrap");
+  const { buildReadinessPayload } = await import("@/mastra/governance/readiness");
   const modelsRoute = await import("@/app/api/models/route");
 
   await ensureDbInitialized();
@@ -327,6 +331,175 @@ async function runTests() {
     assert.ok(audits.some((a) => a.action === "models.test_connection_denied"));
     assert.ok(audits.some((a) => a.action === "models.provider_config_denied"));
     assert.ok(audits.some((a) => a.action === "models.provider_configured"));
+  });
+
+  // 8. hydrateVaultSecrets no-op in env mode & fail-closed on missing/invalid master key
+  await test("hydrateVaultSecrets is no-op in env mode and fails closed on missing/invalid master key", () => {
+    delete process.env.SECRET_STORE_MODE;
+    delete process.env.NURA_VAULT_MASTER_KEY;
+    resetVaultHydrationForTest();
+    assert.deepEqual(hydrateVaultSecrets(), {
+      mode: "env",
+      hydratedKeys: [],
+      skippedKeys: [],
+    });
+
+    process.env.SECRET_STORE_MODE = "env";
+    assert.deepEqual(hydrateVaultSecrets(), {
+      mode: "env",
+      hydratedKeys: [],
+      skippedKeys: [],
+    });
+
+    process.env.SECRET_STORE_MODE = "vault";
+    resetVaultHydrationForTest();
+    assert.throws(() => hydrateVaultSecrets(), SecretVaultError);
+
+    process.env.NURA_VAULT_MASTER_KEY = "invalid-key";
+    resetVaultHydrationForTest();
+    assert.throws(() => hydrateVaultSecrets(), SecretVaultError);
+
+    delete process.env.SECRET_STORE_MODE;
+    delete process.env.NURA_VAULT_MASTER_KEY;
+  });
+
+  // 9. Restart simulation + precedence (env wins over vault) + idempotency
+  await test("hydrateVaultSecrets restores vault secrets after restart, respects env precedence, and is idempotent", () => {
+    process.env.SECRET_STORE_MODE = "vault";
+    process.env.NURA_VAULT_MASTER_KEY = VALID_MASTER_KEY_HEX;
+    const rawTavily = "tvly-restart-hydrate-secret-111111";
+    const rawOpenAiVault = "sk-restart-vault-openai-222222";
+    const rawOpenAiEnv = "sk-explicit-env-override-333333";
+    try {
+      resetVaultHydrationForTest();
+      upsertVaultSecrets(
+        new Map([
+          ["TAVILY_API_KEY", rawTavily],
+          ["OPENAI_API_KEY", rawOpenAiVault],
+        ]),
+      );
+
+      // Verify 0 plaintext on disk
+      const diskContent = fs.readFileSync(tempVaultPath, "utf8");
+      assert.ok(!diskContent.includes(rawTavily));
+      assert.ok(!diskContent.includes(rawOpenAiVault));
+
+      // Simulate process restart: clear secrets from process.env and reset guard
+      delete process.env.TAVILY_API_KEY;
+      process.env.OPENAI_API_KEY = rawOpenAiEnv; // Explicit env override must win
+      resetVaultHydrationForTest();
+
+      const first = hydrateVaultSecrets();
+      assert.equal(first.mode, "vault");
+      assert.deepEqual(first.hydratedKeys, ["TAVILY_API_KEY"]);
+      assert.deepEqual(first.skippedKeys, ["OPENAI_API_KEY"]);
+      assert.equal(process.env.TAVILY_API_KEY, rawTavily);
+      assert.equal(process.env.OPENAI_API_KEY, rawOpenAiEnv);
+
+      // Idempotent second call must not overwrite newly deleted env var
+      delete process.env.TAVILY_API_KEY;
+      const second = hydrateVaultSecrets();
+      assert.deepEqual(second, first);
+      assert.equal(process.env.TAVILY_API_KEY, undefined);
+    } finally {
+      resetVaultHydrationForTest();
+      delete process.env.SECRET_STORE_MODE;
+      delete process.env.NURA_VAULT_MASTER_KEY;
+      delete process.env.TAVILY_API_KEY;
+      delete process.env.OPENAI_API_KEY;
+    }
+  });
+
+  // 10. Fail-closed on 1-bit tamper in secrets.vault.json before hydrate (atomic + via bootstrap)
+  await test("hydrateVaultSecrets and ensureTelemetryHydrated fail closed atomically on 1-bit vault tamper", async () => {
+    process.env.SECRET_STORE_MODE = "vault";
+    process.env.NURA_VAULT_MASTER_KEY = VALID_MASTER_KEY_HEX;
+    const rawFirst = "tvly-tamper-first-secret-444444";
+    const rawSecond = "fc-tamper-second-secret-555555";
+    try {
+      upsertVaultSecrets(
+        new Map([
+          ["TAVILY_API_KEY", rawFirst],
+          ["FIRECRAWL_API_KEY", rawSecond],
+        ]),
+      );
+
+      // Tamper 1 bit in the second entry's ciphertext
+      const vaultJson = JSON.parse(fs.readFileSync(tempVaultPath, "utf8")) as {
+        version: 1;
+        entries: Record<string, { iv: string; tag: string; ciphertext: string; updatedAt: string }>;
+      };
+      const ct = Buffer.from(vaultJson.entries.FIRECRAWL_API_KEY.ciphertext, "base64");
+      ct[0] ^= 0x01;
+      vaultJson.entries.FIRECRAWL_API_KEY.ciphertext = ct.toString("base64");
+      fs.writeFileSync(tempVaultPath, JSON.stringify(vaultJson, null, 2) + "\n", "utf8");
+
+      delete process.env.TAVILY_API_KEY;
+      delete process.env.FIRECRAWL_API_KEY;
+      resetVaultHydrationForTest();
+
+      let caughtError: unknown = null;
+      try {
+        await ensureTelemetryHydrated();
+      } catch (err) {
+        caughtError = err;
+      }
+      assert.ok(caughtError instanceof SecretVaultError);
+      assert.ok(!caughtError.message.includes(rawFirst));
+      assert.ok(!caughtError.message.includes(rawSecond));
+      assert.ok(!caughtError.message.includes(VALID_MASTER_KEY_HEX));
+      // Atomic: first valid entry must NOT have been applied to process.env
+      assert.equal(process.env.TAVILY_API_KEY, undefined);
+      assert.equal(process.env.FIRECRAWL_API_KEY, undefined);
+    } finally {
+      resetVaultHydrationForTest();
+      delete process.env.SECRET_STORE_MODE;
+      delete process.env.NURA_VAULT_MASTER_KEY;
+      delete process.env.TAVILY_API_KEY;
+      delete process.env.FIRECRAWL_API_KEY;
+      if (fs.existsSync(tempVaultPath)) {
+        fs.unlinkSync(tempVaultPath);
+      }
+    }
+  });
+
+  // 11. GET /api/readiness reflects secretStoreMode + 10 credentials with zero plaintext leak
+  await test("GET /api/readiness exposes secretStoreMode and 10 masked credentials without leaking secrets", async () => {
+    process.env.SECRET_STORE_MODE = "vault";
+    process.env.NURA_VAULT_MASTER_KEY = VALID_MASTER_KEY_HEX;
+    const rawTavily = "tvly-readiness-never-leak-777777";
+    const rawFirecrawl = "fc-readiness-never-leak-888888";
+    try {
+      upsertVaultSecrets(
+        new Map([
+          ["TAVILY_API_KEY", rawTavily],
+          ["FIRECRAWL_API_KEY", rawFirecrawl],
+        ]),
+      );
+      delete process.env.TAVILY_API_KEY;
+      delete process.env.FIRECRAWL_API_KEY;
+      resetVaultHydrationForTest();
+
+      const payload = await buildReadinessPayload();
+      const bodyText = JSON.stringify(payload);
+      assert.ok(!bodyText.includes(rawTavily), "GET /api/readiness leaked TAVILY_API_KEY!");
+      assert.ok(!bodyText.includes(rawFirecrawl), "GET /api/readiness leaked FIRECRAWL_API_KEY!");
+      assert.ok(!bodyText.includes(VALID_MASTER_KEY_HEX), "GET /api/readiness leaked master key!");
+
+      assert.equal(payload.secretStoreMode, "vault");
+      assert.equal(payload.credentials.length, 10);
+      const tavily = payload.credentials.find((c) => c.id === "tavily");
+      assert.ok(tavily);
+      assert.equal(tavily.configured, true);
+      assert.equal(tavily.source, "vault");
+      assert.ok(tavily.keyHint && !tavily.keyHint.includes("readiness-never-leak"));
+    } finally {
+      resetVaultHydrationForTest();
+      delete process.env.SECRET_STORE_MODE;
+      delete process.env.NURA_VAULT_MASTER_KEY;
+      delete process.env.TAVILY_API_KEY;
+      delete process.env.FIRECRAWL_API_KEY;
+    }
   });
 
   console.log(`\nALL ${passed} CONTROL-PLANE CONTRACT TESTS PASSED.\n`);

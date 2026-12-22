@@ -4,6 +4,7 @@ import {
   setProviderControlPlaneHooks,
 } from "@/mastra/models/registry";
 import { setExecutionTelemetryHook } from "@/mastra/models/runner";
+import { hydrateVaultSecrets } from "@/mastra/models/secret-vault";
 import {
   loadCircuitBreakerSnapshots,
   loadProbeSnapshots,
@@ -44,6 +45,9 @@ function registerHooks(): void {
  * and probe snapshots from DB once per process so state survives restarts.
  */
 export function ensureTelemetryHydrated(): Promise<void> {
+  // Fail-closed: hydrate encrypted vault secrets before registering hooks or
+  // querying DB so missing keys / tampered ciphertext surface immediately.
+  hydrateVaultSecrets();
   registerHooks();
   if (!hydratePromise) {
     hydratePromise = (async () => {
