@@ -103,7 +103,40 @@ type StepUsageReport = {
   model: string;
   inputTokens: number;
   outputTokens: number;
+  source: "provider" | "estimated";
 };
+
+function extractUsageTokens(
+  response: unknown,
+  fallbackInput: number,
+  fallbackOutput: number,
+): { inputTokens: number; outputTokens: number; source: "provider" | "estimated" } {
+  const usage =
+    response && typeof response === "object"
+      ? (response as { usage?: Record<string, unknown> }).usage
+      : undefined;
+  const rawIn = usage?.inputTokens ?? usage?.promptTokens;
+  const rawOut = usage?.outputTokens ?? usage?.completionTokens;
+  if (
+    typeof rawIn === "number" &&
+    Number.isFinite(rawIn) &&
+    rawIn >= 0 &&
+    typeof rawOut === "number" &&
+    Number.isFinite(rawOut) &&
+    rawOut >= 0
+  ) {
+    return {
+      inputTokens: Math.round(rawIn),
+      outputTokens: Math.round(rawOut),
+      source: "provider",
+    };
+  }
+  return {
+    inputTokens: fallbackInput,
+    outputTokens: fallbackOutput,
+    source: "estimated",
+  };
+}
 
 async function runSingleResearcher(
   subQuery: SubQuery,
@@ -146,11 +179,15 @@ async function runSingleResearcher(
     throw new Error(`Researcher ${subQuery.id} returned empty structured output`);
   }
 
+  const researcherUsage = extractUsageTokens(
+    response,
+    estimateTokens(prompt),
+    estimateTokens(JSON.stringify(response.object)),
+  );
   runtimeCtx?.onUsage?.({
     agentRole: "researcher",
     model: exec.model,
-    inputTokens: estimateTokens(prompt),
-    outputTokens: estimateTokens(JSON.stringify(response.object)),
+    ...researcherUsage,
   });
 
   return response.object;
@@ -412,11 +449,15 @@ export async function runDeepResearchWithEvents(
     throw new Error("Orchestrator failed to generate a research plan.");
   }
 
+  const planUsage = extractUsageTokens(
+    planRes,
+    orchestratorCtx.estimatedTokens,
+    estimateTokens(JSON.stringify(planRes.object)),
+  );
   options?.onUsage?.({
     agentRole: "orchestrator",
     model: planExec.model,
-    inputTokens: orchestratorCtx.estimatedTokens,
-    outputTokens: estimateTokens(JSON.stringify(planRes.object)),
+    ...planUsage,
   });
 
   const plan = {
@@ -515,11 +556,15 @@ export async function runDeepResearchWithEvents(
   const critiqueRes = critiqueExec.value;
 
   if (critiqueRes.object) {
+    const criticUsage = extractUsageTokens(
+      critiqueRes,
+      criticCtx.estimatedTokens,
+      estimateTokens(JSON.stringify(critiqueRes.object)),
+    );
     options?.onUsage?.({
       agentRole: "critic",
       model: critiqueExec.model,
-      inputTokens: criticCtx.estimatedTokens,
-      outputTokens: estimateTokens(JSON.stringify(critiqueRes.object)),
+      ...criticUsage,
     });
     emit({
       type: "critique",
@@ -641,11 +686,15 @@ export async function runDeepResearchWithEvents(
     throw new Error("Synthesizer failed to produce a research report.");
   }
 
+  const synthUsage = extractUsageTokens(
+    reportRes,
+    synthCtx.estimatedTokens,
+    estimateTokens(JSON.stringify(reportRes.object)),
+  );
   options?.onUsage?.({
     agentRole: "synthesizer",
     model: reportExec.model,
-    inputTokens: synthCtx.estimatedTokens,
-    outputTokens: estimateTokens(JSON.stringify(reportRes.object)),
+    ...synthUsage,
   });
 
   const allowedUrls = new Set(store.citations.map((c) => c.url));
