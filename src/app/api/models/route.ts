@@ -11,6 +11,12 @@ import {
   saveModelRoutingConfig,
   simulateAllRoles,
 } from "@/mastra/models/config";
+import {
+  getCredentialDefinition,
+  listCredentialDefinitions,
+  listCredentialStatuses,
+  type ExternalCredentialId,
+} from "@/mastra/models/credentials";
 import { upsertProviderEnvVars } from "@/mastra/models/env-store";
 import { listPricingTable } from "@/mastra/models/pricing";
 import {
@@ -18,12 +24,22 @@ import {
   listProviderDefinitions,
   probeAllProviders,
   probeProvider,
+  probeWithOverrides,
+  redactSecrets,
   type ProviderId,
 } from "@/mastra/models/registry";
 import { listExecutionTelemetry } from "@/mastra/models/runner";
+import { resolveSecretStoreMode } from "@/mastra/models/secret-vault";
 
 const providerIdEnum = z.enum(
   listProviderDefinitions().map((p) => p.id) as [ProviderId, ...ProviderId[]],
+);
+
+const credentialIdEnum = z.enum(
+  listCredentialDefinitions().map((c) => c.id) as [
+    ExternalCredentialId,
+    ...ExternalCredentialId[],
+  ],
 );
 
 const postActionSchema = z.discriminatedUnion("action", [
@@ -37,25 +53,42 @@ const postActionSchema = z.discriminatedUnion("action", [
     force: z.boolean().optional(),
   }),
   z.object({
-    action: z.literal("configure_provider"),
+    action: z.literal("test_connection"),
     providerId: providerIdEnum,
+    apiKey: z.string().max(400).nullable().optional(),
+    baseUrl: z.string().max(400).nullable().optional(),
+    timeoutMs: z.number().int().min(500).max(15_000).optional(),
+  }),
+  z.object({
+    action: z.literal("configure_provider"),
+    providerId: credentialIdEnum,
     apiKey: z.string().max(400).nullable().optional(),
     baseUrl: z.string().max(400).nullable().optional(),
     probeAfterSave: z.boolean().optional(),
   }),
 ]);
 
-export async function GET() {
-  await connection();
-  await ensureTelemetryHydrated();
+function buildControlPlaneSnapshot() {
   const { source, routing } = loadModelRoutingConfig();
-  const persisted = await listPersistedTelemetry(25);
-  return NextResponse.json({
+  return {
     source,
+    secretStoreMode: resolveSecretStoreMode(),
     providers: listProviderStatuses(),
+    credentials: listCredentialStatuses(),
     pricing: listPricingTable(),
     routing,
     simulations: simulateAllRoles(routing),
+    telemetry: listExecutionTelemetry(25),
+  };
+}
+
+export async function GET() {
+  await connection();
+  await ensureTelemetryHydrated();
+  const snapshot = buildControlPlaneSnapshot();
+  const persisted = await listPersistedTelemetry(25);
+  return NextResponse.json({
+    ...snapshot,
     telemetry:
       persisted.length > 0
         ? persisted.map((r) => ({
@@ -74,7 +107,7 @@ export async function GET() {
             skippedCount: r.skippedCount,
             timestamp: r.createdAt,
           }))
-        : listExecutionTelemetry(25),
+        : snapshot.telemetry,
   });
 }
 
@@ -101,31 +134,56 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  // Both live probes and API key configuration are strictly restricted to admin.
+  // Live probes, dry-run tests with draft keys, and credential writes are admin-only.
   const actorRole = resolveRoleFromHeaders(request.headers);
   if (!getRolePolicy(actorRole).canManageModels) {
+    const auditAction =
+      parsed.data.action === "configure_provider"
+        ? "models.provider_config_denied"
+        : parsed.data.action === "test_connection"
+          ? "models.test_connection_denied"
+          : "models.probe_denied";
+    const errorMessage =
+      parsed.data.action === "configure_provider"
+        ? "Forbidden: only admin can configure provider API keys."
+        : parsed.data.action === "test_connection"
+          ? "Forbidden: only admin can test provider connections."
+          : "Forbidden: only admin can trigger live provider probes.";
     await appendAuditLog({
       actorRole,
-      action:
-        parsed.data.action === "configure_provider"
-          ? "models.provider_config_denied"
-          : "models.probe_denied",
+      action: auditAction,
       targetType: "provider",
       targetId: parsed.data.providerId ?? "all",
       detail: { reason: "insufficient_role" },
     });
-    return NextResponse.json(
-      {
-        error:
-          parsed.data.action === "configure_provider"
-            ? "Forbidden: only admin can configure provider API keys."
-            : "Forbidden: only admin can trigger live provider probes.",
+    return NextResponse.json({ error: errorMessage }, { status: 403 });
+  }
+
+  if (parsed.data.action === "test_connection") {
+    const probe = await probeWithOverrides({
+      providerId: parsed.data.providerId,
+      apiKey: parsed.data.apiKey,
+      baseUrl: parsed.data.baseUrl,
+      timeoutMs: parsed.data.timeoutMs,
+    });
+    await appendAuditLog({
+      actorRole,
+      action: "models.test_connection_executed",
+      targetType: "provider",
+      targetId: parsed.data.providerId,
+      detail: {
+        status: probe.status,
+        httpStatus: probe.httpStatus,
+        errorClass: probe.errorClass,
+        hasApiKeyOverride: Boolean(parsed.data.apiKey?.trim()),
+        hasBaseUrlOverride: Boolean(parsed.data.baseUrl?.trim()),
       },
-      { status: 403 },
-    );
+    });
+    return NextResponse.json({ probe });
   }
 
   if (parsed.data.action === "configure_provider") {
+    const extraSecrets = parsed.data.apiKey?.trim() ? [parsed.data.apiKey.trim()] : undefined;
     try {
       const result = upsertProviderEnvVars(parsed.data.providerId, {
         apiKey: parsed.data.apiKey,
@@ -141,33 +199,24 @@ export async function POST(request: NextRequest) {
         detail: {
           updatedFields: result.updatedFields,
           clearedFields: result.clearedFields,
+          storeMode: result.storeMode,
         },
       });
 
-      if (parsed.data.probeAfterSave !== false) {
-        await probeProvider(parsed.data.providerId, { force: true });
+      const credDef = getCredentialDefinition(parsed.data.providerId);
+      if (credDef?.category === "llm" && parsed.data.probeAfterSave !== false) {
+        await probeProvider(parsed.data.providerId as ProviderId, { force: true });
       }
     } catch (err) {
+      const rawMsg =
+        err instanceof Error ? err.message : "Failed to save provider configuration.";
       return NextResponse.json(
-        {
-          error:
-            err instanceof Error
-              ? err.message
-              : "Failed to save provider configuration.",
-        },
+        { error: redactSecrets(rawMsg, extraSecrets) },
         { status: 400 },
       );
     }
 
-    const { source, routing } = loadModelRoutingConfig();
-    return NextResponse.json({
-      source,
-      providers: listProviderStatuses(),
-      pricing: listPricingTable(),
-      routing,
-      simulations: simulateAllRoles(routing),
-      telemetry: listExecutionTelemetry(25),
-    });
+    return NextResponse.json(buildControlPlaneSnapshot());
   }
 
   if (parsed.data.providerId) {
@@ -184,15 +233,7 @@ export async function POST(request: NextRequest) {
     detail: { force: parsed.data.force ?? true },
   });
 
-  const { source, routing } = loadModelRoutingConfig();
-  return NextResponse.json({
-    source,
-    providers: listProviderStatuses(),
-    pricing: listPricingTable(),
-    routing,
-    simulations: simulateAllRoles(routing),
-    telemetry: listExecutionTelemetry(25),
-  });
+  return NextResponse.json(buildControlPlaneSnapshot());
 }
 
 export async function PATCH(request: NextRequest) {
@@ -226,7 +267,7 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  const routing = saveModelRoutingConfig(parsed.data);
+  saveModelRoutingConfig(parsed.data);
   await appendAuditLog({
     actorRole,
     action: "models.routing_updated",
@@ -235,11 +276,7 @@ export async function PATCH(request: NextRequest) {
     detail: { updatedRoles: Object.keys(parsed.data) },
   });
   return NextResponse.json({
+    ...buildControlPlaneSnapshot(),
     source: "file",
-    providers: listProviderStatuses(),
-    pricing: listPricingTable(),
-    routing,
-    simulations: simulateAllRoles(routing),
-    telemetry: listExecutionTelemetry(25),
   });
 }

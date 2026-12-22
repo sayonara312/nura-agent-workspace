@@ -416,11 +416,27 @@ export function isModelConfigured(model: string): boolean {
 }
 
 /**
- * Strips any configured provider secret values and common API key token patterns
- * so logs, probe responses, and error messages never leak raw credentials.
+ * Strips any configured provider, tool, or queue secret values (plus optional
+ * extra draft secrets) and common API key token patterns so logs, probe
+ * responses, and error messages never leak raw credentials.
  */
-export function redactSecrets(input: string): string {
+const EXTRA_SECRET_ENV_VARS = [
+  "TAVILY_API_KEY",
+  "FIRECRAWL_API_KEY",
+  "INNGEST_EVENT_KEY",
+  "TRIGGER_SECRET_KEY",
+] as const;
+
+export function redactSecrets(input: string, extraSecrets?: string[]): string {
   let out = input;
+  if (extraSecrets) {
+    for (const raw of extraSecrets) {
+      const trimmed = raw?.trim();
+      if (trimmed && trimmed.length >= 6) {
+        out = out.split(trimmed).join("[REDACTED_DRAFT]");
+      }
+    }
+  }
   for (const def of PROVIDER_DEFINITIONS) {
     if (def.requiresBaseUrlOnly) continue;
     const raw = process.env[def.envVar]?.trim();
@@ -428,9 +444,15 @@ export function redactSecrets(input: string): string {
       out = out.split(raw).join(`[REDACTED:${def.envVar}]`);
     }
   }
+  for (const envVar of EXTRA_SECRET_ENV_VARS) {
+    const raw = process.env[envVar]?.trim();
+    if (raw && raw.length >= 6) {
+      out = out.split(raw).join(`[REDACTED:${envVar}]`);
+    }
+  }
   out = out.replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]");
   out = out.replace(
-    /\b(sk-[a-z0-9_-]{8,}|glpat-[a-z0-9_-]{16,}|ghp_[a-z0-9]{20,}|AIza[a-z0-9_-]{12,})\b/gi,
+    /\b(sk-[a-z0-9_-]{8,}|glpat-[a-z0-9_-]{16,}|ghp_[a-z0-9]{20,}|AIza[a-z0-9_-]{12,}|tvly-[a-z0-9_-]{8,}|fc-[a-z0-9_-]{8,}|tr_[a-z0-9_-]{8,})\b/gi,
     "[REDACTED_KEY]",
   );
   out = out.replace(/(Bearer\s+)[A-Za-z0-9._-]{16,}/gi, "$1[REDACTED_TOKEN]");
@@ -816,6 +838,178 @@ export async function probeProvider(
     probeCache.set(providerId, { result, expiresAtMs: nowMs + cacheTtlMs });
     persistenceHooks.onProbeResult?.(result);
     return result;
+  }
+}
+
+/**
+ * In-memory dry-run connection probe using optional draft `apiKey` / `baseUrl`.
+ * Never mutates `process.env`, `.env.local`, vault, probe cache, or circuit breakers,
+ * and always redacts the draft key from any error message.
+ */
+export async function probeWithOverrides(options: {
+  providerId: ProviderId;
+  apiKey?: string | null;
+  baseUrl?: string | null;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<ProviderProbeResult> {
+  const def = PROVIDER_MAP.get(options.providerId);
+  if (!def) {
+    throw new Error(`Unknown provider: ${options.providerId}`);
+  }
+
+  const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
+  const fetchFn = options.fetchImpl ?? fetch;
+  const key = def.requiresBaseUrlOnly
+    ? ""
+    : options.apiKey?.trim() || process.env[def.envVar]?.trim() || "";
+  const extraSecrets = key ? [key] : undefined;
+
+  const baseUrlOverride = options.baseUrl?.trim();
+  let candidateBaseUrl: string | null = null;
+  if (baseUrlOverride) {
+    try {
+      const parsed = new URL(baseUrlOverride);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        candidateBaseUrl = baseUrlOverride.replace(/\/+$/, "");
+      }
+    } catch {
+      candidateBaseUrl = null;
+    }
+    if (!candidateBaseUrl) {
+      return {
+        providerId: options.providerId,
+        status: "unhealthy",
+        httpStatus: null,
+        latencyMs: null,
+        errorClass: "invalid_url",
+        errorMessage: "Base URL must be a valid http:// or https:// URL.",
+        checkedAt: new Date().toISOString(),
+        discoveredModels: [],
+        discoverySource: "unavailable",
+        cached: false,
+      };
+    }
+  } else {
+    candidateBaseUrl = getProviderBaseUrlInfo(def).baseUrl;
+  }
+
+  if (!candidateBaseUrl) {
+    return {
+      providerId: options.providerId,
+      status: def.customCompatible ? "unconfigured" : "unhealthy",
+      httpStatus: null,
+      latencyMs: null,
+      errorClass: def.customCompatible ? null : "invalid_url",
+      errorMessage: def.customCompatible
+        ? "Base URL is required for custom OpenAI-compatible provider."
+        : "Configured base URL is invalid or uses an unsupported scheme.",
+      checkedAt: new Date().toISOString(),
+      discoveredModels: [],
+      discoverySource: "unavailable",
+      cached: false,
+    };
+  }
+
+  if (!def.requiresBaseUrlOnly && !def.customCompatible && !key) {
+    return {
+      providerId: options.providerId,
+      status: "unconfigured",
+      httpStatus: null,
+      latencyMs: null,
+      errorClass: null,
+      errorMessage: `Missing ${def.envVar} for ${def.label}.`,
+      checkedAt: new Date().toISOString(),
+      discoveredModels: [],
+      discoverySource: "unavailable",
+      cached: false,
+    };
+  }
+
+  const headers: Record<string, string> = { Accept: "application/json" };
+  let url = `${candidateBaseUrl}${def.probePath}`;
+  if (def.authStyle === "bearer" && key) {
+    headers.Authorization = `Bearer ${key}`;
+  } else if (def.authStyle === "x-api-key" && key) {
+    headers["x-api-key"] = key;
+    headers["anthropic-version"] = "2023-06-01";
+  } else if (def.authStyle === "google-query-key" && key) {
+    const sep = url.includes("?") ? "&" : "?";
+    url = `${url}${sep}key=${encodeURIComponent(key)}`;
+  }
+
+  const startedAt = Date.now();
+  try {
+    const res = await fetchFn(url, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const checkedAt = new Date().toISOString();
+
+    if (!res.ok) {
+      const errorClass = mapHttpStatusToErrorClass(res.status);
+      const status: ProbeStatus =
+        errorClass === "rate_limit" ? "degraded" : "unhealthy";
+      return {
+        providerId: options.providerId,
+        status,
+        httpStatus: res.status,
+        latencyMs,
+        errorClass,
+        errorMessage: redactSecrets(
+          `HTTP ${res.status} from ${def.label} probe endpoint`,
+          extraSecrets,
+        ),
+        checkedAt,
+        discoveredModels: [],
+        discoverySource: "unavailable",
+        cached: false,
+      };
+    }
+
+    let discoveredModels: string[] = [];
+    let discoverySource: "live" | "static" | "unavailable" = "unavailable";
+    try {
+      const body = (await res.json()) as unknown;
+      discoveredModels = parseDiscoveredModels(options.providerId, body);
+      discoverySource = discoveredModels.length > 0 ? "live" : "static";
+    } catch {
+      discoverySource = "unavailable";
+    }
+
+    return {
+      providerId: options.providerId,
+      status: "healthy",
+      httpStatus: res.status,
+      latencyMs,
+      errorClass: null,
+      errorMessage: null,
+      checkedAt,
+      discoveredModels,
+      discoverySource,
+      cached: false,
+    };
+  } catch (err) {
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const isTimeout =
+      err instanceof Error &&
+      (err.name === "TimeoutError" || err.name === "AbortError");
+    const errorClass: ProviderErrorClass = isTimeout ? "timeout" : "network";
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    return {
+      providerId: options.providerId,
+      status: "unhealthy",
+      httpStatus: null,
+      latencyMs,
+      errorClass,
+      errorMessage: redactSecrets(rawMsg, extraSecrets).slice(0, 180),
+      checkedAt: new Date().toISOString(),
+      discoveredModels: [],
+      discoverySource: "unavailable",
+      cached: false,
+    };
   }
 }
 

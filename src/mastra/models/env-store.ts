@@ -1,10 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  getProviderDefinition,
-  listProviderDefinitions,
-  type ProviderId,
-} from "./registry";
+  getAllAllowedEnvVars,
+  getCredentialDefinition,
+  type ExternalCredentialId,
+} from "./credentials";
+import {
+  resolveSecretStoreMode,
+  upsertVaultSecrets,
+  type SecretStoreMode,
+} from "./secret-vault";
 
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 
@@ -16,18 +21,11 @@ function getEnvLocalPath(): string {
 }
 
 /**
- * Strict allowlist derived from PROVIDER_DEFINITIONS so callers can never
- * write arbitrary environment variables to `.env.local` or `process.env`.
+ * Strict allowlist derived from Unified Credential Registry so callers can never
+ * write arbitrary environment variables to `.env.local`, vault, or `process.env`.
  */
 export function getAllowedProviderEnvVars(): Set<string> {
-  const allowed = new Set<string>();
-  for (const def of listProviderDefinitions()) {
-    allowed.add(def.envVar);
-    if (def.baseUrlEnvVar) {
-      allowed.add(def.baseUrlEnvVar);
-    }
-  }
-  return allowed;
+  return getAllAllowedEnvVars();
 }
 
 function validateEnvValue(value: string, isBaseUrl: boolean): string {
@@ -58,22 +56,25 @@ function formatEnvLine(key: string, value: string): string {
 }
 
 /**
- * Safely updates or removes allowlisted provider env vars in `.env.local`
- * and updates `process.env` immediately so changes apply without restart.
+ * Safely updates or removes allowlisted credential env vars.
+ * Routes writes to the AES-256-GCM encrypted vault when `SECRET_STORE_MODE=vault`,
+ * or to `.env.local` (mode `0o600`) when `SECRET_STORE_MODE=env` (default).
+ * Updates `process.env` immediately so changes apply without restart.
  */
 export function upsertProviderEnvVars(
-  providerId: ProviderId,
+  providerId: ExternalCredentialId,
   updates: {
     apiKey?: string | null;
     baseUrl?: string | null;
   },
-): { updatedFields: string[]; clearedFields: string[] } {
-  const def = getProviderDefinition(providerId);
+): { updatedFields: string[]; clearedFields: string[]; storeMode: SecretStoreMode } {
+  const def = getCredentialDefinition(providerId);
   if (!def) {
-    throw new Error(`Unknown provider: ${providerId}`);
+    throw new Error(`Unknown credential: ${providerId}`);
   }
 
-  const allowed = getAllowedProviderEnvVars();
+  const storeMode = resolveSecretStoreMode();
+  const allowed = getAllAllowedEnvVars();
   const patch = new Map<string, string | null>();
   const updatedFields: string[] = [];
   const clearedFields: string[] = [];
@@ -105,7 +106,12 @@ export function upsertProviderEnvVars(
   }
 
   if (patch.size === 0) {
-    return { updatedFields, clearedFields };
+    return { updatedFields, clearedFields, storeMode };
+  }
+
+  if (storeMode === "vault") {
+    upsertVaultSecrets(patch);
+    return { updatedFields, clearedFields, storeMode };
   }
 
   const envPath = getEnvLocalPath();
@@ -159,5 +165,5 @@ export function upsertProviderEnvVars(
     }
   }
 
-  return { updatedFields, clearedFields };
+  return { updatedFields, clearedFields, storeMode };
 }
