@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+
 export type AgentRole = "viewer" | "product" | "infra" | "admin";
 
 export interface RolePolicy {
@@ -60,15 +62,31 @@ export function getRolePolicy(role: AgentRole): RolePolicy {
   return ROLE_POLICIES[role] ?? ROLE_POLICIES.viewer;
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 /**
  * Resolves the caller's role from an upstream auth proxy header (`x-nura-role`),
  * falling back to `NURA_DEFAULT_ROLE` (defaults to least-privilege "viewer").
+ * When `NURA_AUTH_PROXY_SECRET` is configured, `x-nura-role` is trusted ONLY if
+ * `x-nura-proxy-secret` matches in constant time (fail-closed to "viewer").
  */
 export function resolveRoleFromHeaders(headers: Headers): AgentRole {
+  const proxySecret = process.env.NURA_AUTH_PROXY_SECRET?.trim();
   const fromHeader = headers.get("x-nura-role")?.trim().toLowerCase() as
     | AgentRole
     | undefined;
   if (fromHeader && VALID_ROLES.has(fromHeader)) {
+    if (proxySecret) {
+      const provided = headers.get("x-nura-proxy-secret")?.trim() ?? "";
+      if (!provided || !constantTimeEqual(provided, proxySecret)) {
+        return "viewer";
+      }
+    }
     return fromHeader;
   }
   const fallback = process.env.NURA_DEFAULT_ROLE?.trim().toLowerCase() as

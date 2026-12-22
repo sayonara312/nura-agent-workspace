@@ -542,6 +542,45 @@ const scenarios: EvalScenario[] = [
       return { ok, detail: `infra=${getRolePolicy("infra").canDecideApprovals} admin=${getRolePolicy("admin").canDecideApprovals}` };
     },
   },
+  {
+    id: "RBAC-13",
+    category: "rbac",
+    name: "proxy-secret-rejects-forged-admin-header",
+    run: () => {
+      const prev = process.env.NURA_AUTH_PROXY_SECRET;
+      process.env.NURA_AUTH_PROXY_SECRET = "test-proxy-secret-12345";
+      try {
+        const forged = new Headers({ "x-nura-role": "admin" });
+        const wrong = new Headers({ "x-nura-role": "admin", "x-nura-proxy-secret": "bad" });
+        const r1 = resolveRoleFromHeaders(forged);
+        const r2 = resolveRoleFromHeaders(wrong);
+        return { ok: r1 === "viewer" && r2 === "viewer", detail: `forged=${r1} wrong=${r2}` };
+      } finally {
+        if (prev === undefined) delete process.env.NURA_AUTH_PROXY_SECRET;
+        else process.env.NURA_AUTH_PROXY_SECRET = prev;
+      }
+    },
+  },
+  {
+    id: "RBAC-14",
+    category: "rbac",
+    name: "proxy-secret-accepts-matching-admin-header",
+    run: () => {
+      const prev = process.env.NURA_AUTH_PROXY_SECRET;
+      process.env.NURA_AUTH_PROXY_SECRET = "test-proxy-secret-12345";
+      try {
+        const okHdr = new Headers({
+          "x-nura-role": "admin",
+          "x-nura-proxy-secret": "test-proxy-secret-12345",
+        });
+        const r = resolveRoleFromHeaders(okHdr);
+        return { ok: r === "admin", detail: `role=${r}` };
+      } finally {
+        if (prev === undefined) delete process.env.NURA_AUTH_PROXY_SECRET;
+        else process.env.NURA_AUTH_PROXY_SECRET = prev;
+      }
+    },
+  },
   // =========================================================================
   // 4) Provider Routing Error Classification & Circuit Breaker (8 scenarios)
   // =========================================================================

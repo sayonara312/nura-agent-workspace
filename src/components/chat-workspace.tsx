@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Activity,
   ArrowUp,
   ArrowUpRight,
   CheckCircle2,
@@ -499,6 +501,15 @@ export function ChatWorkspace() {
                               <Copy className="h-3 w-3" />
                               {copiedId === m.id ? t.chat.copied : t.chat.copyMd}
                             </button>
+                            {m.runId ? (
+                              <Link
+                                href={`/runs/${m.runId}`}
+                                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-ink-faint hover:bg-surface-sidebar hover:text-accent"
+                              >
+                                <Activity className="h-3 w-3" />
+                                {t.chat.viewTrace}
+                              </Link>
+                            ) : null}
                           </div>
                         </div>
                       )}

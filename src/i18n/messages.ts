@@ -70,6 +70,7 @@ const vi = {
     sourcesHeading: "Nguồn tham khảo",
     copyMd: "Sao chép MD",
     copied: "Đã sao chép",
+    viewTrace: "Xem Trace",
     replyPlaceholder: "Trả lời trong hội thoại…",
     messagePlaceholder: "Nhắn cho Nura…",
     sendMessage: "Gửi tin nhắn",
@@ -267,6 +268,7 @@ export type Messages = {
     sourcesHeading: string;
     copyMd: string;
     copied: string;
+    viewTrace: string;
     replyPlaceholder: string;
     messagePlaceholder: string;
     sendMessage: string;
@@ -467,6 +469,7 @@ const en: Messages = {
     sourcesHeading: "Sources",
     copyMd: "Copy MD",
     copied: "Copied",
+    viewTrace: "View Trace",
     replyPlaceholder: "Reply in thread…",
     messagePlaceholder: "Message Nura…",
     sendMessage: "Send message",
