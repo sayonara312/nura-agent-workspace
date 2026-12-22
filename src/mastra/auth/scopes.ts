@@ -6,6 +6,7 @@ export interface RolePolicy {
   canManageMcp: boolean;
   canApproveLessons: boolean;
   canManageModels: boolean;
+  canDecideApprovals: boolean;
 }
 
 /**
@@ -20,6 +21,7 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canManageMcp: false,
     canApproveLessons: false,
     canManageModels: false,
+    canDecideApprovals: false,
   },
   product: {
     role: "product",
@@ -27,6 +29,7 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canManageMcp: false,
     canApproveLessons: false,
     canManageModels: false,
+    canDecideApprovals: false,
   },
   infra: {
     role: "infra",
@@ -39,6 +42,7 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canManageMcp: true,
     canApproveLessons: true,
     canManageModels: false,
+    canDecideApprovals: true,
   },
   admin: {
     role: "admin",
@@ -46,6 +50,7 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canManageMcp: true,
     canApproveLessons: true,
     canManageModels: true,
+    canDecideApprovals: true,
   },
 };
 
@@ -108,7 +113,13 @@ export function resolveAllowedMcpServers(
   const isWildcard = policy.allowedMcpServers.includes("*");
 
   if (isWildcard) {
-    return requestedServerIds;
+    if (!requestedServerIds || requestedServerIds.length === 0) {
+      return undefined;
+    }
+    const sanitized = Array.from(
+      new Set(requestedServerIds.map((id) => id.trim()).filter(Boolean)),
+    );
+    return sanitized.length > 0 ? sanitized : undefined;
   }
 
   if (!requestedServerIds || requestedServerIds.length === 0) {
@@ -116,5 +127,11 @@ export function resolveAllowedMcpServers(
   }
 
   const allowedSet = new Set(policy.allowedMcpServers);
-  return requestedServerIds.filter((id) => allowedSet.has(id));
+  return Array.from(
+    new Set(
+      requestedServerIds
+        .map((id) => id.trim())
+        .filter((id) => id.length > 0 && allowedSet.has(id)),
+    ),
+  );
 }

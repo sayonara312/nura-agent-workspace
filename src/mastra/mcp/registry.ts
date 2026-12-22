@@ -3,6 +3,79 @@ import path from "node:path";
 import { MCPClient } from "@mastra/mcp";
 import type { ToolsInput } from "@mastra/core/agent";
 import { z } from "zod";
+import { sanitizeUntrustedContent } from "../security/prompt-guard";
+
+export const MAX_MCP_TOOL_OUTPUT_CHARS = 12_000;
+const MAX_MCP_SANITIZE_DEPTH = 6;
+
+function sanitizeMcpValue(value: unknown, maxChars: number, depth = 0): unknown {
+  if (depth > MAX_MCP_SANITIZE_DEPTH) {
+    return "[TRUNCATED_DEPTH]";
+  }
+  if (typeof value === "string") {
+    const preBounded = value.slice(0, Math.max(maxChars + 512, 2000));
+    return sanitizeUntrustedContent(preBounded).sanitized.slice(0, maxChars);
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 100).map((item) => sanitizeMcpValue(item, maxChars, depth + 1));
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = sanitizeMcpValue(v, maxChars, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * Wraps every MCP tool boundary so untrusted external tool outputs and errors
+ * always pass through `sanitizeUntrustedContent()` and stay bounded in size.
+ */
+export function wrapMcpToolsWithGuardrails(
+  tools: ToolsInput,
+  maxChars: number = MAX_MCP_TOOL_OUTPUT_CHARS,
+): ToolsInput {
+  const wrapped: Record<string, unknown> = {};
+  for (const [name, tool] of Object.entries(tools)) {
+    if (
+      tool &&
+      typeof tool === "object" &&
+      "execute" in tool &&
+      typeof (tool as { execute?: unknown }).execute === "function"
+    ) {
+      const originalExecute = (tool as { execute: (...args: unknown[]) => Promise<unknown> })
+        .execute;
+      wrapped[name] = {
+        ...tool,
+        execute: async (...args: unknown[]) => {
+          try {
+            const raw = await originalExecute(...args);
+            const sanitized = sanitizeMcpValue(raw, maxChars);
+            if (typeof sanitized === "string") {
+              return sanitized;
+            }
+            const serialized = JSON.stringify(sanitized);
+            if (serialized && serialized.length > maxChars) {
+              return {
+                truncated: true,
+                content: sanitizeUntrustedContent(serialized).sanitized.slice(0, maxChars),
+              };
+            }
+            return sanitized;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "MCP tool execution failed";
+            throw new Error(sanitizeUntrustedContent(msg).sanitized.slice(0, 300));
+          }
+        },
+      };
+    } else {
+      wrapped[name] = tool;
+    }
+  }
+  return wrapped as ToolsInput;
+}
 
 const baseServerSchema = z.object({
   label: z.string(),
@@ -261,7 +334,8 @@ export async function discoverMcpTools(serverNames?: string[]): Promise<{
   }
 
   try {
-    const tools = (await client.listTools()) as ToolsInput;
+    const rawTools = (await client.listTools()) as ToolsInput;
+    const tools = wrapMcpToolsWithGuardrails(rawTools);
     return { tools, activeIds, skipped, errors: {} };
   } catch (err) {
     return {

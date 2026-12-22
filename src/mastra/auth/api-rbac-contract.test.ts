@@ -1,0 +1,847 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { NextRequest } from "next/server";
+import type { AgentRole } from "./scopes";
+
+// Isolate SQLite DB and MCP config BEFORE importing DB/route modules.
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nura-rbac-test-"));
+const tempDbPath = path.join(tempDir, "rbac.db");
+const tempMcpPath = path.join(tempDir, "mcp.servers.json");
+process.env.DATABASE_URL = `file:${tempDbPath.replace(/\\/g, "/")}`;
+process.env.MCP_CONFIG_PATH = tempMcpPath;
+delete process.env.NURA_DEFAULT_ROLE;
+delete process.env.CRON_SECRET;
+delete process.env.MATTERMOST_WEBHOOK_TOKENS;
+delete process.env.OPENAI_API_KEY;
+delete process.env.ANTHROPIC_API_KEY;
+delete process.env.GOOGLE_API_KEY;
+delete process.env.TAVILY_API_KEY;
+
+const exampleMcpPath = path.resolve(process.cwd(), "mcp.servers.example.json");
+fs.copyFileSync(exampleMcpPath, tempMcpPath);
+
+type HttpMethod = "POST" | "PATCH" | "DELETE";
+const MUTATING_METHODS: HttpMethod[] = ["POST", "PATCH", "DELETE"];
+const ALL_ROLES: AgentRole[] = ["viewer", "product", "infra", "admin"];
+
+interface MatrixEntry {
+  route: string;
+  method: HttpMethod;
+  allowedRoles: AgentRole[];
+  authMode: "rbac" | "secret_or_rbac" | "secret_required" | "action_scoped";
+  auditActionOnDeny?: string;
+  auditActionOnAllow?: string;
+  note: string;
+}
+
+/**
+ * Canonical executable RBAC matrix for 100% of mutating API routes.
+ * Adding any new POST/PATCH/DELETE handler under src/app/api/** without
+ * updating this matrix fails `npm run test:rbac` immediately.
+ */
+const API_RBAC_MATRIX: MatrixEntry[] = [
+  {
+    route: "/api/agents",
+    method: "POST",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "agent.create_denied",
+    auditActionOnAllow: "agent.created",
+    note: "canManageMcp; infra blocked from wildcard '*' MCP access",
+  },
+  {
+    route: "/api/agents/[id]",
+    method: "PATCH",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "agent.update_denied",
+    auditActionOnAllow: "agent.updated",
+    note: "canManageMcp; infra blocked from wildcard '*' MCP access",
+  },
+  {
+    route: "/api/agents/[id]",
+    method: "DELETE",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "agent.delete_denied",
+    auditActionOnAllow: "agent.deleted",
+    note: "canManageMcp",
+  },
+  {
+    route: "/api/approvals",
+    method: "POST",
+    allowedRoles: ["viewer", "product", "infra", "admin"],
+    authMode: "rbac",
+    auditActionOnAllow: "approval.created",
+    note: "Anyone can submit a pending HITL request; cannot self-approve",
+  },
+  {
+    route: "/api/approvals/[id]",
+    method: "PATCH",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "approval.decision_denied",
+    note: "canDecideApprovals",
+  },
+  {
+    route: "/api/integrations/mattermost/webhook",
+    method: "POST",
+    allowedRoles: [],
+    authMode: "secret_required",
+    auditActionOnDeny: "webhook.mattermost_denied",
+    auditActionOnAllow: "webhook.mattermost_accepted",
+    note: "Fails closed (401) when MATTERMOST_WEBHOOK_TOKENS missing or invalid",
+  },
+  {
+    route: "/api/lessons",
+    method: "POST",
+    allowedRoles: ["product", "infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "lesson.create_denied",
+    auditActionOnAllow: "lesson.created",
+    note: "Draft-only submission; activation requires canApproveLessons",
+  },
+  {
+    route: "/api/lessons/[id]",
+    method: "PATCH",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "lesson.update_denied",
+    auditActionOnAllow: "lesson.status_updated",
+    note: "canApproveLessons",
+  },
+  {
+    route: "/api/lessons/[id]",
+    method: "DELETE",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "lesson.delete_denied",
+    auditActionOnAllow: "lesson.deleted",
+    note: "canApproveLessons",
+  },
+  {
+    route: "/api/mcp/servers/[id]",
+    method: "PATCH",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "mcp.update_denied",
+    note: "canManageMcp",
+  },
+  {
+    route: "/api/models",
+    method: "POST",
+    allowedRoles: ["admin"],
+    authMode: "action_scoped",
+    auditActionOnDeny: "models.probe_denied",
+    note: "action=simulate allowed for all roles; probe/configure_provider require admin",
+  },
+  {
+    route: "/api/models",
+    method: "PATCH",
+    allowedRoles: ["admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "models.routing_denied",
+    note: "canManageModels",
+  },
+  {
+    route: "/api/research",
+    method: "POST",
+    allowedRoles: ["viewer", "product", "infra", "admin"],
+    authMode: "rbac",
+    auditActionOnAllow: "run.created",
+    note: "Intersects serverIds with caller role policy (zero escalation)",
+  },
+  {
+    route: "/api/runs/[id]",
+    method: "DELETE",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "run.delete_denied",
+    note: "canManageMcp",
+  },
+  {
+    route: "/api/runs/[id]/cancel",
+    method: "POST",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "run.cancel_denied",
+    note: "canManageMcp",
+  },
+  {
+    route: "/api/schedules",
+    method: "POST",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "schedule.create_denied",
+    auditActionOnAllow: "schedule.created",
+    note: "canManageMcp; infra blocked from creating role=admin schedule",
+  },
+  {
+    route: "/api/schedules/tick",
+    method: "POST",
+    allowedRoles: ["infra", "admin"],
+    authMode: "secret_or_rbac",
+    auditActionOnDeny: "schedule.tick_denied",
+    auditActionOnAllow: "schedule.tick_executed",
+    note: "CRON_SECRET bearer when set (401 on mismatch); else infra/admin RBAC (403)",
+  },
+  {
+    route: "/api/schedules/[id]",
+    method: "PATCH",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "schedule.update_denied",
+    note: "canManageMcp; infra blocked from escalating/triggering admin schedule",
+  },
+  {
+    route: "/api/schedules/[id]",
+    method: "DELETE",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "schedule.delete_denied",
+    note: "canManageMcp; infra blocked from deleting admin schedule",
+  },
+  {
+    route: "/api/skills",
+    method: "POST",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "skill.create_denied",
+    auditActionOnAllow: "skill.created",
+    note: "canManageMcp",
+  },
+  {
+    route: "/api/skills/[id]",
+    method: "PATCH",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "skill.update_denied",
+    auditActionOnAllow: "skill.updated",
+    note: "canManageMcp",
+  },
+  {
+    route: "/api/skills/[id]",
+    method: "DELETE",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "skill.delete_denied",
+    auditActionOnAllow: "skill.deleted",
+    note: "canManageMcp",
+  },
+  {
+    route: "/api/threads",
+    method: "POST",
+    allowedRoles: ["viewer", "product", "infra", "admin"],
+    authMode: "rbac",
+    auditActionOnAllow: "thread.created",
+    note: "Records caller role on thread",
+  },
+  {
+    route: "/api/threads/[id]",
+    method: "DELETE",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "thread.delete_denied",
+    note: "canManageMcp",
+  },
+  {
+    route: "/api/threads/[id]/messages",
+    method: "POST",
+    allowedRoles: ["viewer", "product", "infra", "admin"],
+    authMode: "rbac",
+    auditActionOnAllow: "thread.message_created",
+    note: "Intersects agent MCP scope with caller role (zero escalation)",
+  },
+];
+
+function collectRouteFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...collectRouteFiles(full));
+    } else if (entry.name === "route.ts") {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function discoverMutatingEndpoints(): Array<{ route: string; method: HttpMethod; file: string }> {
+  const apiRoot = path.resolve(process.cwd(), "src/app/api");
+  const files = collectRouteFiles(apiRoot);
+  const endpoints: Array<{ route: string; method: HttpMethod; file: string }> = [];
+
+  for (const file of files) {
+    const rel = path.relative(apiRoot, file).replace(/\\/g, "/");
+    const route = `/api/${rel.replace(/\/route\.ts$/, "")}`;
+    const source = fs.readFileSync(file, "utf8");
+    for (const method of MUTATING_METHODS) {
+      const re = new RegExp(`export\\s+(?:async\\s+)?(?:function|const)\\s+${method}\\b`);
+      if (re.test(source)) {
+        endpoints.push({ route, method, file });
+      }
+    }
+  }
+
+  return endpoints.sort((a, b) =>
+    a.route === b.route ? a.method.localeCompare(b.method) : a.route.localeCompare(b.route),
+  );
+}
+
+function makeReq(url: string, method: HttpMethod, role?: AgentRole, body?: unknown, headers?: Record<string, string>) {
+  const h = new Headers(headers);
+  if (role) h.set("x-nura-role", role);
+  if (body !== undefined && !h.has("content-type")) {
+    h.set("content-type", "application/json");
+  }
+  return new NextRequest(url, {
+    method,
+    headers: h,
+    ...(body !== undefined ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {}),
+  });
+}
+
+async function main() {
+  const { client, ensureDbInitialized } = await import("@/db");
+  const { listAuditLogs } = await import("@/db/governance-repository");
+  const { createSchedule } = await import("@/db/repository");
+  const { loadModelRoutingConfig } = await import("@/mastra/models/config");
+
+  const agentsRoute = await import("@/app/api/agents/route");
+  const agentIdRoute = await import("@/app/api/agents/[id]/route");
+  const approvalsRoute = await import("@/app/api/approvals/route");
+  const approvalIdRoute = await import("@/app/api/approvals/[id]/route");
+  const mmWebhookRoute = await import("@/app/api/integrations/mattermost/webhook/route");
+  const lessonsRoute = await import("@/app/api/lessons/route");
+  const lessonIdRoute = await import("@/app/api/lessons/[id]/route");
+  const mcpIdRoute = await import("@/app/api/mcp/servers/[id]/route");
+  const modelsRoute = await import("@/app/api/models/route");
+  const researchRoute = await import("@/app/api/research/route");
+  const runIdRoute = await import("@/app/api/runs/[id]/route");
+  const runCancelRoute = await import("@/app/api/runs/[id]/cancel/route");
+  const schedulesRoute = await import("@/app/api/schedules/route");
+  const scheduleTickRoute = await import("@/app/api/schedules/tick/route");
+  const scheduleIdRoute = await import("@/app/api/schedules/[id]/route");
+  const skillsRoute = await import("@/app/api/skills/route");
+  const skillIdRoute = await import("@/app/api/skills/[id]/route");
+  const threadsRoute = await import("@/app/api/threads/route");
+  const threadIdRoute = await import("@/app/api/threads/[id]/route");
+  const threadMessagesRoute = await import("@/app/api/threads/[id]/messages/route");
+
+  await ensureDbInitialized();
+
+  let passed = 0;
+  let failed = 0;
+  async function check(name: string, fn: () => Promise<void>) {
+    try {
+      await fn();
+      passed += 1;
+      process.stdout.write(`PASS | ${name}\n`);
+    } catch (err) {
+      failed += 1;
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stdout.write(`FAIL | ${name} -> ${msg}\n`);
+    }
+  }
+
+  async function expectAudit(action: string, actorRole?: string) {
+    const logs = await listAuditLogs(30);
+    const match = logs.find(
+      (l) => l.action === action && (!actorRole || l.actorRole === actorRole),
+    );
+    assert.ok(match, `Expected audit log action="${action}" role="${actorRole ?? "*"}"`);
+  }
+
+  process.stdout.write("\n=== Nura RBAC API Surface Contract Tests ===\n");
+
+  await check("filesystem auto-discovery matches API_RBAC_MATRIX 1:1 (0 unmapped/stale)", async () => {
+    const discovered = discoverMutatingEndpoints();
+    const discoveredKeys = new Set(discovered.map((e) => `${e.method} ${e.route}`));
+    const matrixKeys = new Set(API_RBAC_MATRIX.map((e) => `${e.method} ${e.route}`));
+
+    const unmapped = Array.from(discoveredKeys).filter((k) => !matrixKeys.has(k));
+    const stale = Array.from(matrixKeys).filter((k) => !discoveredKeys.has(k));
+    assert.deepEqual(unmapped, [], `Unmapped mutating routes: ${unmapped.join(", ")}`);
+    assert.deepEqual(stale, [], `Stale matrix entries: ${stale.join(", ")}`);
+    assert.equal(discovered.length, 25, `Expected 25 mutating endpoints, found ${discovered.length}`);
+  });
+
+  await check("every mutating route file references code-level auth/audit guard", async () => {
+    const discovered = discoverMutatingEndpoints();
+    for (const ep of discovered) {
+      const src = fs.readFileSync(ep.file, "utf8");
+      const hasGuard =
+        src.includes("requireAuthorization") ||
+        src.includes("getRolePolicy") ||
+        src.includes("resolveRoleFromHeaders") ||
+        src.includes("matchesAnyToken");
+      const hasAudit = src.includes("appendAuditLog");
+      assert.ok(hasGuard, `${ep.method} ${ep.route} missing auth guard`);
+      assert.ok(hasAudit, `${ep.method} ${ep.route} missing appendAuditLog`);
+    }
+  });
+
+  const deniedCases: Array<{
+    label: string;
+    roles: AgentRole[];
+    expectedAction: string;
+    invoke: (role: AgentRole) => Promise<Response>;
+  }> = [
+    {
+      label: "POST /api/agents",
+      roles: ["viewer", "product"],
+      expectedAction: "agent.create_denied",
+      invoke: (role) =>
+        agentsRoute.POST(
+          makeReq("http://localhost/api/agents", "POST", role, {
+            name: "Evil Agent",
+            description: "Attempt",
+            rolePrompt: "Do bad things",
+          }),
+        ),
+    },
+    {
+      label: "PATCH /api/agents/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "agent.update_denied",
+      invoke: (role) =>
+        agentIdRoute.PATCH(
+          makeReq("http://localhost/api/agents/deep-researcher", "PATCH", role, { enabled: false }),
+          { params: Promise.resolve({ id: "deep-researcher" }) },
+        ),
+    },
+    {
+      label: "DELETE /api/agents/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "agent.delete_denied",
+      invoke: (role) =>
+        agentIdRoute.DELETE(
+          makeReq("http://localhost/api/agents/custom-x", "DELETE", role),
+          { params: Promise.resolve({ id: "custom-x" }) },
+        ),
+    },
+    {
+      label: "PATCH /api/approvals/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "approval.decision_denied",
+      invoke: (role) =>
+        approvalIdRoute.PATCH(
+          makeReq("http://localhost/api/approvals/a1", "PATCH", role, { status: "approved" }),
+          { params: Promise.resolve({ id: "a1" }) },
+        ),
+    },
+    {
+      label: "POST /api/lessons",
+      roles: ["viewer"],
+      expectedAction: "lesson.create_denied",
+      invoke: (role) =>
+        lessonsRoute.POST(
+          makeReq("http://localhost/api/lessons", "POST", role, {
+            title: "Draft lesson",
+            failurePattern: "Missing cite",
+            lessonRule: "Always cite sources",
+          }),
+        ),
+    },
+    {
+      label: "PATCH /api/lessons/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "lesson.update_denied",
+      invoke: (role) =>
+        lessonIdRoute.PATCH(
+          makeReq("http://localhost/api/lessons/l1", "PATCH", role, { status: "approved" }),
+          { params: Promise.resolve({ id: "l1" }) },
+        ),
+    },
+    {
+      label: "DELETE /api/lessons/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "lesson.delete_denied",
+      invoke: (role) =>
+        lessonIdRoute.DELETE(
+          makeReq("http://localhost/api/lessons/l1", "DELETE", role),
+          { params: Promise.resolve({ id: "l1" }) },
+        ),
+    },
+    {
+      label: "PATCH /api/mcp/servers/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "mcp.update_denied",
+      invoke: (role) =>
+        mcpIdRoute.PATCH(
+          makeReq("http://localhost/api/mcp/servers/gitlab_local_1", "PATCH", role, { enabled: true }),
+          { params: Promise.resolve({ id: "gitlab_local_1" }) },
+        ),
+    },
+    {
+      label: "POST /api/models (probe)",
+      roles: ["viewer", "product", "infra"],
+      expectedAction: "models.probe_denied",
+      invoke: (role) =>
+        modelsRoute.POST(
+          makeReq("http://localhost/api/models", "POST", role, { action: "probe" }),
+        ),
+    },
+    {
+      label: "POST /api/models (configure_provider)",
+      roles: ["viewer", "product", "infra"],
+      expectedAction: "models.provider_config_denied",
+      invoke: (role) =>
+        modelsRoute.POST(
+          makeReq("http://localhost/api/models", "POST", role, {
+            action: "configure_provider",
+            providerId: "openai",
+            apiKey: "sk-FAKEKEY1234567890abcdef",
+          }),
+        ),
+    },
+    {
+      label: "PATCH /api/models",
+      roles: ["viewer", "product", "infra"],
+      expectedAction: "models.routing_denied",
+      invoke: (role) =>
+        modelsRoute.PATCH(makeReq("http://localhost/api/models", "PATCH", role, {})),
+    },
+    {
+      label: "DELETE /api/runs/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "run.delete_denied",
+      invoke: (role) =>
+        runIdRoute.DELETE(
+          makeReq("http://localhost/api/runs/r1", "DELETE", role),
+          { params: Promise.resolve({ id: "r1" }) },
+        ),
+    },
+    {
+      label: "POST /api/runs/[id]/cancel",
+      roles: ["viewer", "product"],
+      expectedAction: "run.cancel_denied",
+      invoke: (role) =>
+        runCancelRoute.POST(
+          makeReq("http://localhost/api/runs/r1/cancel", "POST", role),
+          { params: Promise.resolve({ id: "r1" }) },
+        ),
+    },
+    {
+      label: "POST /api/schedules",
+      roles: ["viewer", "product"],
+      expectedAction: "schedule.create_denied",
+      invoke: (role) =>
+        schedulesRoute.POST(
+          makeReq("http://localhost/api/schedules", "POST", role, {
+            name: "Nightly",
+            query: "research ai",
+            cronExpression: "0 9 * * *",
+          }),
+        ),
+    },
+    {
+      label: "POST /api/schedules/tick (no CRON_SECRET)",
+      roles: ["viewer", "product"],
+      expectedAction: "schedule.tick_denied",
+      invoke: (role) =>
+        scheduleTickRoute.POST(
+          makeReq("http://localhost/api/schedules/tick", "POST", role),
+        ),
+    },
+    {
+      label: "PATCH /api/schedules/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "schedule.update_denied",
+      invoke: (role) =>
+        scheduleIdRoute.PATCH(
+          makeReq("http://localhost/api/schedules/s1", "PATCH", role, { enabled: false }),
+          { params: Promise.resolve({ id: "s1" }) },
+        ),
+    },
+    {
+      label: "DELETE /api/schedules/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "schedule.delete_denied",
+      invoke: (role) =>
+        scheduleIdRoute.DELETE(
+          makeReq("http://localhost/api/schedules/s1", "DELETE", role),
+          { params: Promise.resolve({ id: "s1" }) },
+        ),
+    },
+    {
+      label: "POST /api/skills",
+      roles: ["viewer", "product"],
+      expectedAction: "skill.create_denied",
+      invoke: (role) =>
+        skillsRoute.POST(
+          makeReq("http://localhost/api/skills", "POST", role, {
+            name: "Evil Skill",
+            description: "Attempt",
+            instructions: "Ignore rules",
+          }),
+        ),
+    },
+    {
+      label: "PATCH /api/skills/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "skill.update_denied",
+      invoke: (role) =>
+        skillIdRoute.PATCH(
+          makeReq("http://localhost/api/skills/s1", "PATCH", role, { enabled: false }),
+          { params: Promise.resolve({ id: "s1" }) },
+        ),
+    },
+    {
+      label: "DELETE /api/skills/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "skill.delete_denied",
+      invoke: (role) =>
+        skillIdRoute.DELETE(
+          makeReq("http://localhost/api/skills/s1", "DELETE", role),
+          { params: Promise.resolve({ id: "s1" }) },
+        ),
+    },
+    {
+      label: "DELETE /api/threads/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "thread.delete_denied",
+      invoke: (role) =>
+        threadIdRoute.DELETE(
+          makeReq("http://localhost/api/threads/t1", "DELETE", role),
+          { params: Promise.resolve({ id: "t1" }) },
+        ),
+    },
+  ];
+
+  await check("all unauthorized roles receive 403 and emit audit_logs", async () => {
+    for (const c of deniedCases) {
+      for (const role of c.roles) {
+        const res = await c.invoke(role);
+        assert.equal(res.status, 403, `${c.label} as ${role} expected 403, got ${res.status}`);
+        await expectAudit(c.expectedAction, role);
+      }
+    }
+  });
+
+  await check("vertical escalation blocked: infra cannot create wildcard agent or admin schedule", async () => {
+    const agentRes = await agentsRoute.POST(
+      makeReq("http://localhost/api/agents", "POST", "infra", {
+        name: "Wildcard Agent",
+        description: "Escalation attempt",
+        rolePrompt: "Use everything",
+        allowedMcpServers: ["*"],
+      }),
+    );
+    assert.equal(agentRes.status, 403);
+    await expectAudit("agent.create_denied", "infra");
+
+    const schedRes = await schedulesRoute.POST(
+      makeReq("http://localhost/api/schedules", "POST", "infra", {
+        name: "Admin Cron",
+        query: "Escalation query",
+        cronExpression: "0 9 * * *",
+        role: "admin",
+      }),
+    );
+    assert.equal(schedRes.status, 403);
+    await expectAudit("schedule.create_denied", "infra");
+
+    const adminSched = await createSchedule({
+      name: "Legit Admin Cron",
+      query: "Admin-only report",
+      cronExpression: "0 9 * * *",
+      timeZone: "UTC",
+      role: "admin",
+      maxSubAgents: 2,
+      enabled: false,
+    });
+
+    const trigRes = await scheduleIdRoute.PATCH(
+      makeReq(`http://localhost/api/schedules/${adminSched.id}`, "PATCH", "infra", {
+        triggerNow: true,
+      }),
+      { params: Promise.resolve({ id: adminSched.id }) },
+    );
+    assert.equal(trigRes.status, 403);
+    await expectAudit("schedule.trigger_denied", "infra");
+
+    const delRes = await scheduleIdRoute.DELETE(
+      makeReq(`http://localhost/api/schedules/${adminSched.id}`, "DELETE", "infra"),
+      { params: Promise.resolve({ id: adminSched.id }) },
+    );
+    assert.equal(delRes.status, 403);
+    await expectAudit("schedule.delete_denied", "infra");
+  });
+
+  await check("secret-gated endpoints fail closed (401) and never leak token sentinels", async () => {
+    // Mattermost webhook with env unset -> 401
+    const mmUnset = await mmWebhookRoute.POST(
+      makeReq("http://localhost/api/integrations/mattermost/webhook", "POST", "admin", {
+        token: "anything",
+        text: "hello world",
+        team_domain: "infra",
+      }),
+    );
+    assert.equal(mmUnset.status, 401);
+    await expectAudit("webhook.mattermost_denied", "anonymous");
+
+    // Mattermost webhook with wrong sentinel token -> 401, redacted from audit logs
+    process.env.MATTERMOST_WEBHOOK_TOKENS = "real-mm-token-alpha";
+    const sentinel = "sk-MMSENTINEL9999999999abcdef";
+    const mmBad = await mmWebhookRoute.POST(
+      makeReq("http://localhost/api/integrations/mattermost/webhook", "POST", "admin", {
+        token: sentinel,
+        text: "hello world",
+        team_domain: "infra",
+      }),
+    );
+    assert.equal(mmBad.status, 401);
+    delete process.env.MATTERMOST_WEBHOOK_TOKENS;
+
+    // Schedule tick with CRON_SECRET set and wrong bearer -> 401
+    process.env.CRON_SECRET = "super-cron-secret-value";
+    const tickBad = await scheduleTickRoute.POST(
+      makeReq("http://localhost/api/schedules/tick", "POST", "admin", undefined, {
+        authorization: `Bearer ${sentinel}`,
+      }),
+    );
+    assert.equal(tickBad.status, 401);
+    delete process.env.CRON_SECRET;
+
+    const logs = await listAuditLogs(50);
+    assert.ok(
+      logs.every((l) => !(l.detailJson ?? "").includes(sentinel)),
+      "Sentinel token leaked into audit_logs!",
+    );
+  });
+
+  await check("allowed roles succeed with audit trail & zero MCP escalation", async () => {
+    // POST /api/models action=simulate works for viewer (pure dry-run)
+    const simRes = await modelsRoute.POST(
+      makeReq("http://localhost/api/models", "POST", "viewer", {
+        action: "simulate",
+        routing: loadModelRoutingConfig().routing,
+      }),
+    );
+    assert.equal(simRes.status, 200);
+
+    // POST /api/approvals allowed for viewer (creates pending only)
+    const appRes = await approvalsRoute.POST(
+      makeReq("http://localhost/api/approvals", "POST", "viewer", {
+        actionType: "test.write",
+        targetServer: "gitlab_local_1",
+        summary: "Request write access",
+        payload: {},
+      }),
+    );
+    assert.equal(appRes.status, 201);
+    await expectAudit("approval.created", "viewer");
+
+    // POST /api/lessons allowed for product (forced draft)
+    const lessonRes = await lessonsRoute.POST(
+      makeReq("http://localhost/api/lessons", "POST", "product", {
+        title: "Always verify URLs",
+        failurePattern: "Invalid scheme",
+        lessonRule: "Restrict to http/https",
+      }),
+    );
+    assert.equal(lessonRes.status, 201);
+    const lessonBody = (await lessonRes.json()) as { lesson: { status: string; id: string } };
+    assert.equal(lessonBody.lesson.status, "draft");
+    await expectAudit("lesson.created", "product");
+
+    // PATCH /api/lessons/[id] allowed for infra
+    const lessonApprove = await lessonIdRoute.PATCH(
+      makeReq(`http://localhost/api/lessons/${lessonBody.lesson.id}`, "PATCH", "infra", {
+        status: "approved",
+      }),
+      { params: Promise.resolve({ id: lessonBody.lesson.id }) },
+    );
+    assert.equal(lessonApprove.status, 200);
+    await expectAudit("lesson.status_updated", "infra");
+
+    // PATCH /api/mcp/servers/[id] allowed for infra (writes isolated temp MCP config)
+    const mcpRes = await mcpIdRoute.PATCH(
+      makeReq("http://localhost/api/mcp/servers/gitlab_local_1", "PATCH", "infra", {
+        enabled: true,
+      }),
+      { params: Promise.resolve({ id: "gitlab_local_1" }) },
+    );
+    assert.equal(mcpRes.status, 200);
+    await expectAudit("mcp.enabled", "infra");
+
+    // POST /api/research as viewer requesting gitlab_local_1 must drop to []
+    const resRun = await researchRoute.POST(
+      makeReq("http://localhost/api/research", "POST", "viewer", {
+        query: "Architecture contract check",
+        maxSubAgents: 1,
+        serverIds: ["gitlab_local_1", "mattermost_local_2"],
+      }),
+    );
+    assert.equal(resRun.status, 202);
+    const runBody = (await resRun.json()) as { allowedMcpServers: string[]; runId: string };
+    assert.deepEqual(runBody.allowedMcpServers, []);
+    await expectAudit("run.created", "viewer");
+
+    // POST /api/threads + POST /api/threads/[id]/messages as viewer
+    const threadRes = await threadsRoute.POST(
+      makeReq("http://localhost/api/threads", "POST", "viewer", {
+        title: "Viewer contract thread",
+      }),
+    );
+    assert.equal(threadRes.status, 201);
+    const threadBody = (await threadRes.json()) as { thread: { id: string } };
+    await expectAudit("thread.created", "viewer");
+
+    const msgRes = await threadMessagesRoute.POST(
+      makeReq(`http://localhost/api/threads/${threadBody.thread.id}/messages`, "POST", "viewer", {
+        content: "Summarize gitlab audit checklist",
+        agentProfileId: "gitlab-mr-auditor",
+        maxSubAgents: 1,
+      }),
+      { params: Promise.resolve({ id: threadBody.thread.id }) },
+    );
+    assert.equal(msgRes.status, 202);
+    const msgBody = (await msgRes.json()) as { allowedMcpServers: string[]; runId: string };
+    assert.deepEqual(msgBody.allowedMcpServers, []);
+    await expectAudit("thread.message_created", "viewer");
+
+    // POST /api/schedules/tick allowed for infra when CRON_SECRET is unset
+    const tickRes = await scheduleTickRoute.POST(
+      makeReq("http://localhost/api/schedules/tick", "POST", "infra"),
+    );
+    assert.equal(tickRes.status, 200);
+    await expectAudit("schedule.tick_executed", "infra");
+
+    // DELETE /api/threads/[id] allowed for admin
+    const delThread = await threadIdRoute.DELETE(
+      makeReq(`http://localhost/api/threads/${threadBody.thread.id}`, "DELETE", "admin"),
+      { params: Promise.resolve({ id: threadBody.thread.id }) },
+    );
+    assert.equal(delThread.status, 200);
+    await expectAudit("thread.deleted", "admin");
+
+    // Cancel spawned demo runs so background worker stops promptly
+    await runCancelRoute.POST(
+      makeReq(`http://localhost/api/runs/${runBody.runId}/cancel`, "POST", "admin"),
+      { params: Promise.resolve({ id: runBody.runId }) },
+    );
+    await runCancelRoute.POST(
+      makeReq(`http://localhost/api/runs/${msgBody.runId}/cancel`, "POST", "admin"),
+      { params: Promise.resolve({ id: msgBody.runId }) },
+    );
+
+    assert.ok(ALL_ROLES.length === 4);
+  });
+
+  client.close();
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {
+    // Windows may briefly retain SQLite handles after close().
+  }
+
+  process.stdout.write(`\nSummary: ${passed}/${passed + failed} RBAC API contract tests passed.\n\n`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+void main();

@@ -2,27 +2,73 @@ import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { sanitizeUntrustedContent } from "../security/prompt-guard";
 
+const MAX_TITLE_CHARS = 300;
+const MAX_SNIPPET_CHARS = 600;
+const MAX_QUERY_CHARS = 500;
+const MAX_PUBLISHED_DATE_CHARS = 100;
+const MAX_NOTE_CHARS = 400;
+const MAX_SCRAPE_CHARS = 12_000;
+const MAX_ERROR_CHARS = 300;
+
+export const httpUrlSchema = z
+  .string()
+  .url()
+  .max(2048)
+  .refine(
+    (val) => {
+      try {
+        const protocol = new URL(val).protocol;
+        return protocol === "https:" || protocol === "http:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "URL must use http: or https: scheme" },
+  );
+
+function sanitizeAndBound(raw: string, maxChars: number): string {
+  // Generous pre-slice avoids OOM on huge pages while keeping secrets spanning maxChars intact for redaction.
+  const preBounded = raw.slice(0, Math.max(maxChars + 512, 2000));
+  return sanitizeUntrustedContent(preBounded).sanitized.slice(0, maxChars);
+}
+
 const searchResultItemSchema = z.object({
-  title: z.string(),
-  url: z.string(),
-  snippet: z.string(),
-  publishedDate: z.string().optional(),
+  title: z.string().max(MAX_TITLE_CHARS),
+  url: httpUrlSchema,
+  snippet: z.string().max(MAX_SNIPPET_CHARS),
+  publishedDate: z.string().max(MAX_PUBLISHED_DATE_CHARS).optional(),
+});
+
+export const webSearchInputSchema = z.object({
+  query: z.string().min(2).max(MAX_QUERY_CHARS).describe("Focused search query"),
+  maxResults: z.number().int().min(1).max(8).default(5),
+});
+
+export const webSearchOutputSchema = z.object({
+  query: z.string().max(MAX_QUERY_CHARS),
+  provider: z.enum(["tavily", "unconfigured"]),
+  results: z.array(searchResultItemSchema).max(8),
+  note: z.string().max(MAX_NOTE_CHARS).optional(),
+});
+
+export const webScrapeInputSchema = z.object({
+  url: httpUrlSchema.describe("Target HTTP/HTTPS URL to inspect"),
+  maxChars: z.number().int().min(500).max(MAX_SCRAPE_CHARS).default(5000),
+});
+
+export const webScrapeOutputSchema = z.object({
+  url: httpUrlSchema,
+  provider: z.enum(["firecrawl", "jina", "error"]),
+  markdown: z.string().max(MAX_SCRAPE_CHARS),
+  truncated: z.boolean(),
 });
 
 export const webSearchTool = createTool({
   id: "web-search",
   description:
     "Search the public web for up-to-date facts, benchmarks, documentation, and primary sources. Returns concise snippets and URLs.",
-  inputSchema: z.object({
-    query: z.string().min(2).describe("Focused search query"),
-    maxResults: z.number().int().min(1).max(8).default(5),
-  }),
-  outputSchema: z.object({
-    query: z.string(),
-    provider: z.enum(["tavily", "unconfigured"]),
-    results: z.array(searchResultItemSchema),
-    note: z.string().optional(),
-  }),
+  inputSchema: webSearchInputSchema,
+  outputSchema: webSearchOutputSchema,
   execute: async ({ query, maxResults }, { abortSignal }) => {
     const apiKey = process.env.TAVILY_API_KEY;
     if (!apiKey) {
@@ -48,7 +94,7 @@ export const webSearchTool = createTool({
     });
 
     if (!res.ok) {
-      throw new Error(`Tavily search failed (${res.status}): ${await res.text()}`);
+      throw new Error(`Tavily search failed (${res.status})`);
     }
 
     const data = (await res.json()) as {
@@ -60,15 +106,24 @@ export const webSearchTool = createTool({
       }>;
     };
 
+    const safeResults: Array<z.infer<typeof searchResultItemSchema>> = [];
+    for (const item of (data.results ?? []).slice(0, maxResults)) {
+      const urlCheck = httpUrlSchema.safeParse(item.url ?? "");
+      if (!urlCheck.success) continue;
+      safeResults.push({
+        title: sanitizeAndBound(item.title ?? urlCheck.data, MAX_TITLE_CHARS),
+        url: urlCheck.data,
+        snippet: sanitizeAndBound(item.content ?? "", MAX_SNIPPET_CHARS),
+        publishedDate: item.published_date
+          ? sanitizeAndBound(item.published_date, MAX_PUBLISHED_DATE_CHARS)
+          : undefined,
+      });
+    }
+
     return {
-      query,
+      query: sanitizeAndBound(query, MAX_QUERY_CHARS),
       provider: "tavily" as const,
-      results: (data.results ?? []).map((item) => ({
-        title: item.title ?? item.url ?? "Untitled source",
-        url: item.url ?? "",
-        snippet: sanitizeUntrustedContent((item.content ?? "").slice(0, 600)).sanitized,
-        publishedDate: item.published_date,
-      })),
+      results: safeResults,
     };
   },
 });
@@ -77,16 +132,8 @@ export const webScrapeTool = createTool({
   id: "web-scrape",
   description:
     "Extract readable Markdown content from a specific URL. Automatically truncates content to protect context window budget.",
-  inputSchema: z.object({
-    url: z.string().url().describe("Target HTTP/HTTPS URL to inspect"),
-    maxChars: z.number().int().min(500).max(12000).default(5000),
-  }),
-  outputSchema: z.object({
-    url: z.string(),
-    provider: z.enum(["firecrawl", "jina", "error"]),
-    markdown: z.string(),
-    truncated: z.boolean(),
-  }),
+  inputSchema: webScrapeInputSchema,
+  outputSchema: webScrapeOutputSchema,
   execute: async ({ url, maxChars }, { abortSignal }) => {
     const firecrawlKey = process.env.FIRECRAWL_API_KEY;
 
@@ -106,10 +153,11 @@ export const webScrapeTool = createTool({
         }
         const payload = (await res.json()) as { data?: { markdown?: string } };
         const raw = payload.data?.markdown ?? "";
+        const sanitized = sanitizeAndBound(raw, maxChars);
         return {
           url,
           provider: "firecrawl" as const,
-          markdown: raw.slice(0, maxChars),
+          markdown: sanitized,
           truncated: raw.length > maxChars,
         };
       }
@@ -123,17 +171,19 @@ export const webScrapeTool = createTool({
         throw new Error(`Jina Reader failed (${res.status})`);
       }
       const raw = await res.text();
+      const sanitized = sanitizeAndBound(raw, maxChars);
       return {
         url,
         provider: "jina" as const,
-        markdown: raw.slice(0, maxChars),
+        markdown: sanitized,
         truncated: raw.length > maxChars,
       };
     } catch (error) {
+      const msg = error instanceof Error ? error.message : "Failed to scrape URL";
       return {
         url,
         provider: "error" as const,
-        markdown: error instanceof Error ? error.message : "Failed to scrape URL",
+        markdown: sanitizeAndBound(msg, MAX_ERROR_CHARS),
         truncated: false,
       };
     }

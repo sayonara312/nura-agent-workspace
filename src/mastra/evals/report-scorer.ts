@@ -21,18 +21,32 @@ export interface ReportEvalResult {
   verdict: EvalStatus;
   metrics: EvalMetric[];
   hallucinatedIds: string[];
+  duplicateCitationIds: string[];
   unusedCitationIds: string[];
   uncitedSections: string[];
   invalidUrls: string[];
   duplicateUrls: string[];
 }
 
-const CITATION_REF_REGEX = /\[(C\d+)\]/g;
+// Matches single or grouped citations: [C1], [c1], [C1, C2], [C1; C2]
+const CITATION_BRACKET_REGEX = /\[((?:[cC]\d+)(?:\s*[,;]\s*[cC]\d+)*)\]/g;
+const TRACKING_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "dclid",
+  "msclkid",
+  "mc_cid",
+  "mc_eid",
+]);
 
 function extractCitationIds(text: string): string[] {
   const found: string[] = [];
-  for (const match of text.matchAll(CITATION_REF_REGEX)) {
-    found.push(match[1]);
+  for (const match of text.matchAll(CITATION_BRACKET_REGEX)) {
+    const inner = match[1];
+    for (const part of inner.split(/[,;]/)) {
+      const normalized = part.trim().toUpperCase();
+      if (normalized) found.push(normalized);
+    }
   }
   return found;
 }
@@ -43,6 +57,27 @@ function isValidHttpUrl(raw: string): boolean {
     return parsed.protocol === "https:" || parsed.protocol === "http:";
   } catch {
     return false;
+  }
+}
+
+function normalizeUrlForDedup(raw: string): string {
+  try {
+    const parsed = new URL(raw.trim());
+    parsed.hash = "";
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      const lower = key.toLowerCase();
+      if (lower.startsWith("utm_") || TRACKING_PARAMS.has(lower)) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    parsed.searchParams.sort();
+    const pathname =
+      parsed.pathname.length > 1 && parsed.pathname.endsWith("/")
+        ? parsed.pathname.slice(0, -1)
+        : parsed.pathname;
+    return `${parsed.protocol}//${parsed.host.toLowerCase()}${pathname}${parsed.search}`;
+  } catch {
+    return raw.trim();
   }
 }
 
@@ -57,7 +92,18 @@ function statusFromScore(score: number): EvalStatus {
  * Runs in milliseconds in CI and production without spending LLM tokens.
  */
 export function evaluateReport(report: ResearchReport): ReportEvalResult {
-  const knownIds = new Set(report.citations.map((c) => c.id));
+  const knownIds = new Set<string>();
+  const duplicateCitationIdSet = new Set<string>();
+  for (const c of report.citations) {
+    const normalizedId = c.id.trim().toUpperCase();
+    if (knownIds.has(normalizedId)) {
+      duplicateCitationIdSet.add(normalizedId);
+    } else {
+      knownIds.add(normalizedId);
+    }
+  }
+  const duplicateCitationIds = Array.from(duplicateCitationIdSet);
+
   const referencedIds = new Set<string>();
   const hallucinatedSet = new Set<string>();
 
@@ -81,25 +127,36 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
     collectFromText(section.bodyMarkdown);
   }
 
+  for (const takeaway of report.keyTakeaways) {
+    collectFromText(takeaway);
+  }
+  for (const limitation of report.limitations) {
+    collectFromText(limitation);
+  }
+
   const hallucinatedIds = Array.from(hallucinatedSet);
-  const unusedCitationIds = report.citations
-    .map((c) => c.id)
-    .filter((id) => !referencedIds.has(id));
+  const unusedCitationIds = Array.from(knownIds).filter(
+    (id) => !referencedIds.has(id),
+  );
 
   const seenUrls = new Set<string>();
   const duplicateUrls: string[] = [];
   const invalidUrls: string[] = [];
+  const badUrlIndices = new Set<number>();
 
-  for (const c of report.citations) {
+  report.citations.forEach((c, idx) => {
     if (!isValidHttpUrl(c.url)) {
       invalidUrls.push(c.url);
+      badUrlIndices.add(idx);
     }
-    if (seenUrls.has(c.url)) {
+    const normalizedUrl = normalizeUrlForDedup(c.url);
+    if (seenUrls.has(normalizedUrl)) {
       duplicateUrls.push(c.url);
+      badUrlIndices.add(idx);
     } else {
-      seenUrls.add(c.url);
+      seenUrls.add(normalizedUrl);
     }
-  }
+  });
 
   // 1) Citation Integrity (35%): penalizes any inline [C#] not backed by report.citations
   const integrityScore =
@@ -136,8 +193,8 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
             100,
         );
 
-  // 4) URL Hygiene (15%): valid HTTP/HTTPS URLs and zero duplicates
-  const badUrlCount = invalidUrls.length + duplicateUrls.length;
+  // 4) URL Hygiene (15%): valid HTTP/HTTPS URLs and zero normalized duplicates
+  const badUrlCount = badUrlIndices.size;
   const urlHygieneScore =
     report.citations.length === 0
       ? 0
@@ -170,9 +227,18 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
       weight: 0.35,
       status: statusFromScore(integrityScore),
       detail:
-        hallucinatedIds.length === 0
+        hallucinatedIds.length === 0 && duplicateCitationIds.length === 0
           ? "Tất cả trích dẫn [C#] đều khớp với nguồn thật."
-          : `Phát hiện trích dẫn không tồn tại: ${hallucinatedIds.join(", ")}`,
+          : [
+              hallucinatedIds.length > 0
+                ? `Phát hiện trích dẫn không tồn tại: ${hallucinatedIds.join(", ")}`
+                : "",
+              duplicateCitationIds.length > 0
+                ? `Trùng mã trích dẫn: ${duplicateCitationIds.join(", ")}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" | "),
     },
     {
       id: "citation_coverage",
@@ -221,9 +287,9 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
     metrics.reduce((acc, m) => acc + m.score * m.weight, 0),
   );
 
-  // Hard gate: any hallucinated citation caps verdict at "fail" or "warn"
+  // Hard gate: any hallucinated or duplicate citation ID fails the report
   const verdict: EvalStatus =
-    hallucinatedIds.length > 0
+    hallucinatedIds.length > 0 || duplicateCitationIds.length > 0
       ? "fail"
       : statusFromScore(overallScore);
 
@@ -232,6 +298,7 @@ export function evaluateReport(report: ResearchReport): ReportEvalResult {
     verdict,
     metrics,
     hallucinatedIds,
+    duplicateCitationIds,
     unusedCitationIds,
     uncitedSections,
     invalidUrls,

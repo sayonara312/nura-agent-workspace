@@ -8,10 +8,11 @@ const INJECTION_PATTERNS: RegExp[] = [
   /printenv|env\s*\|\s*grep/i,
 ];
 
-const SECRET_REDACTION_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
+export const SECRET_REDACTION_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
   { regex: /\bsk-[A-Za-z0-9_-]{16,}\b/g, replacement: "[REDACTED_API_KEY]" },
   { regex: /\bglpat-[A-Za-z0-9_-]{16,}\b/g, replacement: "[REDACTED_GITLAB_TOKEN]" },
   { regex: /\bghp_[A-Za-z0-9]{20,}\b/g, replacement: "[REDACTED_GITHUB_TOKEN]" },
+  { regex: /\bAIza[A-Za-z0-9_-]{12,}\b/g, replacement: "[REDACTED_GOOGLE_KEY]" },
   { regex: /(Bearer\s+)[A-Za-z0-9._-]{16,}/gi, replacement: "$1[REDACTED_TOKEN]" },
 ];
 

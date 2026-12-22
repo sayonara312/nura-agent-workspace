@@ -1,13 +1,13 @@
 import { recordUsage } from "@/db/governance-repository";
+import { ensureTelemetryHydrated } from "@/db/telemetry-bootstrap";
 import {
   createAgentLesson,
   logResearchStep,
   saveRunCitations,
   updateRunCheckpoint,
 } from "@/db/repository";
-import { estimateTokens } from "@/mastra/context/assembler";
+import { BudgetExceededError } from "@/mastra/governance/budget";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
-import { getAgentModel } from "@/mastra/models/config";
 import { estimateCostUsd } from "@/mastra/models/pricing";
 import { runDeepResearchWithEvents } from "@/mastra/workflows/deep-research";
 import type { ResearchStreamEvent } from "@/mastra/schemas/research";
@@ -90,19 +90,7 @@ async function persistEvent(
       });
       const evalResult = evaluateReport(event.data);
       if (mode === "live") {
-        const synthModel = getAgentModel("synthesizer");
-        const outTokens = estimateTokens(JSON.stringify(event.data));
-        const inTokens = estimateTokens(
-          event.data.citations.map((c) => c.snippet).join(" "),
-        );
-        await recordUsage({
-          runId,
-          agentRole: "synthesizer",
-          model: synthModel,
-          estimatedInputTokens: inTokens,
-          estimatedOutputTokens: outTokens,
-          estimatedCostUsd: estimateCostUsd(synthModel, inTokens, outTokens),
-        });
+        // Per-step usage is recorded live via onUsage callback during execution.
       }
       await logResearchStep({
         runId,
@@ -322,6 +310,7 @@ async function runDemoJob(
 export async function executeResearchJob(
   payload: ResearchJobPayload,
 ): Promise<void> {
+  await ensureTelemetryHydrated();
   await updateRunCheckpoint(payload.runId, { status: "planning" });
 
   let writeChain = Promise.resolve();
@@ -339,12 +328,46 @@ export async function executeResearchJob(
         payload.query,
         payload.maxSubAgents,
         emit,
-        { allowedMcpServers: payload.allowedMcpServers },
+        {
+          allowedMcpServers: payload.allowedMcpServers,
+          runId: payload.runId,
+          actorRole: payload.role,
+          onUsage: (u) => {
+            writeChain = writeChain
+              .then(() =>
+                recordUsage({
+                  runId: payload.runId,
+                  agentRole: u.agentRole,
+                  model: u.model,
+                  estimatedInputTokens: u.inputTokens,
+                  estimatedOutputTokens: u.outputTokens,
+                  estimatedCostUsd: estimateCostUsd(u.model, u.inputTokens, u.outputTokens),
+                }),
+              )
+              .catch((err) => {
+                console.error("[worker] failed to persist step usage:", err);
+              });
+          },
+        },
       );
     } else {
       await runDemoJob(payload.query, payload.maxSubAgents, emit);
     }
   } catch (err) {
+    if (err instanceof BudgetExceededError) {
+      await logResearchStep({
+        runId: payload.runId,
+        stepName: "synthesize",
+        status: "failed",
+        payload: {
+          reason: "budget_exceeded",
+          rule: err.rule,
+          currentValue: err.currentValue,
+          limitValue: err.limitValue,
+          approvalRequestId: err.approvalRequestId,
+        },
+      });
+    }
     emit({
       type: "error",
       message:
