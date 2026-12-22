@@ -1,0 +1,433 @@
+import {
+  type AgentRoleKey,
+  type ModelRoutingConfig,
+  type ModelTier,
+  type SkippedCandidate,
+  loadModelRoutingConfig,
+  resolveExecutionChain,
+} from "./config";
+import {
+  type ProviderErrorClass,
+  type ProviderId,
+  getActiveModelOverride,
+  getProviderIdFromModel,
+  recordProviderFailure,
+  recordProviderSuccess,
+  redactSecrets,
+  runWithActiveModel,
+} from "./registry";
+import {
+  BudgetExceededError,
+  type BudgetPolicy,
+  enforceBudgetCap,
+} from "../governance/budget";
+
+export { getActiveModelOverride };
+
+export interface ClassifiedError {
+  errorClass: ProviderErrorClass;
+  retryable: boolean;
+  statusCode: number | null;
+  message: string;
+}
+
+export interface AttemptRecord {
+  tier: ModelTier;
+  model: string;
+  providerId: ProviderId | null;
+  source: "primary" | "fallback";
+  attempt: number;
+  ok: boolean;
+  latencyMs: number;
+  errorClass: ProviderErrorClass | null;
+  errorMessage: string | null;
+}
+
+export interface ExecutionTelemetryEvent {
+  id: string;
+  runId?: string | null;
+  role: AgentRoleKey;
+  model: string | null;
+  providerId: ProviderId | null;
+  startTier: ModelTier;
+  finalTier: ModelTier | null;
+  attempts: number;
+  fallbacksUsed: number;
+  latencyMs: number;
+  outcome: "ok" | "exhausted" | "no_candidates" | "budget_blocked";
+  errorClass: ProviderErrorClass | null;
+  skippedCount: number;
+  timestamp: string;
+}
+
+export interface ExecutionResult<T> {
+  value: T;
+  role: AgentRoleKey;
+  model: string;
+  providerId: ProviderId | null;
+  tier: ModelTier;
+  attempts: number;
+  fallbacksUsed: number;
+  latencyMs: number;
+  skipped: SkippedCandidate[];
+  history: AttemptRecord[];
+}
+
+export class RoutingExhaustedError extends Error {
+  readonly role: AgentRoleKey;
+  readonly reason: "no_candidates" | "all_failed";
+  readonly skipped: SkippedCandidate[];
+  readonly history: AttemptRecord[];
+
+  constructor(
+    role: AgentRoleKey,
+    reason: "no_candidates" | "all_failed",
+    skipped: SkippedCandidate[],
+    history: AttemptRecord[],
+  ) {
+    const summary =
+      reason === "no_candidates"
+        ? `No executable model available for role "${role}" (skipped: ${skipped.length}).`
+        : `All ${history.length} attempt(s) failed for role "${role}".`;
+    super(summary);
+    this.name = "RoutingExhaustedError";
+    this.role = role;
+    this.reason = reason;
+    this.skipped = skipped;
+    this.history = history;
+  }
+}
+
+const MAX_TELEMETRY_EVENTS = 100;
+const telemetryBuffer: ExecutionTelemetryEvent[] = [];
+let telemetryHook: ((event: ExecutionTelemetryEvent) => void) | null = null;
+
+export function setExecutionTelemetryHook(
+  hook: ((event: ExecutionTelemetryEvent) => void) | null,
+): void {
+  telemetryHook = hook;
+}
+
+function pushTelemetry(event: ExecutionTelemetryEvent): void {
+  telemetryBuffer.unshift(event);
+  if (telemetryBuffer.length > MAX_TELEMETRY_EVENTS) {
+    telemetryBuffer.length = MAX_TELEMETRY_EVENTS;
+  }
+  telemetryHook?.(event);
+}
+
+export function listExecutionTelemetry(limit: number = 30): ExecutionTelemetryEvent[] {
+  return telemetryBuffer.slice(0, Math.max(1, Math.min(limit, MAX_TELEMETRY_EVENTS)));
+}
+
+export function clearExecutionTelemetry(): void {
+  telemetryBuffer.length = 0;
+}
+
+function extractStatusCode(err: unknown): number | null {
+  if (!err || typeof err !== "object") return null;
+  const obj = err as Record<string, unknown>;
+  for (const key of ["statusCode", "status"]) {
+    const val = obj[key];
+    if (typeof val === "number" && Number.isFinite(val)) return val;
+  }
+  const message = typeof obj.message === "string" ? obj.message : "";
+  const match = message.match(/\b(400|401|403|404|408|422|429|500|502|503|504)\b/);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Classifies provider errors so retry/fallback/circuit-breaker decisions are
+ * deterministic and never leak secret tokens.
+ */
+export function classifyProviderError(err: unknown): ClassifiedError {
+  const rawMessage = err instanceof Error ? err.message : String(err);
+  const message = redactSecrets(rawMessage).slice(0, 220);
+  const lower = message.toLowerCase();
+  const statusCode = extractStatusCode(err);
+
+  if (
+    statusCode === 401 ||
+    statusCode === 403 ||
+    lower.includes("invalid api key") ||
+    lower.includes("unauthorized") ||
+    lower.includes("authentication")
+  ) {
+    return { errorClass: "auth", retryable: false, statusCode, message };
+  }
+
+  if (
+    statusCode === 429 ||
+    lower.includes("rate limit") ||
+    lower.includes("quota exceeded") ||
+    lower.includes("too many requests")
+  ) {
+    return { errorClass: "rate_limit", retryable: true, statusCode, message };
+  }
+
+  if (
+    statusCode === 408 ||
+    statusCode === 504 ||
+    (err instanceof Error &&
+      (err.name === "TimeoutError" || err.name === "AbortError")) ||
+    lower.includes("timeout") ||
+    lower.includes("timed out")
+  ) {
+    return { errorClass: "timeout", retryable: true, statusCode, message };
+  }
+
+  if (
+    (statusCode !== null && statusCode >= 500) ||
+    lower.includes("overloaded") ||
+    lower.includes("bad gateway") ||
+    lower.includes("service unavailable")
+  ) {
+    return { errorClass: "server", retryable: true, statusCode, message };
+  }
+
+  if (statusCode === 400 || statusCode === 404 || statusCode === 422) {
+    return { errorClass: "invalid_request", retryable: false, statusCode, message };
+  }
+
+  return { errorClass: "network", retryable: true, statusCode, message };
+}
+
+const defaultSleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export interface ExecuteWithRoutingOptions<T> {
+  role: AgentRoleKey;
+  runId?: string | null;
+  actorRole?: string;
+  stepsUsed?: number;
+  budgetPolicy?: BudgetPolicy;
+  enforceBudget?: boolean;
+  routing?: ModelRoutingConfig;
+  startTier?: ModelTier;
+  escalate?: boolean;
+  respectCircuitBreaker?: boolean;
+  baseDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  nowMs?: () => number;
+  execute: (ctx: {
+    model: string;
+    providerId: ProviderId | null;
+    tier: ModelTier;
+    attempt: number;
+    source: "primary" | "fallback";
+  }) => Promise<T>;
+}
+
+/**
+ * Executes an agent operation through the full 3-tier fallback chain:
+ * - Enforces budget cap fail-closed when `enforceBudget` is enabled (or `runId` provided).
+ * - Auth errors skip immediately (0 retries) and open the circuit breaker.
+ * - Rate-limit / 5xx / timeout / network errors retry up to `maxRetries` with backoff.
+ * - Falls back to secondary models and escalates across fast -> standard -> deep.
+ * - Uses AsyncLocalStorage so parallel agents never clobber each other's model.
+ */
+export async function executeWithRoutingChain<T>(
+  options: ExecuteWithRoutingOptions<T>,
+): Promise<ExecutionResult<T>> {
+  const routing = options.routing ?? loadModelRoutingConfig().routing;
+  const resolved = resolveExecutionChain(options.role, routing, {
+    startTier: options.startTier,
+    escalate: options.escalate ?? true,
+    respectCircuitBreaker: options.respectCircuitBreaker ?? true,
+  });
+
+  const nowFn = options.nowMs ?? (() => Date.now());
+  const sleepFn = options.sleep ?? defaultSleep;
+  const baseDelayMs = options.baseDelayMs ?? 150;
+  const startedAt = nowFn();
+
+  const shouldEnforceBudget = options.enforceBudget ?? Boolean(options.runId);
+  if (shouldEnforceBudget) {
+    try {
+      await enforceBudgetCap({
+        runId: options.runId,
+        actorRole: options.actorRole,
+        role: options.role,
+        stepsUsed: options.stepsUsed ?? 0,
+        policy: options.budgetPolicy,
+      });
+    } catch (err) {
+      if (err instanceof BudgetExceededError) {
+        pushTelemetry({
+          id: `tel_${nowFn()}_${Math.random().toString(36).slice(2, 7)}`,
+          runId: options.runId ?? null,
+          role: options.role,
+          model: null,
+          providerId: null,
+          startTier: resolved.startTier,
+          finalTier: null,
+          attempts: 0,
+          fallbacksUsed: 0,
+          latencyMs: Math.max(0, nowFn() - startedAt),
+          outcome: "budget_blocked",
+          errorClass: null,
+          skippedCount: resolved.skipped.length,
+          timestamp: new Date(nowFn()).toISOString(),
+        });
+      }
+      throw err;
+    }
+  }
+
+  if (resolved.candidates.length === 0) {
+    pushTelemetry({
+      id: `tel_${startedAt}_${Math.random().toString(36).slice(2, 7)}`,
+      runId: options.runId ?? null,
+      role: options.role,
+      model: null,
+      providerId: null,
+      startTier: resolved.startTier,
+      finalTier: null,
+      attempts: 0,
+      fallbacksUsed: 0,
+      latencyMs: 0,
+      outcome: "no_candidates",
+      errorClass: null,
+      skippedCount: resolved.skipped.length,
+      timestamp: new Date(startedAt).toISOString(),
+    });
+    throw new RoutingExhaustedError(
+      options.role,
+      "no_candidates",
+      resolved.skipped,
+      [],
+    );
+  }
+
+  const history: AttemptRecord[] = [];
+  let totalAttempts = 0;
+
+  for (let candIdx = 0; candIdx < resolved.candidates.length; candIdx += 1) {
+    const candidate = resolved.candidates[candIdx];
+    const providerId = getProviderIdFromModel(candidate.model);
+    const maxAttempts = 1 + Math.max(0, candidate.maxRetries);
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      totalAttempts += 1;
+      const attemptStart = nowFn();
+
+      try {
+        const value = await runWithActiveModel(
+          options.role,
+          candidate.model,
+          candidate.tier,
+          () =>
+            options.execute({
+              model: candidate.model,
+              providerId,
+              tier: candidate.tier,
+              attempt,
+              source: candidate.source,
+            }),
+        );
+
+        const attemptLatency = Math.max(0, nowFn() - attemptStart);
+        const totalLatency = Math.max(0, nowFn() - startedAt);
+        if (providerId) recordProviderSuccess(providerId);
+
+        history.push({
+          tier: candidate.tier,
+          model: candidate.model,
+          providerId,
+          source: candidate.source,
+          attempt,
+          ok: true,
+          latencyMs: attemptLatency,
+          errorClass: null,
+          errorMessage: null,
+        });
+
+        pushTelemetry({
+          id: `tel_${nowFn()}_${Math.random().toString(36).slice(2, 7)}`,
+          runId: options.runId ?? null,
+          role: options.role,
+          model: candidate.model,
+          providerId,
+          startTier: resolved.startTier,
+          finalTier: candidate.tier,
+          attempts: totalAttempts,
+          fallbacksUsed: candIdx,
+          latencyMs: totalLatency,
+          outcome: "ok",
+          errorClass: null,
+          skippedCount: resolved.skipped.length,
+          timestamp: new Date(nowFn()).toISOString(),
+        });
+
+        return {
+          value,
+          role: options.role,
+          model: candidate.model,
+          providerId,
+          tier: candidate.tier,
+          attempts: totalAttempts,
+          fallbacksUsed: candIdx,
+          latencyMs: totalLatency,
+          skipped: resolved.skipped,
+          history,
+        };
+      } catch (err) {
+        const classified = classifyProviderError(err);
+        const attemptLatency = Math.max(0, nowFn() - attemptStart);
+
+        history.push({
+          tier: candidate.tier,
+          model: candidate.model,
+          providerId,
+          source: candidate.source,
+          attempt,
+          ok: false,
+          latencyMs: attemptLatency,
+          errorClass: classified.errorClass,
+          errorMessage: classified.message,
+        });
+
+        if (providerId) {
+          recordProviderFailure(providerId, classified.errorClass, {
+            nowMs: nowFn(),
+          });
+        }
+
+        // Auth or non-retryable request errors fail fast to the next candidate.
+        if (!classified.retryable || attempt >= maxAttempts) {
+          break;
+        }
+
+        const backoff = baseDelayMs * 2 ** (attempt - 1);
+        if (backoff > 0) {
+          await sleepFn(backoff);
+        }
+      }
+    }
+  }
+
+  const lastError = history[history.length - 1]?.errorClass ?? null;
+  pushTelemetry({
+    id: `tel_${nowFn()}_${Math.random().toString(36).slice(2, 7)}`,
+    runId: options.runId ?? null,
+    role: options.role,
+    model: null,
+    providerId: null,
+    startTier: resolved.startTier,
+    finalTier: null,
+    attempts: totalAttempts,
+    fallbacksUsed: Math.max(0, resolved.candidates.length - 1),
+    latencyMs: Math.max(0, nowFn() - startedAt),
+    outcome: "exhausted",
+    errorClass: lastError,
+    skippedCount: resolved.skipped.length,
+    timestamp: new Date(nowFn()).toISOString(),
+  });
+
+  throw new RoutingExhaustedError(
+    options.role,
+    "all_failed",
+    resolved.skipped,
+    history,
+  );
+}

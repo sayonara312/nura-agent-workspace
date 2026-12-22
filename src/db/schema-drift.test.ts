@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { is } from "drizzle-orm";
+import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
+
+// Isolate SQLite DB BEFORE importing src/db modules.
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nura-schema-drift-"));
+const tempDbPath = path.join(tempDir, "schema-drift.db");
+process.env.DATABASE_URL = `file:${tempDbPath.replace(/\\/g, "/")}`;
+
+interface PragmaColumnRow {
+  name: string;
+  type: string;
+  notnull: number;
+  pk: number;
+}
+
+const EXPECTED_TABLE_COUNT = 15;
+
+async function main() {
+  const schema = await import("@/db/schema");
+  const { client, ensureDbInitialized } = await import("@/db");
+
+  await ensureDbInitialized();
+
+  const drizzleTables = (Object.values(schema) as unknown[])
+    .filter((exp): exp is SQLiteTable => is(exp, SQLiteTable))
+    .map((table) => getTableConfig(table));
+
+  const drizzleTableMap = new Map(drizzleTables.map((t) => [t.name, t]));
+
+  let passed = 0;
+  let failed = 0;
+  async function check(name: string, fn: () => Promise<void>) {
+    try {
+      await fn();
+      passed += 1;
+      process.stdout.write(`PASS | ${name}\n`);
+    } catch (err) {
+      failed += 1;
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stdout.write(`FAIL | ${name} -> ${msg}\n`);
+    }
+  }
+
+  process.stdout.write("\n=== Nura DB Schema Drift Contract Tests (15/15 Tables) ===\n");
+
+  await check(`schema exports exactly ${EXPECTED_TABLE_COUNT} Drizzle tables`, async () => {
+    assert.equal(
+      drizzleTables.length,
+      EXPECTED_TABLE_COUNT,
+      `Expected ${EXPECTED_TABLE_COUNT} tables in src/db/schema.ts, found ${drizzleTables.length}`,
+    );
+  });
+
+  await check("bootstrap DDL table names match src/db/schema.ts 1:1", async () => {
+    const res = await client.execute(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;`,
+    );
+    const dbTableNames = res.rows.map((r) => String(r.name)).sort();
+    const schemaTableNames = Array.from(drizzleTableMap.keys()).sort();
+
+    const missingInBootstrap = schemaTableNames.filter((t) => !dbTableNames.includes(t));
+    const extraInBootstrap = dbTableNames.filter((t) => !drizzleTableMap.has(t));
+
+    assert.deepEqual(
+      missingInBootstrap,
+      [],
+      `Tables missing in src/db/index.ts bootstrap DDL: ${missingInBootstrap.join(", ")}`,
+    );
+    assert.deepEqual(
+      extraInBootstrap,
+      [],
+      `Extra orphan tables in src/db/index.ts bootstrap DDL: ${extraInBootstrap.join(", ")}`,
+    );
+    assert.equal(dbTableNames.length, EXPECTED_TABLE_COUNT);
+  });
+
+  for (const [tableName, tableCfg] of Array.from(drizzleTableMap.entries()).sort((a, b) =>
+    a[0].localeCompare(b[0]),
+  )) {
+    await check(`table "${tableName}" columns, types, NOT NULL, PK match 1:1`, async () => {
+      const info = await client.execute(`PRAGMA table_info("${tableName}");`);
+      const dbCols = new Map<string, PragmaColumnRow>();
+      for (const row of info.rows) {
+        dbCols.set(String(row.name), {
+          name: String(row.name),
+          type: String(row.type).toUpperCase(),
+          notnull: Number(row.notnull),
+          pk: Number(row.pk),
+        });
+      }
+
+      const schemaCols = new Map(tableCfg.columns.map((c) => [c.name, c]));
+
+      const missingCols = Array.from(schemaCols.keys()).filter((c) => !dbCols.has(c));
+      const extraCols = Array.from(dbCols.keys()).filter((c) => !schemaCols.has(c));
+      assert.deepEqual(
+        missingCols,
+        [],
+        `Missing columns in bootstrap DDL for ${tableName}: ${missingCols.join(", ")}`,
+      );
+      assert.deepEqual(
+        extraCols,
+        [],
+        `Extra columns in bootstrap DDL for ${tableName}: ${extraCols.join(", ")}`,
+      );
+
+      for (const [colName, col] of schemaCols.entries()) {
+        const dbCol = dbCols.get(colName)!;
+        const expectedType = col.getSQLType().toUpperCase();
+        assert.equal(
+          dbCol.type,
+          expectedType,
+          `${tableName}.${colName} type drift: DDL="${dbCol.type}" vs schema="${expectedType}"`,
+        );
+
+        const expectedNotNull = col.notNull || col.primary ? 1 : 0;
+        assert.equal(
+          dbCol.notnull,
+          expectedNotNull,
+          `${tableName}.${colName} NOT NULL drift: DDL=${dbCol.notnull} vs schema=${expectedNotNull}`,
+        );
+
+        const expectedPk = col.primary ? 1 : 0;
+        assert.equal(
+          dbCol.pk > 0 ? 1 : 0,
+          expectedPk,
+          `${tableName}.${colName} PK drift: DDL=${dbCol.pk} vs schema=${expectedPk}`,
+        );
+      }
+    });
+  }
+
+  client.close();
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {
+    // Windows may briefly retain SQLite handles after close().
+  }
+
+  process.stdout.write(
+    `\nSummary: ${passed}/${passed + failed} schema drift checks passed (${EXPECTED_TABLE_COUNT}/${EXPECTED_TABLE_COUNT} tables).\n\n`,
+  );
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+void main();

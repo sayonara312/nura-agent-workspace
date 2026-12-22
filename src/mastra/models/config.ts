@@ -1,6 +1,26 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import {
+  type ProviderStatus,
+  getActiveModelOverride,
+  getCircuitBreakerState,
+  getMissingEnvForModel,
+  getModelCapabilities,
+  getProviderIdFromModel,
+  isModelConfigured,
+  listProviderStatuses,
+  type ModelCapabilities,
+} from "./registry";
+
+export type { ProviderStatus, ModelCapabilities };
+export {
+  getMissingEnvForModel,
+  getModelCapabilities,
+  getProviderIdFromModel,
+  isModelConfigured,
+  listProviderStatuses,
+};
 
 export const AGENT_ROLES = [
   "orchestrator",
@@ -12,15 +32,6 @@ export type AgentRoleKey = (typeof AGENT_ROLES)[number];
 
 export const MODEL_TIERS = ["fast", "standard", "deep"] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
-
-export interface ProviderStatus {
-  id: "openai" | "anthropic" | "google" | "openrouter" | "ollama";
-  label: string;
-  envVar: string;
-  configured: boolean;
-  local?: boolean;
-  suggestedModels: string[];
-}
 
 const modelIdSchema = z
   .string()
@@ -69,88 +80,6 @@ const legacyModelRoutingSchema = z.object({
   critic: legacyRoleModelSchema.optional(),
   synthesizer: legacyRoleModelSchema.optional(),
 });
-
-const PROVIDER_ENV_MAP: Record<ProviderStatus["id"], string> = {
-  openai: "OPENAI_API_KEY",
-  anthropic: "ANTHROPIC_API_KEY",
-  google: "GOOGLE_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  ollama: "OLLAMA_BASE_URL",
-};
-
-export function listProviderStatuses(): ProviderStatus[] {
-  return [
-    {
-      id: "openai",
-      label: "OpenAI",
-      envVar: PROVIDER_ENV_MAP.openai,
-      configured: Boolean(process.env.OPENAI_API_KEY),
-      suggestedModels: ["openai/gpt-6.2-sol", "openai/gpt-6-luna"],
-    },
-    {
-      id: "anthropic",
-      label: "Anthropic",
-      envVar: PROVIDER_ENV_MAP.anthropic,
-      configured: Boolean(process.env.ANTHROPIC_API_KEY),
-      suggestedModels: [
-        "anthropic/claude-opus-5-5",
-        "anthropic/claude-sonnet-5-5",
-        "anthropic/claude-haiku-5-5",
-      ],
-    },
-    {
-      id: "google",
-      label: "Google Gemini",
-      envVar: PROVIDER_ENV_MAP.google,
-      configured: Boolean(process.env.GOOGLE_API_KEY),
-      suggestedModels: ["google/gemini-3.8-flash"],
-    },
-    {
-      id: "openrouter",
-      label: "OpenRouter",
-      envVar: PROVIDER_ENV_MAP.openrouter,
-      configured: Boolean(process.env.OPENROUTER_API_KEY),
-      suggestedModels: ["openrouter/auto"],
-    },
-    {
-      id: "ollama",
-      label: "Ollama / Local LLM",
-      envVar: PROVIDER_ENV_MAP.ollama,
-      configured: Boolean(process.env.OLLAMA_BASE_URL),
-      local: true,
-      suggestedModels: ["ollama/qwen3:32b", "ollama/llama3.3:70b"],
-    },
-  ];
-}
-
-export function getProviderIdFromModel(
-  model: string,
-): ProviderStatus["id"] | null {
-  const prefix = model.split("/")[0]?.toLowerCase();
-  if (
-    prefix === "openai" ||
-    prefix === "anthropic" ||
-    prefix === "google" ||
-    prefix === "openrouter" ||
-    prefix === "ollama"
-  ) {
-    return prefix;
-  }
-  return null;
-}
-
-export function getMissingEnvForModel(model: string): string | null {
-  const provider = getProviderIdFromModel(model);
-  if (!provider) return null;
-  const envVar = PROVIDER_ENV_MAP[provider];
-  return process.env[envVar] ? null : envVar;
-}
-
-export function isModelConfigured(model: string): boolean {
-  const provider = getProviderIdFromModel(model);
-  if (!provider) return false;
-  return Boolean(process.env[PROVIDER_ENV_MAP[provider]]);
-}
 
 function getConfigPath(): string {
   return path.resolve(
@@ -296,10 +225,22 @@ export function loadModelRoutingConfig(): {
   if (fs.existsSync(filePath)) {
     try {
       const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
-      const migrated = migrateLegacyRouting(raw);
-      return { source: "file", routing: migrated };
-    } catch {
-      // Fall back to env defaults if file is malformed.
+      const fullParsed = modelRoutingSchema.safeParse(raw);
+      if (fullParsed.success) {
+        return { source: "file", routing: fullParsed.data };
+      }
+      const legacyParsed = legacyModelRoutingSchema.safeParse(raw);
+      if (legacyParsed.success) {
+        return { source: "file", routing: migrateLegacyRouting(raw) };
+      }
+      console.warn(
+        `[model-routing] Config at ${filePath} did not match 3-tier or legacy schema; falling back to env defaults.`,
+      );
+    } catch (err) {
+      console.warn(
+        `[model-routing] Failed to parse config at ${filePath}; falling back to env defaults.`,
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }
   return { source: "env", routing: getDefaultModelRouting() };
@@ -329,13 +270,15 @@ export interface ExecutionCandidate {
   model: string;
   maxRetries: number;
   source: "primary" | "fallback";
+  capabilities: ModelCapabilities;
 }
 
 export interface SkippedCandidate {
   tier: ModelTier;
   model: string;
-  reason: "missing_provider_key" | "duplicate";
+  reason: "missing_provider_key" | "duplicate" | "circuit_open";
   missingEnvVar?: string;
+  retryAfterMs?: number;
 }
 
 export interface ResolvedExecutionChain {
@@ -348,7 +291,8 @@ export interface ResolvedExecutionChain {
 
 /**
  * Resolves the real executable model chain for a role across tiers,
- * filtering out unconfigured providers so runtime never calls dead endpoints.
+ * filtering out unconfigured providers and open circuit breakers so runtime
+ * never calls dead endpoints.
  */
 export function resolveExecutionChain(
   role: AgentRoleKey,
@@ -356,11 +300,15 @@ export function resolveExecutionChain(
   options?: {
     startTier?: ModelTier;
     escalate?: boolean;
+    respectCircuitBreaker?: boolean;
+    nowMs?: number;
   },
 ): ResolvedExecutionChain {
   const roleConfig = routing[role];
   const startTier = options?.startTier ?? roleConfig.defaultTier;
   const escalate = options?.escalate ?? true;
+  const respectCircuitBreaker = options?.respectCircuitBreaker ?? true;
+  const nowMs = options?.nowMs ?? Date.now();
 
   const startIndex = MODEL_TIERS.indexOf(startTier);
   const orderedTiers = escalate
@@ -413,11 +361,28 @@ export function resolveExecutionChain(
         continue;
       }
 
+      if (respectCircuitBreaker) {
+        const providerId = getProviderIdFromModel(entry.model);
+        if (providerId) {
+          const circuit = getCircuitBreakerState(providerId, nowMs);
+          if (circuit.state === "open") {
+            skipped.push({
+              tier,
+              model: entry.model,
+              reason: "circuit_open",
+              retryAfterMs: circuit.retryAfterMs,
+            });
+            continue;
+          }
+        }
+      }
+
       candidates.push({
         tier,
         model: entry.model,
         maxRetries: entry.maxRetries,
         source: entry.source,
+        capabilities: getModelCapabilities(entry.model),
       });
     }
   }
@@ -431,12 +396,28 @@ export function resolveExecutionChain(
   };
 }
 
+export function simulateAllRoles(
+  routing: ModelRoutingConfig = loadModelRoutingConfig().routing,
+): Record<AgentRoleKey, ResolvedExecutionChain> {
+  return {
+    orchestrator: resolveExecutionChain("orchestrator", routing, { escalate: true }),
+    researcher: resolveExecutionChain("researcher", routing, { escalate: true }),
+    critic: resolveExecutionChain("critic", routing, { escalate: true }),
+    synthesizer: resolveExecutionChain("synthesizer", routing, { escalate: true }),
+  };
+}
+
 /**
  * Dynamic resolver called by Mastra Agent constructors at runtime.
- * Picks the first *configured* candidate from the role's 3-tier execution chain,
- * falling back to the configured default string only if 0 providers have keys.
+ * If called inside `executeWithRoutingChain`, returns the exact active attempt's
+ * model (supporting retry, fallback, and tier escalation across parallel agents).
+ * Otherwise picks the first healthy, configured candidate from the role's chain.
  */
 export function getAgentModel(role: AgentRoleKey, tier?: ModelTier): string {
+  const override = getActiveModelOverride(role);
+  if (override) {
+    return override;
+  }
   const { routing } = loadModelRoutingConfig();
   const resolved = resolveExecutionChain(role, routing, {
     startTier: tier,

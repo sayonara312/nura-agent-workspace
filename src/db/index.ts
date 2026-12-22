@@ -191,6 +191,48 @@ export function ensureDbInitialized(): Promise<void> {
           created_at TEXT NOT NULL
         );
       `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS runtime_telemetry (
+          id TEXT PRIMARY KEY NOT NULL,
+          run_id TEXT,
+          role TEXT NOT NULL,
+          model TEXT,
+          provider_id TEXT,
+          start_tier TEXT NOT NULL,
+          final_tier TEXT,
+          attempts INTEGER NOT NULL,
+          fallbacks_used INTEGER NOT NULL,
+          latency_ms INTEGER NOT NULL,
+          outcome TEXT NOT NULL,
+          error_class TEXT,
+          skipped_count INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS provider_circuit_breakers (
+          provider_id TEXT PRIMARY KEY NOT NULL,
+          state TEXT NOT NULL,
+          consecutive_failures INTEGER NOT NULL,
+          last_error_class TEXT,
+          opened_at_ms INTEGER,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS provider_probe_snapshots (
+          provider_id TEXT PRIMARY KEY NOT NULL,
+          status TEXT NOT NULL,
+          http_status INTEGER,
+          latency_ms INTEGER,
+          error_class TEXT,
+          error_message TEXT,
+          checked_at TEXT,
+          discovered_models_json TEXT NOT NULL,
+          discovery_source TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
 
       const now = new Date().toISOString();
       const seedAgents = [
