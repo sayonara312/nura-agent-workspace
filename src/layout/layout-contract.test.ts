@@ -183,6 +183,115 @@ async function main() {
   });
 
   await check(
+    "themeTokens: strips invalid/injection values, normalizes hex, builds 3-state CSS",
+    async () => {
+      const { buildThemeTokensCss, normalizeThemeTokens, themeTokensSchema } =
+        await import("@/theme/tokens");
+
+      const dirty = normalizeThemeTokens({
+        light: {
+          "--accent": "#1D4ED8",
+          "--accent-hover": "red;background:url(javascript:alert(1))",
+          "--unknown-var": "#000000",
+        },
+        dark: {
+          "--accent": " #3B82F6 ",
+          "--surface": "not-a-color",
+        },
+      });
+      assert.deepEqual(dirty.light, { "--accent": "#1d4ed8" });
+      assert.deepEqual(dirty.dark, { "--accent": "#3b82f6" });
+      assert.deepEqual(normalizeThemeTokens(dirty), dirty);
+
+      const css = buildThemeTokensCss(dirty, "pixel-gameboy");
+      assert.ok(css.includes(":root{"));
+      assert.ok(css.includes("--radius-md:0px;"));
+      assert.ok(css.includes("--accent:#1d4ed8;"));
+      assert.ok(
+        css.includes('@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){'),
+      );
+      assert.ok(css.includes(':root[data-theme="dark"]{'));
+      assert.ok(css.includes("--accent:#3b82f6;"));
+      assert.equal(css.includes("javascript:"), false);
+
+      const badParse = themeTokensSchema.safeParse({
+        light: { "--accent": "url(x)" },
+        dark: {},
+      });
+      assert.equal(badParse.success, false);
+    },
+  );
+
+  await check(
+    "all 16 style presets x Light/Dark pass WCAG AA contrast (text>=4.5, muted>=4.5, accent>=3.0)",
+    async () => {
+      const {
+        THEME_STYLE_PRESETS,
+        contrastRatio,
+        getEffectiveTokenColor,
+        normalizeStyleId,
+      } = await import("@/theme/tokens");
+
+      assert.ok(
+        THEME_STYLE_PRESETS.length >= 16,
+        `Expected >= 16 style presets, got ${THEME_STYLE_PRESETS.length}`,
+      );
+      assert.equal(normalizeStyleId("not-a-style"), "nura-teal");
+
+      let minInkRatio = Infinity;
+      let minMutedRatio = Infinity;
+      let minAccentRatio = Infinity;
+
+      for (const preset of THEME_STYLE_PRESETS) {
+        for (const mode of ["light", "dark"] as const) {
+          const surface = getEffectiveTokenColor(preset.tokens, mode, "--surface");
+          const subtle = getEffectiveTokenColor(
+            preset.tokens,
+            mode,
+            "--surface-subtle",
+          );
+          const ink = getEffectiveTokenColor(preset.tokens, mode, "--ink");
+          const muted = getEffectiveTokenColor(
+            preset.tokens,
+            mode,
+            "--ink-muted",
+          );
+          const accent = getEffectiveTokenColor(preset.tokens, mode, "--accent");
+
+          const inkSurface = contrastRatio(ink, surface);
+          const inkSubtle = contrastRatio(ink, subtle);
+          const mutedSurface = contrastRatio(muted, surface);
+          const accentSurface = contrastRatio(accent, surface);
+
+          minInkRatio = Math.min(minInkRatio, inkSurface, inkSubtle);
+          minMutedRatio = Math.min(minMutedRatio, mutedSurface);
+          minAccentRatio = Math.min(minAccentRatio, accentSurface);
+
+          assert.ok(
+            inkSurface >= 4.5,
+            `${preset.id} (${mode}) ink/surface contrast ${inkSurface.toFixed(2)} < 4.5`,
+          );
+          assert.ok(
+            inkSubtle >= 4.5,
+            `${preset.id} (${mode}) ink/subtle contrast ${inkSubtle.toFixed(2)} < 4.5`,
+          );
+          assert.ok(
+            mutedSurface >= 4.5,
+            `${preset.id} (${mode}) muted/surface contrast ${mutedSurface.toFixed(2)} < 4.5`,
+          );
+          assert.ok(
+            accentSurface >= 3.0,
+            `${preset.id} (${mode}) accent/surface contrast ${accentSurface.toFixed(2)} < 3.0`,
+          );
+        }
+      }
+      process.stdout.write(
+        `  -> ${THEME_STYLE_PRESETS.length * 2} combos verified | min ink=${minInkRatio.toFixed(2)}:1 | min muted=${minMutedRatio.toFixed(2)}:1 | min accent=${minAccentRatio.toFixed(2)}:1\n`,
+      );
+    },
+  );
+
+  await check(
     "API /api/layout: RBAC 403 + audit_logs, 200 admin save, 409 conflict",
     async () => {
       const initial = loadLayoutConfig();

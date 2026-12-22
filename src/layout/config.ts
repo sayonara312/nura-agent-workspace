@@ -1,6 +1,15 @@
 import { z } from "zod";
 import type { AgentRole } from "@/mastra/auth/scopes";
 import {
+  DEFAULT_THEME_TOKENS,
+  normalizeStyleId,
+  normalizeThemeTokens,
+  themeStyleIdSchema,
+  themeTokensSchema,
+  type ThemeStyleId,
+  type ThemeTokensConfig,
+} from "@/theme/tokens";
+import {
   LOCKED_VISIBLE_NAV_ITEMS,
   NAV_GROUP_IDS,
   NAV_GROUPS,
@@ -64,6 +73,8 @@ export interface LayoutConfig {
   groups: NavGroupConfig[];
   navItems: NavItemConfig[];
   roleHiddenItems: RoleHiddenMap;
+  styleId: ThemeStyleId;
+  themeTokens: ThemeTokensConfig;
 }
 
 export interface LayoutConfigFile {
@@ -106,6 +117,8 @@ export const layoutConfigSchema = z.object({
       admin: roleHiddenArraySchema.default([]),
     })
     .default({ viewer: [], product: [], infra: [], admin: [] }),
+  styleId: themeStyleIdSchema.default("nura-teal"),
+  themeTokens: themeTokensSchema.default(DEFAULT_THEME_TOKENS),
 });
 
 export const layoutConfigFileSchema = z.object({
@@ -145,6 +158,8 @@ export const DEFAULT_LAYOUT_CONFIG: LayoutConfig = {
     visible: true,
   })),
   roleHiddenItems: buildDefaultRoleHiddenItems(),
+  styleId: "nura-teal",
+  themeTokens: DEFAULT_THEME_TOKENS,
 };
 
 const VALID_GROUPS = new Set<NavGroupId>(NAV_GROUP_IDS);
@@ -260,5 +275,11 @@ export function normalizeLayoutConfig(
     groups: normalizedGroups,
     navItems: normalizedItems,
     roleHiddenItems: normalizedRoleHidden,
+    styleId: normalizeStyleId(input.styleId),
+    themeTokens: normalizeThemeTokens(
+      input.themeTokens as
+        | { light?: Record<string, unknown>; dark?: Record<string, unknown> }
+        | undefined,
+    ),
   };
 }

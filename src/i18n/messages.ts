@@ -354,6 +354,33 @@ const vi = {
     rolePresetsHint: "Chọn vai trò để bật/tắt mục menu hiển thị mặc định cho từng nhóm người dùng.",
     openMenuLabel: "Mở menu điều hướng",
     closeMenuLabel: "Đóng menu điều hướng",
+    themeTokensTitle: "Cấu hình Theme Token",
+    themeTokensHint: "Chọn preset màu hoặc tùy chỉnh từng biến CSS cho cả chế độ Sáng và Tối. Thay đổi xem trước ngay và áp dụng sau khi lưu.",
+    themePresetLabel: "Bảng màu nhanh (Preset)",
+    themeModeLight: "Sáng (Light)",
+    themeModeDark: "Tối (Dark)",
+    themeModeNote: "Biến CSS được kiểm tra định dạng #RRGGBB an toàn",
+    themeOverridesBadge: "tùy chỉnh",
+    themeResetTokens: "Đặt lại token",
+    themeResetToken: "Khôi phục mặc định",
+    themeGroupAccent: "Màu nhấn (Accent)",
+    themeGroupSurface: "Nền (Surface)",
+    themeGroupInk: "Chữ (Ink)",
+    themeGroupLine: "Đường viền (Line)",
+    themeGroupStatus: "Trạng thái (Status)",
+    studioTabStyles: "Phong cách",
+    studioTabTokens: "Theme Token",
+    studioTabLayout: "Bố cục & Menu",
+    styleGalleryTitle: "Bộ sưu tập phong cách",
+    styleGalleryHint: "Mỗi phong cách thay đổi đồng bộ màu sắc, bo góc, độ dày viền, bóng đổ, font chữ và chất liệu nền.",
+    liveStageTitle: "Xem trước trực tiếp",
+    liveStageBadge: "Trạng thái hoạt động",
+    liveStagePrimaryBtn: "Hành động chính",
+    liveStageSecondaryBtn: "Phụ",
+    wcagMonitorLabel: "Kiểm tra tương phản WCAG",
+    wcagInkSurface: "Chữ chính / Nền",
+    wcagMutedSurface: "Chữ phụ / Nền",
+    wcagAccentSurface: "Màu nhấn / Nền",
   },
 };
 
@@ -687,6 +714,33 @@ export type Messages = {
     rolePresetsHint: string;
     openMenuLabel: string;
     closeMenuLabel: string;
+    themeTokensTitle: string;
+    themeTokensHint: string;
+    themePresetLabel: string;
+    themeModeLight: string;
+    themeModeDark: string;
+    themeModeNote: string;
+    themeOverridesBadge: string;
+    themeResetTokens: string;
+    themeResetToken: string;
+    themeGroupAccent: string;
+    themeGroupSurface: string;
+    themeGroupInk: string;
+    themeGroupLine: string;
+    themeGroupStatus: string;
+    studioTabStyles: string;
+    studioTabTokens: string;
+    studioTabLayout: string;
+    styleGalleryTitle: string;
+    styleGalleryHint: string;
+    liveStageTitle: string;
+    liveStageBadge: string;
+    liveStagePrimaryBtn: string;
+    liveStageSecondaryBtn: string;
+    wcagMonitorLabel: string;
+    wcagInkSurface: string;
+    wcagMutedSurface: string;
+    wcagAccentSurface: string;
   };
 };
 
@@ -1027,6 +1081,33 @@ const en: Messages = {
     rolePresetsHint: "Choose a role to toggle which menu items appear by default for that role.",
     openMenuLabel: "Open navigation menu",
     closeMenuLabel: "Close navigation menu",
+    themeTokensTitle: "Theme Tokens",
+    themeTokensHint: "Choose a color preset or customize individual CSS tokens for Light and Dark modes. Changes preview live and persist when saved.",
+    themePresetLabel: "Color presets",
+    themeModeLight: "Light",
+    themeModeDark: "Dark",
+    themeModeNote: "Values are strictly validated as #RRGGBB hex colors",
+    themeOverridesBadge: "overrides",
+    themeResetTokens: "Reset tokens",
+    themeResetToken: "Reset to default",
+    themeGroupAccent: "Accent",
+    themeGroupSurface: "Surface",
+    themeGroupInk: "Ink",
+    themeGroupLine: "Line",
+    themeGroupStatus: "Status",
+    studioTabStyles: "Styles",
+    studioTabTokens: "Theme Tokens",
+    studioTabLayout: "Layout & Menu",
+    styleGalleryTitle: "Style Gallery",
+    styleGalleryHint: "Each style coordinates palette, radius, border weight, elevation, typography, and surface texture.",
+    liveStageTitle: "Live Preview Stage",
+    liveStageBadge: "Active style",
+    liveStagePrimaryBtn: "Primary action",
+    liveStageSecondaryBtn: "Secondary",
+    wcagMonitorLabel: "WCAG contrast check",
+    wcagInkSurface: "Primary ink / Surface",
+    wcagMutedSurface: "Muted ink / Surface",
+    wcagAccentSurface: "Accent / Surface",
   },
 };
 

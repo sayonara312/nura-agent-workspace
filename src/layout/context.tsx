@@ -14,6 +14,11 @@ import {
   normalizeLayoutConfig,
   type LayoutConfig,
 } from "./config";
+import {
+  THEME_STYLE_PRESET_MAP,
+  applyThemeTokensToDocument,
+  buildThemeTokensCss,
+} from "@/theme/tokens";
 
 type LayoutContextValue = {
   config: LayoutConfig;
@@ -26,15 +31,27 @@ const LayoutContext = createContext<LayoutContextValue | null>(null);
 function syncShellSnapshot(config: LayoutConfig) {
   if (typeof window === "undefined") return;
   try {
+    const themeTokensCss = buildThemeTokensCss(
+      config.themeTokens,
+      config.styleId,
+    );
+    const styleMeta = THEME_STYLE_PRESET_MAP.get(config.styleId);
+    const pattern = styleMeta?.axes.pattern ?? "none";
+    const motion = styleMeta?.axes.motion ?? "crisp";
     localStorage.setItem(
       LAYOUT_STORAGE_KEY,
       JSON.stringify({
         shellMode: config.shellMode,
         navDensity: config.navDensity,
+        styleId: config.styleId,
+        surfacePattern: pattern,
+        motion,
+        themeTokensCss,
       }),
     );
     document.documentElement.setAttribute("data-shell-mode", config.shellMode);
     document.documentElement.setAttribute("data-nav-density", config.navDensity);
+    applyThemeTokensToDocument(config.themeTokens, config.styleId);
   } catch {
     // Ignore storage quota/privacy mode errors cleanly.
   }

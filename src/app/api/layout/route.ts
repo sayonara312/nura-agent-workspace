@@ -3,6 +3,7 @@ import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { layoutConfigSchema } from "@/layout/config";
+import { countThemeTokenOverrides } from "@/theme/tokens";
 import {
   LayoutVersionConflictError,
   loadLayoutConfig,
@@ -80,6 +81,8 @@ export async function PUT(request: NextRequest) {
         sidebarWidth: saved.config.sidebarWidth,
         navDensity: saved.config.navDensity,
         visibleCount: saved.config.navItems.filter((item) => item.visible).length,
+        styleId: saved.config.styleId,
+        themeTokenOverrideCount: countThemeTokenOverrides(saved.config.themeTokens),
       },
     });
     return NextResponse.json(saved);

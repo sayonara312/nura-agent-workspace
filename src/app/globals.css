@@ -39,6 +39,14 @@
 
   --info-soft: #f0f4ff;
   --info-text: #2b4cb0;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --border-w: 1px;
+  --shadow-card: none;
+  --font-active: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --backdrop-blur: none;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -170,6 +178,122 @@
 body {
   background-color: var(--surface);
   color: var(--ink);
+  font-family: var(--font-active);
+}
+
+html[data-surface-pattern="grid"] body {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--line) 45%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--line) 45%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+html[data-surface-pattern="dots"] body {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--line-strong) 45%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+}
+
+html[data-surface-pattern="stripes"] body {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 14px,
+    color-mix(in srgb, var(--line) 32%, transparent) 14px,
+    color-mix(in srgb, var(--line) 32%, transparent) 15px
+  );
+}
+
+html[data-surface-pattern="bevel"] .nura-card,
+html[data-surface-pattern="bevel"] .nura-card-flat {
+  border-style: outset;
+}
+
+.nura-card {
+  border-radius: var(--radius-lg);
+  border-width: var(--border-w);
+  border-style: solid;
+  border-color: var(--line);
+  background-color: var(--surface-subtle);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: var(--backdrop-blur);
+}
+
+.nura-card-flat {
+  border-radius: var(--radius-lg);
+  border-width: var(--border-w);
+  border-style: solid;
+  border-color: var(--line);
+  background-color: var(--surface);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: var(--backdrop-blur);
+}
+
+.nura-btn-primary {
+  border-radius: var(--radius-md);
+  border-width: var(--border-w);
+  border-style: solid;
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .nura-btn-primary {
+  color: #090b0d;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .nura-btn-primary {
+    color: #090b0d;
+  }
+}
+
+.nura-btn-outline {
+  border-radius: var(--radius-md);
+  border-width: var(--border-w);
+  border-style: solid;
+  border-color: var(--line-strong);
+  background-color: var(--surface);
+  color: var(--ink);
+}
+
+.nura-card,
+.nura-card-flat,
+.nura-btn-primary,
+.nura-btn-outline {
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+html[data-motion="lift"] .nura-card-flat:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+}
+
+html[data-motion="lift"] .nura-btn-primary:hover,
+html[data-motion="lift"] .nura-btn-outline:hover {
+  transform: translateY(-1px);
+}
+
+html[data-motion="press"] .nura-btn-primary:hover,
+html[data-motion="press"] .nura-btn-outline:hover {
+  transform: translate(1px, 1px);
+}
+
+html[data-motion="press"] .nura-btn-primary:active,
+html[data-motion="press"] .nura-btn-outline:active {
+  transform: translate(3px, 3px);
+  box-shadow: none;
+}
+
+html[data-motion="crisp"] .nura-btn-outline:hover,
+html[data-motion="crisp"] .nura-card-flat:hover {
+  border-color: var(--ink-subtle);
 }
 
 @keyframes subtlePulse {

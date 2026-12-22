@@ -8,14 +8,27 @@ import {
   Eye,
   EyeOff,
   GripVertical,
+  LayoutGrid,
   Lock,
+  Monitor,
+  Moon,
+  Palette,
   RefreshCw,
   RotateCcw,
   Save,
+  Sparkles,
+  Sun,
 } from "lucide-react";
 import { NavIcon } from "@/components/nav-icon";
+import { ThemeStyleGallery } from "@/components/theme-style-gallery";
+import { ThemeTokensEditor } from "@/components/theme-tokens-editor";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
+import { useTheme } from "@/theme/context";
+import {
+  THEME_STYLE_PRESET_MAP,
+  type ThemeStylePreset,
+} from "@/theme/tokens";
 import type { AgentRole } from "@/mastra/auth/scopes";
 import {
   DEFAULT_LAYOUT_CONFIG,
@@ -48,7 +61,8 @@ function configsEqual(a: LayoutConfig, b: LayoutConfig): boolean {
 }
 
 export default function LayoutSettingsPage() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const { theme, setTheme } = useTheme();
   const { applyConfig } = useLayoutConfig();
 
   const [savedConfig, setSavedConfig] = useState<LayoutConfig>(
@@ -60,6 +74,9 @@ export default function LayoutSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
+  const [studioTab, setStudioTab] = useState<"styles" | "tokens" | "layout">(
+    "styles",
+  );
   const [activeRole, setActiveRole] = useState<AgentRole>("viewer");
   const [draggedId, setDraggedId] = useState<NavItemId | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -132,6 +149,19 @@ export default function LayoutSettingsPage() {
     setDraft(next);
     applyConfig(next);
   };
+
+  const handleSelectStyle = (preset: ThemeStylePreset) => {
+    updateDraft({
+      ...draft,
+      styleId: preset.id,
+      themeTokens: {
+        light: { ...preset.tokens.light },
+        dark: { ...preset.tokens.dark },
+      },
+    });
+  };
+
+  const activeStylePreset = THEME_STYLE_PRESET_MAP.get(draft.styleId);
 
   const moveItemByDelta = (id: NavItemId, direction: -1 | 1) => {
     const idx = draft.navItems.findIndex((item) => item.id === id);
@@ -340,6 +370,31 @@ export default function LayoutSettingsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Quick theme switcher */}
+            <div className="inline-flex items-center rounded-md border border-line bg-surface-subtle p-0.5">
+              {(
+                [
+                  { id: "light", Icon: Sun },
+                  { id: "dark", Icon: Moon },
+                  { id: "system", Icon: Monitor },
+                ] as const
+              ).map(({ id, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTheme(id)}
+                  title={id}
+                  aria-label={id}
+                  className={`rounded p-1.5 transition-colors ${
+                    theme === id
+                      ? "bg-accent-soft text-accent ring-1 ring-inset ring-accent-border"
+                      : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => void reload()}
@@ -391,6 +446,161 @@ export default function LayoutSettingsPage() {
           </div>
         )}
 
+        {/* Studio Tab Navigation */}
+        <div className="mt-6 flex flex-wrap gap-1.5 border-b border-line pb-3">
+          {(
+            [
+              {
+                id: "styles",
+                label: t.layout.studioTabStyles,
+                Icon: Sparkles,
+              },
+              {
+                id: "tokens",
+                label: t.layout.studioTabTokens,
+                Icon: Palette,
+              },
+              {
+                id: "layout",
+                label: t.layout.studioTabLayout,
+                Icon: LayoutGrid,
+              },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setStudioTab(id)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                studioTab === id
+                  ? "border-accent bg-accent-soft text-accent"
+                  : "border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {studioTab === "styles" && (
+          <div className="mt-6 space-y-6">
+            {/* Asymmetric Bento Live Preview Stage */}
+            <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              {/* Featured Hero Tile */}
+              <div className="nura-card flex min-w-0 flex-col justify-between gap-5 p-5 lg:col-span-7">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+                      {t.layout.liveStageTitle}
+                    </span>
+                    <span className="rounded bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-accent">
+                      {activeStylePreset
+                        ? locale === "vi"
+                          ? activeStylePreset.labelVi
+                          : activeStylePreset.labelEn
+                        : draft.styleId}
+                    </span>
+                    <span className="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
+                      {activeStylePreset?.axes.motion ?? "crisp"}
+                    </span>
+                  </div>
+                  <h3 className="mt-3 text-xl font-semibold leading-tight tracking-tight text-ink sm:text-2xl">
+                    Nura Agent Studio
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-ink-subtle">
+                    {locale === "vi"
+                      ? "Khung xem trước phản ánh tức thì màu sắc, font chữ, bo góc, độ nổi, họa tiết nền và hiệu ứng hover của phong cách đang chọn."
+                      : "Live stage reflecting palette, typography, radius, elevation, surface texture, and hover motion of the active style."}
+                  </p>
+                </div>
+
+                {/* Mini assistant bubble + actions */}
+                <div className="space-y-3">
+                  <div className="nura-card-flat flex items-center justify-between gap-3 px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">
+                        Deep Research
+                      </div>
+                      <div className="truncate text-xs text-ink">
+                        &ldquo;Synthesizing 14 verified sources...&rdquo;
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-accent">
+                      100%
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="nura-btn-primary px-3.5 py-1.5 text-xs font-semibold"
+                    >
+                      {t.layout.liveStagePrimaryBtn}
+                    </button>
+                    <button
+                      type="button"
+                      className="nura-btn-outline px-3 py-1.5 text-xs font-medium"
+                    >
+                      {t.layout.liveStageSecondaryBtn}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Bento KPI & Specs Stack */}
+              <div className="grid min-w-0 grid-cols-2 gap-3 lg:col-span-5">
+                <div className="nura-card-flat flex flex-col justify-between p-4">
+                  <div className="text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+                    Agents
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-ink">
+                    12
+                  </div>
+                </div>
+                <div className="nura-card-flat flex flex-col justify-between p-4">
+                  <div className="text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+                    Success
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-accent">
+                    99.2%
+                  </div>
+                </div>
+                <div className="nura-card-flat col-span-2 flex flex-wrap items-center justify-between gap-2 p-4">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
+                      Design Tokens
+                    </div>
+                    <div className="mt-1 font-mono text-[11px] text-ink-muted">
+                      r:{activeStylePreset?.axes.radiusMd ?? "6px"} · b:
+                      {activeStylePreset?.axes.borderW ?? "1px"} · f:
+                      {activeStylePreset?.axes.font ?? "sans"} · p:
+                      {activeStylePreset?.axes.pattern ?? "none"}
+                    </div>
+                  </div>
+                  <span className="rounded bg-warn-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-warn-text">
+                    184ms p95
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <ThemeStyleGallery
+              activeStyleId={draft.styleId}
+              onSelectStyle={handleSelectStyle}
+            />
+          </div>
+        )}
+
+        {studioTab === "tokens" && (
+          <div className="mt-6">
+            <ThemeTokensEditor
+              value={draft.themeTokens}
+              onChange={(themeTokens) => updateDraft({ ...draft, themeTokens })}
+            />
+          </div>
+        )}
+
+        {studioTab === "layout" && (
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">
           {/* Left column: Shell options & Role presets */}
           <div className="space-y-5 lg:col-span-2">
@@ -753,6 +963,7 @@ export default function LayoutSettingsPage() {
             </div>
           </section>
         </div>
+        )}
       </div>
     </WorkspaceShell>
   );
