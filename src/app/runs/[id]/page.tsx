@@ -94,7 +94,7 @@ function RunTraceContent() {
               className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-faint hover:text-ink"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Quay lại Readiness</span>
+              <span>Quay lại Giám sát</span>
             </Link>
             <h1 className="truncate text-xl font-semibold tracking-tight text-ink">
               {data?.title || data?.query || `Run Trace`}

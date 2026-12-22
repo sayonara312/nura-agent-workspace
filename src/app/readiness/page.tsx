@@ -142,7 +142,7 @@ export default function ReadinessPage() {
           <div className="min-w-0">
             <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-ink">
               <Activity className="h-5 w-5 text-accent" />
-              <span>L4 Readiness Dashboard</span>
+              <span>Giám sát hệ thống</span>
             </h1>
             <p className="mt-0.5 text-xs text-ink-faint">
               100% dữ liệu sống từ SQLite &amp; provider control plane (không số hardcode).
@@ -219,7 +219,7 @@ export default function ReadinessPage() {
             {/* Readiness Checks */}
             <div className="overflow-hidden rounded-lg border border-line bg-surface">
               <div className="border-b border-line px-4 py-3 text-xs font-semibold uppercase tracking-wider text-ink-faint">
-                L4 Gate Checks
+                System Gate Checks
               </div>
               <div className="divide-y divide-line-subtle">
                 {data.checks.map((c) => (
