@@ -21,6 +21,7 @@ jobs:
       - run: npm run test:schema
       - run: npm run test:tools
       - run: npm run test:queue
+      - run: npm run test:hardening
       - run: npm run test:invariants
       - run: npm run test:models
       - run: npm run test:l4

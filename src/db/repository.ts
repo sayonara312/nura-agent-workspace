@@ -115,18 +115,25 @@ export async function logResearchStep(input: {
   subQueryId?: string;
   status: "running" | "done" | "failed";
   payload?: unknown;
+  idempotencyKey?: string;
 }): Promise<void> {
   await ensureDbInitialized();
-  await db.insert(researchSteps).values({
-    id: crypto.randomUUID(),
-    runId: input.runId,
-    stepName: input.stepName,
-    subQueryId: input.subQueryId ?? null,
-    status: input.status,
-    payloadJson:
-      input.payload !== undefined ? JSON.stringify(input.payload) : null,
-    createdAt: new Date().toISOString(),
-  });
+  const deterministicId =
+    input.idempotencyKey ??
+    `${input.runId}:${input.stepName}:${input.subQueryId ?? "main"}:${input.status}`;
+  await db
+    .insert(researchSteps)
+    .values({
+      id: deterministicId,
+      runId: input.runId,
+      stepName: input.stepName,
+      subQueryId: input.subQueryId ?? null,
+      status: input.status,
+      payloadJson:
+        input.payload !== undefined ? JSON.stringify(input.payload) : null,
+      createdAt: new Date().toISOString(),
+    })
+    .onConflictDoNothing();
 }
 
 export async function saveRunCitations(

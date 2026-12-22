@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
+import { migrate } from "drizzle-orm/libsql/migrator";
 import { is } from "drizzle-orm";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 
@@ -134,6 +137,52 @@ async function main() {
     });
   }
 
+  const migDbPath = path.join(tempDir, "migrated.db");
+  const migClient = createClient({ url: `file:${migDbPath.replace(/\\/g, "/")}` });
+  const migDb = drizzle(migClient);
+  const migrationsFolder = path.resolve(process.cwd(), "drizzle");
+
+  await check("drizzle/0000_baseline.sql migrates cleanly and is idempotent on re-run", async () => {
+    await migrate(migDb, { migrationsFolder });
+    await migClient.execute({
+      sql: `INSERT INTO threads (id, title, role, created_at, updated_at) VALUES (?, ?, ?, ?, ?);`,
+      args: ["thr_mig_seed", "Seed", "viewer", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"],
+    });
+    // Second run must be a no-op and preserve existing rows
+    await migrate(migDb, { migrationsFolder });
+    const countRes = await migClient.execute(`SELECT COUNT(*) AS cnt FROM threads WHERE id = 'thr_mig_seed';`);
+    assert.equal(Number(countRes.rows[0]?.cnt ?? 0), 1);
+  });
+
+  await check("3-way parity: migrated drizzle/*.sql tables, columns, types, NOT NULL, PK, and FKs match bootstrap DDL", async () => {
+    const migTablesRes = await migClient.execute(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__drizzle_%' ORDER BY name;`,
+    );
+    const migTableNames = migTablesRes.rows.map((r) => String(r.name)).sort();
+    const schemaTableNames = Array.from(drizzleTableMap.keys()).sort();
+    assert.deepEqual(migTableNames, schemaTableNames, "Migrated table list drifted from src/db/schema.ts");
+
+    for (const tableName of schemaTableNames) {
+      const [bootInfo, migInfo, bootFk, migFk] = await Promise.all([
+        client.execute(`PRAGMA table_info("${tableName}");`),
+        migClient.execute(`PRAGMA table_info("${tableName}");`),
+        client.execute(`PRAGMA foreign_key_list("${tableName}");`),
+        migClient.execute(`PRAGMA foreign_key_list("${tableName}");`),
+      ]);
+      const normCols = (rows: typeof bootInfo.rows) =>
+        rows
+          .map((r) => `${String(r.name)}:${String(r.type).toUpperCase()}:${Number(r.notnull)}:${Number(r.pk) > 0 ? 1 : 0}`)
+          .sort();
+      const normFks = (rows: typeof bootFk.rows) =>
+        rows
+          .map((r) => `${String(r.from)}->${String(r.table)}.${String(r.to)}:${String(r.on_delete).toUpperCase()}`)
+          .sort();
+      assert.deepEqual(normCols(migInfo.rows), normCols(bootInfo.rows), `Column drift between drizzle/*.sql and bootstrap DDL on ${tableName}`);
+      assert.deepEqual(normFks(migFk.rows), normFks(bootFk.rows), `FK drift between drizzle/*.sql and bootstrap DDL on ${tableName}`);
+    }
+  });
+
+  migClient.close();
   client.close();
   try {
     fs.rmSync(tempDir, { recursive: true, force: true });

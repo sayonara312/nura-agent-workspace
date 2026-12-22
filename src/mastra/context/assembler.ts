@@ -1,4 +1,5 @@
 import type { Finding } from "@/mastra/schemas/research";
+import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
 
 export type AgentRoleBudgetKey =
   | "orchestrator"
@@ -29,6 +30,9 @@ export interface AssembledContext {
   estimatedTokens: number;
   maxTokens: number;
   utilizationPct: number;
+  overBudget: boolean;
+  redactedCount: number;
+  injectionHitCount: number;
   includedBlockIds: string[];
   droppedBlockIds: string[];
   truncatedBlockIds: string[];
@@ -76,17 +80,22 @@ export function compactFindingsForBudget(
   let droppedCount = 0;
 
   for (const item of sorted) {
-    const fullTokens = estimateTokens(JSON.stringify(item));
+    const safeItem: Finding = {
+      ...item,
+      claim: sanitizeUntrustedContent(item.claim).sanitized,
+      evidence: sanitizeUntrustedContent(item.evidence).sanitized,
+    };
+    const fullTokens = estimateTokens(JSON.stringify(safeItem));
     if (usedTokens + fullTokens <= maxTokens) {
-      kept.push(item);
+      kept.push(safeItem);
       usedTokens += fullTokens;
       continue;
     }
 
     // Compaction fallback: shorten evidence while keeping claim + citations intact
     const compactItem: Finding = {
-      ...item,
-      evidence: item.evidence.slice(0, 120),
+      ...safeItem,
+      evidence: safeItem.evidence.slice(0, 120),
     };
     const compactTokens = estimateTokens(JSON.stringify(compactItem));
     if (usedTokens + compactTokens <= maxTokens) {
@@ -126,9 +135,18 @@ export function assembleContextBlocks(
   const droppedBlockIds: string[] = [];
   const truncatedBlockIds: string[] = [];
   let usedTokens = 0;
+  let redactedCount = 0;
+  let injectionHitCount = 0;
+
+  const sanitize = (raw: string): string => {
+    const res = sanitizeUntrustedContent(raw);
+    redactedCount += res.redactedCount;
+    injectionHitCount += res.injectionHits.length;
+    return res.sanitized;
+  };
 
   const formatBlock = (block: ContextBlock, body: string) =>
-    `### ${block.label}\n${body.trim()}`;
+    `### ${block.label}\n${sanitize(body.trim())}`;
 
   for (const block of required) {
     const formatted = formatBlock(block, block.content);
@@ -138,8 +156,9 @@ export function assembleContextBlocks(
   }
 
   for (const block of optional) {
-    if (!block.content.trim()) continue;
-    const formatted = formatBlock(block, block.content);
+    const sanitizedBody = sanitize(block.content.trim());
+    if (!sanitizedBody) continue;
+    const formatted = `### ${block.label}\n${sanitizedBody}`;
     const blockTokens = estimateTokens(formatted);
 
     if (usedTokens + blockTokens <= maxTokens) {
@@ -152,8 +171,8 @@ export function assembleContextBlocks(
     const remainingTokens = maxTokens - usedTokens;
     const remainingChars = remainingTokens * 4;
     if (remainingChars >= 120) {
-      const sliced = `${block.content.slice(0, remainingChars - 40)}…[truncated]`;
-      const truncated = formatBlock(block, sliced);
+      const sliced = `${sanitizedBody.slice(0, remainingChars - 40)}…[truncated]`;
+      const truncated = `### ${block.label}\n${sliced}`;
       usedTokens += estimateTokens(truncated);
       included.push(truncated);
       includedBlockIds.push(block.id);
@@ -163,6 +182,7 @@ export function assembleContextBlocks(
     }
   }
 
+  const overBudget = maxTokens > 0 && usedTokens > maxTokens;
   const utilizationPct =
     maxTokens > 0 ? Math.min(100, Math.round((usedTokens / maxTokens) * 100)) : 0;
 
@@ -171,6 +191,9 @@ export function assembleContextBlocks(
     estimatedTokens: usedTokens,
     maxTokens,
     utilizationPct,
+    overBudget,
+    redactedCount,
+    injectionHitCount,
     includedBlockIds,
     droppedBlockIds,
     truncatedBlockIds,

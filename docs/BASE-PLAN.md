@@ -16,15 +16,20 @@ This document locks the BASE scope so every commit is verified automatically by 
    - Fail immediately if any mutating `(route, method)` is missing from the canonical RBAC matrix, lacks role/secret enforcement, returns wrong status for unauthorized roles (`403` / `401`), or fails to emit a redacted `audit_logs` entry on sensitive mutations and denied attempts.
    - Fix all mutating routes missing least-privilege enforcement, including preventing schedule role escalation (`infra` cannot create/update a schedule with `role: "admin"`), fail-closed `CRON_SECRET` / RBAC fallback on `POST /api/schedules/tick`, and fail-closed `MATTERMOST_WEBHOOK_TOKENS` on `POST /api/integrations/mattermost/webhook` using constant-time token comparison (`crypto.timingSafeEqual`).
 3. **Database Schema Drift Contract (`src/db/schema-drift.test.ts`)**
-   - Verify 15/15 tables between Drizzle definitions (`src/db/schema.ts`) and runtime bootstrap DDL (`src/db/index.ts` `ensureDbInitialized()`).
-   - Fail on any missing/extra table, missing/extra column, SQLite type affinity mismatch, `NOT NULL` mismatch, or `PRIMARY KEY` mismatch in an isolated temp SQLite database.
+   - Verify **3-way parity** for 15/15 tables across Drizzle definitions (`src/db/schema.ts`), runtime bootstrap DDL (`src/db/index.ts` `ensureDbInitialized()`), and generated SQL migrations (`drizzle/0000_baseline.sql`), including idempotent re-migration.
+   - Fail on any missing/extra table, missing/extra column, SQLite type affinity mismatch, `NOT NULL` mismatch, `PRIMARY KEY` mismatch, or `FOREIGN KEY` mismatch in isolated temp SQLite databases.
 4. **External Tool & MCP Boundary Guardrails (`src/mastra/security/prompt-guard.ts`, `src/mastra/models/registry.ts`, `src/mastra/tools/web-search.ts`, `src/mastra/mcp/registry.ts`, `src/mastra/tools/tool-guardrails-contract.test.ts`)**
    - Enforce all 5 secret redaction patterns (`sk-`, `glpat-`, `ghp_`, `AIza`, `Bearer`) consistently in both `sanitizeUntrustedContent()` and `redactSecrets()`.
    - Auto-discover all tool files under `src/mastra/tools/**` and enforce `sanitizeUntrustedContent()` usage plus Zod schema bounds (`http:`/`https:` URL schemes, `.max(...)` on strings/arrays/outputs).
    - Wrap all MCP tools returned by `discoverMcpTools()` with `wrapMcpToolsWithGuardrails()` so outputs and thrown errors are sanitized and bounded (`<= 12,000` chars).
-5. **Blocking CI & Package Gate (`package.json`, `.github/workflows/ci.yml`)**
-   - Add `test:rbac`, `test:schema`, `test:tools`, and aggregate `test:contracts` scripts.
-   - Run all existing suites (`tsc --noEmit`, `test:invariants`, `test:models`, `test:l4`, `eval`, `lint`, `build`) plus all new contract tests (`test:rbac`, `test:schema`, `test:tools`) as blocking CI steps.
+5. **Queue Adapter, Idempotency & Context Hardening (`src/worker/queue.ts`, `src/worker/queue-contract.test.ts`, `src/db/repository.ts`, `src/mastra/context/assembler.ts`, `src/mastra/governance/hardening-contract.test.ts`)**
+   - Standardize `QUEUE_PROVIDER=local|inngest|trigger` with fail-closed validation (`QueueConfigurationError`) and secret scrubbing on all HTTP/network errors.
+   - Enforce deterministic idempotent IDs (`onConflictDoNothing()`) on `logResearchStep()` and `saveRunCitations()` so retries/duplicate enqueues create 0 duplicate rows.
+   - Sanitize untrusted context blocks and findings inside `src/mastra/context/assembler.ts` via `sanitizeUntrustedContent()`, track `redactedCount` / `injectionHitCount`, and flag `overBudget` explicitly.
+   - Sweep all 15 SQLite tables with sentinel secrets (`sk-`, `glpat-`, `ghp_`, `AIza`, `Bearer`) and verify 100% committed `GET` API route visibility inventory (`0` unmapped routes).
+6. **Blocking CI & Package Gate (`package.json`, `.github/workflows/ci.yml`)**
+   - Run all 12 blocking CI steps: `tsc --noEmit`, `test:rbac`, `test:schema`, `test:tools`, `test:queue`, `test:hardening`, `test:invariants`, `test:models`, `test:l4`, `eval`, `lint`, `build`.
+   - `npm run test:contracts` aggregates `test:rbac`, `test:schema`, `test:tools`, `test:queue`, and `test:hardening`.
 
 ---
 
@@ -67,13 +72,15 @@ flowchart TD
 |---|---|---|
 | TypeScript static check | `npx tsc --noEmit` | 0 errors |
 | Phase 1 — RBAC API contract | `npm run test:rbac` | 100% of `src/app/api/**` `POST`/`PATCH`/`DELETE` routes enumerated from FS; 0 unmapped routes; unauthorized roles return `403`/`401` + redacted `audit_logs`; 0 privilege escalation |
-| Phase 2 — DB schema drift | `npm run test:schema` | 15/15 tables match 1:1 between `src/db/schema.ts` and `src/db/index.ts` bootstrap DDL (table names, columns, types, `NOT NULL`, `PRIMARY KEY`) |
+| Phase 2 — DB schema drift (3-way) | `npm run test:schema` | 15/15 tables match 1:1 across `src/db/schema.ts`, `src/db/index.ts`, and `drizzle/0000_baseline.sql` (columns, types, `NOT NULL`, PK, FK, idempotent re-migrate) |
 | Phase 3 — Tool & MCP guardrails | `npm run test:tools` | 100% of `src/mastra/tools/**` + MCP boundary covered; all 5 secret patterns redacted (`sk-`, `glpat-`, `ghp_`, `AIza`, `Bearer`); `http:`/`https:` URL check; Zod `.max(...)` bounds; MCP output truncation `<= 12,000` chars |
-| Aggregate contracts | `npm run test:contracts` | Runs `test:rbac`, `test:schema`, `test:tools` — all PASS |
+| Queue adapter contract | `npm run test:queue` | 8/8 PASS — `local` async dispatch, unknown provider fail-closed, `inngest`/`trigger` missing key & invalid URL fail-closed, 0 secret leaks |
+| Architecture hardening contract | `npm run test:hardening` | 4/4 PASS — 100% committed `GET` route inventory, context assembler redaction/injection/`overBudget`, step/citation idempotency, 15/15 SQLite table zero-secret sweep |
+| Aggregate contracts | `npm run test:contracts` | Runs `test:rbac`, `test:schema`, `test:tools`, `test:queue`, `test:hardening` — all PASS |
 | Invariant fuzz suite | `npm run test:invariants` | 1,210 cases, 0 failures (0 regression) |
 | Model routing contract | `npm run test:models` | 13/13 PASS (0 regression) |
 | L4 SQLite integration | `npm run test:l4` | 6/6 PASS (0 regression) |
-| Golden eval suite | `npm run eval` | 60/60 PASS (0 regression) |
+| Golden eval suite | `npm run eval` | 62/62 PASS (0 regression) |
 | ESLint | `npm run lint` | 0 errors |
 | Next.js production build | `npm run build` | Exit code 0 |
 
@@ -88,7 +95,7 @@ flowchart TD
 | Live MCP server tool execution (Mattermost/GitLab/GitHub/Notion) | `ENVIRONMENT_BLOCKED` | Requires internal VPN/self-hosted instances and server tokens in `mcp.servers.json`. Boundary sanitizer `wrapMcpToolsWithGuardrails()` is tested locally. |
 | Live Mattermost outgoing webhook delivery | `ENVIRONMENT_BLOCKED` | Requires `MATTERMOST_WEBHOOK_TOKENS` configured in deployment. Route fails closed (`401`) when env var is missing or token mismatches. |
 | External auth proxy stripping `x-nura-role` | `ENVIRONMENT_BLOCKED` | Header-based role resolution relies on upstream reverse proxy (Nginx/Cloudflare/SSO) stripping client-supplied `x-nura-role`. Local default falls back to least-privilege `viewer` (unless `NURA_DEFAULT_ROLE` is explicitly set). |
-| Distributed durable background queue (Inngest / Trigger.dev) | `LOCAL_ONLY` | `src/worker/queue.ts` runs in-process via `setImmediate()` with SQLite checkpoints when `QUEUE_PROVIDER="local"`; non-local providers throw explicitly. |
+| Distributed durable background queue (Inngest / Trigger.dev) | `LOCAL_ONLY` | `src/worker/queue.ts` supports `QUEUE_PROVIDER=local|inngest|trigger` with fail-closed validation and HTTP contract stubs (`test:queue`); live cloud dispatch requires `INNGEST_EVENT_KEY` / `TRIGGER_SECRET_KEY`. |
 | MicroVM / OS Sandbox / Egress Allowlist | `ENVIRONMENT_BLOCKED` | Infrastructure-level isolation outside Next.js process boundary. |
 | Semantic entailment verifier (`claim` vs `snippet`) | `ENVIRONMENT_BLOCKED` | Deterministic scorer checks citation IDs, URLs, and structure; semantic faithfulness requires an external LLM judge or human eval. |
 | Production `CRON_SECRET` scheduled invocation | `ENVIRONMENT_BLOCKED` | Requires external cron caller sending `Authorization: Bearer <CRON_SECRET>`. When unset locally, endpoint falls back strictly to `infra`/`admin` RBAC (fails closed for `viewer`/`product`). |

@@ -95,10 +95,12 @@ Pattern: **Orchestrator-Workers (song song, context cô lập) + Evaluator-Optim
 Lệnh kiểm chứng bắt buộc khi sửa logic lõi (blocking trong `.github/workflows/ci.yml`):
 
 ```bash
+npx tsc --noEmit          # Kiểm tra kiểu tĩnh TypeScript
+npm run test:contracts    # test:rbac + test:schema (3 chiều) + test:tools + test:queue + test:hardening
 npm run test:invariants   # 1.210 case fuzz/property-based deterministic
 npm run test:models       # 13 contract test 3-tier routing & provider control plane
 npm run test:l4           # Integration test SQLite cô lập (persistence, budget cap, sentinel secret)
-npm run eval              # 60 golden eval scenarios (citation, injection, RBAC, routing, budget, schema)
+npm run eval              # 62 golden eval scenarios (citation, injection, RBAC, routing, budget, schema)
 npm run lint              # ESLint
 npm run build             # TypeScript + Next.js production build
 ```
