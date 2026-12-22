@@ -1,12 +1,24 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { appendAuditLog } from "@/db/governance-repository";
-import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
+import { getRolePolicy, resolveRoleFromHeaders } from "@/mastra/auth/scopes";
 import {
+  AGENT_ROLES,
   listProviderStatuses,
   loadModelRoutingConfig,
   modelRoutingSchema,
+  resolveExecutionChain,
   saveModelRoutingConfig,
 } from "@/mastra/models/config";
+import { listPricingTable } from "@/mastra/models/pricing";
+
+function buildSimulations(routing: ReturnType<typeof loadModelRoutingConfig>["routing"]) {
+  return Object.fromEntries(
+    AGENT_ROLES.map((role) => [
+      role,
+      resolveExecutionChain(role, routing, { escalate: true }),
+    ]),
+  );
+}
 
 export async function GET() {
   await connection();
@@ -14,11 +26,28 @@ export async function GET() {
   return NextResponse.json({
     source,
     providers: listProviderStatuses(),
+    pricing: listPricingTable(),
     routing,
+    simulations: buildSimulations(routing),
   });
 }
 
 export async function PATCH(request: NextRequest) {
+  const actorRole = resolveRoleFromHeaders(request.headers);
+  if (!getRolePolicy(actorRole).canManageModels) {
+    await appendAuditLog({
+      actorRole,
+      action: "models.routing_denied",
+      targetType: "model_config",
+      targetId: "global",
+      detail: { reason: "insufficient_role" },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: only admin can modify model routing." },
+      { status: 403 },
+    );
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -36,7 +65,7 @@ export async function PATCH(request: NextRequest) {
 
   const routing = saveModelRoutingConfig(parsed.data);
   await appendAuditLog({
-    actorRole: resolveRoleFromHeaders(request.headers),
+    actorRole,
     action: "models.routing_updated",
     targetType: "model_config",
     targetId: "global",
@@ -45,6 +74,8 @@ export async function PATCH(request: NextRequest) {
   return NextResponse.json({
     source: "file",
     providers: listProviderStatuses(),
+    pricing: listPricingTable(),
     routing,
+    simulations: buildSimulations(routing),
   });
 }

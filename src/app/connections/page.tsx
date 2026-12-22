@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
+import { useI18n } from "@/i18n/context";
 
 type McpServerSummary = {
   id: string;
@@ -20,6 +21,7 @@ type ProbeInfo = {
 };
 
 export default function ConnectionsPage() {
+  const { t } = useI18n();
   const [servers, setServers] = useState<McpServerSummary[]>([]);
   const [filter, setFilter] = useState<"all" | "mattermost" | "gitlab">("all");
   const [loading, setLoading] = useState(true);
@@ -79,25 +81,25 @@ export default function ConnectionsPage() {
     <WorkspaceShell>
       <div className="mx-auto max-w-5xl px-8 py-8">
         <div className="flex items-center justify-between">
-          <h1 className="text-xl font-semibold tracking-tight text-[#14171a]">
-            Connections
+          <h1 className="text-xl font-semibold tracking-tight text-ink">
+            {t.connections.title}
           </h1>
           <button
             type="button"
             onClick={() => load(true)}
             disabled={probing}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#e6e8ec] bg-white px-3 py-1.5 text-xs font-medium text-[#14171a] hover:bg-[#f5f6f8] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-sidebar disabled:opacity-50"
           >
             {probing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0f5c53]" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
             ) : (
-              <RefreshCw className="h-3.5 w-3.5 text-[#5c636a]" />
+              <RefreshCw className="h-3.5 w-3.5 text-ink-subtle" />
             )}
-            Probe
+            {t.connections.probe}
           </button>
         </div>
 
-        <div className="mt-5 inline-flex rounded-md border border-[#e6e8ec] bg-white p-0.5">
+        <div className="mt-5 inline-flex rounded-md border border-line bg-surface p-0.5">
           {(["all", "mattermost", "gitlab"] as const).map((tab) => (
             <button
               key={tab}
@@ -105,37 +107,37 @@ export default function ConnectionsPage() {
               onClick={() => setFilter(tab)}
               className={`rounded px-3 py-1 text-xs font-medium capitalize transition-colors ${
                 filter === tab
-                  ? "bg-[#f5f6f8] text-[#14171a]"
-                  : "text-[#6b7280] hover:text-[#14171a]"
+                  ? "bg-surface-sidebar text-ink"
+                  : "text-ink-faint hover:text-ink"
               }`}
             >
-              {tab}
+              {tab === "all" ? t.connections.tabAll : tab}
             </button>
           ))}
         </div>
 
-        <div className="mt-4 overflow-hidden rounded-lg border border-[#e6e8ec] bg-white">
+        <div className="mt-4 overflow-hidden rounded-lg border border-line bg-surface">
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-[#e6e8ec] text-[11px] font-medium uppercase tracking-wider text-[#6b7280]">
-                <th className="px-5 py-3">Name</th>
-                <th className="px-5 py-3">Type</th>
-                <th className="px-5 py-3">Transport</th>
-                <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3 text-right">Enabled</th>
+              <tr className="border-b border-line text-[11px] font-medium uppercase tracking-wider text-ink-faint">
+                <th className="px-5 py-3">{t.connections.colName}</th>
+                <th className="px-5 py-3">{t.connections.colType}</th>
+                <th className="px-5 py-3">{t.connections.colTransport}</th>
+                <th className="px-5 py-3">{t.common.status}</th>
+                <th className="px-5 py-3 text-right">{t.common.enabled}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#eef0f3]">
+            <tbody className="divide-y divide-line-subtle">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-10 text-center text-xs text-[#6b7280]">
-                    Loading…
+                  <td colSpan={5} className="px-5 py-10 text-center text-xs text-ink-faint">
+                    {t.common.loading}
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-10 text-center text-xs text-[#6b7280]">
-                    No connections found.
+                  <td colSpan={5} className="px-5 py-10 text-center text-xs text-ink-faint">
+                    {t.connections.empty}
                   </td>
                 </tr>
               ) : (
@@ -143,19 +145,19 @@ export default function ConnectionsPage() {
                   const ready = s.missingEnvVars.length === 0;
                   const online = probe?.activeIds.includes(s.id);
                   return (
-                    <tr key={s.id} className="hover:bg-[#fafbfc]">
+                    <tr key={s.id} className="hover:bg-surface-subtle">
                       <td className="px-5 py-3.5">
-                        <div className="font-medium text-[#14171a]">{s.label}</div>
-                        <div className="font-mono text-[11px] text-[#6b7280]">{s.id}</div>
+                        <div className="font-medium text-ink">{s.label}</div>
+                        <div className="font-mono text-[11px] text-ink-faint">{s.id}</div>
                       </td>
-                      <td className="px-5 py-3.5 capitalize text-[#4a5056]">
+                      <td className="px-5 py-3.5 capitalize text-ink-muted">
                         {s.platform}
                       </td>
-                      <td className="px-5 py-3.5 font-mono text-xs uppercase text-[#5c636a]">
+                      <td className="px-5 py-3.5 font-mono text-xs uppercase text-ink-subtle">
                         {s.transport}
                       </td>
                       <td className="px-5 py-3.5">
-                        <span className="inline-flex items-center gap-1.5 text-xs text-[#4a5056]">
+                        <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
                           <span
                             className={`h-2 w-2 rounded-full ${
                               online
@@ -166,10 +168,10 @@ export default function ConnectionsPage() {
                             }`}
                           />
                           {online
-                            ? "Online"
+                            ? t.connections.online
                             : ready
-                              ? "Offline"
-                              : `Missing ${s.missingEnvVars.length} env`}
+                              ? t.connections.offline
+                              : t.connections.missingEnv(s.missingEnvVars.length)}
                         </span>
                       </td>
                       <td className="px-5 py-3.5 text-right">
@@ -180,7 +182,7 @@ export default function ConnectionsPage() {
                           disabled={busyId === s.id}
                           onClick={() => handleToggle(s)}
                           className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors disabled:opacity-50 ${
-                            s.enabled ? "bg-[#0f5c53]" : "bg-[#d1d5db]"
+                            s.enabled ? "bg-accent" : "bg-switch-off"
                           }`}
                         >
                           <span
@@ -199,8 +201,11 @@ export default function ConnectionsPage() {
         </div>
 
         {probe && (
-          <p className="mt-3 font-mono text-xs text-[#5c636a]">
-            Probe: {probe.activeIds.length} active · {probe.toolNames.length} tools discovered
+          <p className="mt-3 font-mono text-xs text-ink-subtle">
+            {t.connections.probeSummary(
+              probe.activeIds.length,
+              probe.toolNames.length,
+            )}
           </p>
         )}
       </div>

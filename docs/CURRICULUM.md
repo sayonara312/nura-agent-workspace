@@ -79,6 +79,28 @@ Tài liệu này tổng hợp **14 bài học thực chiến** đã được cà
 - **Prompt Injection & Secret Redaction Guard:** `src/mastra/security/prompt-guard.ts` — lọc/che khóa API (`sk-`, `glpat-`, `ghp_`, `Bearer`) trên dữ liệu web trước khi đưa vào context LLM.
 - **Health Check & CI:** `src/app/api/health/route.ts` (nối với `Dockerfile HEALTHCHECK`) và `.github/workflows/ci.yml` (`tsc`, `eval`, `build` tự động mỗi lần push).
 
+### Bài 15 — Đa ngôn ngữ (i18n) Zero-Dependency với Cookie SSR & Type-Safe Dictionary
+- **File:** `src/i18n/messages.ts`, `src/i18n/context.tsx`, `src/app/layout.tsx`, `src/components/workspace-shell.tsx`
+- **Tại sao không dùng `/[locale]/...` hay thư viện ngoài?** Giữ nguyên 8 URL hiện có và link Mattermost (`/?thread=<id>`), không phải thêm middleware redirect hay bundle thêm dependency.
+- **Bài học:**
+  1. **Compile-time safety:** Dùng type `Messages` chung cho `vi` và `en` — thiếu key ở 1 ngôn ngữ là `tsc` báo lỗi ngay.
+  2. **Tương thích Next.js 16 Cache Components:** Không gọi `await cookies()` ở `RootLayout` vì sẽ làm toàn bộ route bị chặn prerender (`blocking-prerender-dynamic`). Thay vào đó, SSR render mặc định `DEFAULT_LOCALE` (`vi`) để giữ 8 trang tĩnh tốc độ cao, rồi `I18nProvider` đồng bộ cookie `nura_locale` trong `useEffect` (không hydration mismatch).
+  3. **Đổi ngôn ngữ tức thì:** Nút `VI | EN` ở sidebar cập nhật React state + ghi cookie `nura_locale` + cập nhật `document.documentElement.lang` (không cần reload trang).
+  4. **Format ngày/số theo locale:** Dùng `intlLocale` (`vi-VN` / `en-US`) cho `toLocaleString()` thay vì hardcode.
+
+### Bài 16 — Hệ thống Theme 3 trạng thái (`light` / `dark` / `system`) với CSS Tokens
+- **File:** `src/app/globals.css`, `src/theme/context.tsx`, `src/app/layout.tsx`, `src/components/workspace-shell.tsx`
+- **Tại sao không rải `dark:` lên từng component?** Khi dùng token ngữ nghĩa (`--surface`, `--ink`, `--line`, `--accent`) khai báo ở `:root`, component chỉ ghi `bg-surface text-ink` — đổi theme là toàn bộ UI tự động cập nhật ở 1 chỗ duy nhất.
+- **Bài học:**
+  1. **3 trạng thái chuẩn CSS:** `:root` (Light), ghi đè ở `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }` (System) và `:root[data-theme="dark"]` (Dark) kèm `color-scheme: dark`.
+  2. **Chống nháy sáng (anti-FOUC):** Script inline ngắn trong `<head>` của `RootLayout` đọc `localStorage("nura_theme")` và gắn `data-theme` *trước* lần paint đầu tiên (`suppressHydrationWarning` trên `<html>`).
+  3. **Tương thích Next.js 16 Cache Components:** Vẫn giữ `RootLayout` tĩnh 100%, không cần đọc `cookies()` hay `headers()` trên server.
+
+### Bài 17 — Bộ định tuyến mô hình 3 bậc (Shift-Left Contract & RBAC)
+- **File:** `src/mastra/models/routing.test.ts`, `src/mastra/models/config.ts`, `src/mastra/models/pricing.ts`, `src/mastra/auth/scopes.ts`, `src/app/api/models/route.ts`, `src/app/models/page.tsx`
+- **Bài học Shift-Left:** Viết 7 test contract (`npm run test:models`) chạy **đỏ trước** khi sửa code: (1) migrate config 2 bậc cũ, (2) lọc model thiếu API key khi chỉ có Anthropic, (3) 0 provider fail-closed, (4) leo bậc `fast → standard → deep`, (5) phân biệt giá `known` / `free_local` / `unknown`, (6) RBAC `canManageModels` chỉ `admin`, (7) không lộ API key.
+- **Vá lỗ hổng thực tế:** Khóa `PATCH /api/models` trả `403` (kèm audit `models.routing_denied`), ngừng ghi chi phí giả ở `demo` mode trong `research-worker.ts`, và bổ sung chế độ **Dry-Run** ngay trên `/models`.
+
 ---
 
 ## Checklist trước khi vận hành thật (Production)

@@ -23,7 +23,11 @@ export interface ResearchJobPayload {
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function persistEvent(runId: string, event: ResearchStreamEvent) {
+async function persistEvent(
+  runId: string,
+  event: ResearchStreamEvent,
+  mode: "live" | "demo",
+) {
   switch (event.type) {
     case "plan":
       await updateRunCheckpoint(runId, {
@@ -85,19 +89,21 @@ async function persistEvent(runId: string, event: ResearchStreamEvent) {
         report: event.data,
       });
       const evalResult = evaluateReport(event.data);
-      const synthModel = getAgentModel("synthesizer");
-      const outTokens = estimateTokens(JSON.stringify(event.data));
-      const inTokens = estimateTokens(
-        event.data.citations.map((c) => c.snippet).join(" "),
-      );
-      await recordUsage({
-        runId,
-        agentRole: "synthesizer",
-        model: synthModel,
-        estimatedInputTokens: inTokens,
-        estimatedOutputTokens: outTokens,
-        estimatedCostUsd: estimateCostUsd(synthModel, inTokens, outTokens),
-      });
+      if (mode === "live") {
+        const synthModel = getAgentModel("synthesizer");
+        const outTokens = estimateTokens(JSON.stringify(event.data));
+        const inTokens = estimateTokens(
+          event.data.citations.map((c) => c.snippet).join(" "),
+        );
+        await recordUsage({
+          runId,
+          agentRole: "synthesizer",
+          model: synthModel,
+          estimatedInputTokens: inTokens,
+          estimatedOutputTokens: outTokens,
+          estimatedCostUsd: estimateCostUsd(synthModel, inTokens, outTokens),
+        });
+      }
       await logResearchStep({
         runId,
         stepName: "synthesize",
@@ -321,7 +327,7 @@ export async function executeResearchJob(
   let writeChain = Promise.resolve();
   const emit = (event: ResearchStreamEvent) => {
     writeChain = writeChain
-      .then(() => persistEvent(payload.runId, event))
+      .then(() => persistEvent(payload.runId, event, payload.mode))
       .catch((err) => {
         console.error("[worker] failed to persist checkpoint:", err);
       });

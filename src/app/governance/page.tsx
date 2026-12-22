@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
+import { useI18n } from "@/i18n/context";
 
 type Approval = {
   id: string;
@@ -25,6 +26,7 @@ type AuditLog = {
 };
 
 export default function GovernancePage() {
+  const { t, intlLocale } = useI18n();
   const [tab, setTab] = useState<"approvals" | "audit">("approvals");
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -60,77 +62,83 @@ export default function GovernancePage() {
   return (
     <WorkspaceShell>
       <div className="mx-auto max-w-5xl px-8 py-8">
-        <h1 className="text-xl font-semibold tracking-tight text-[#14171a]">
-          Governance
+        <h1 className="text-xl font-semibold tracking-tight text-ink">
+          {t.governance.title}
         </h1>
 
-        <div className="mt-5 inline-flex rounded-md border border-[#e6e8ec] bg-white p-0.5">
-          {(["approvals", "audit"] as const).map((t) => (
+        <div className="mt-5 inline-flex rounded-md border border-line bg-surface p-0.5">
+          {(["approvals", "audit"] as const).map((tabKey) => (
             <button
-              key={t}
+              key={tabKey}
               type="button"
-              onClick={() => setTab(t)}
-              className={`rounded px-3 py-1 text-xs font-medium capitalize transition-colors ${
-                tab === t
-                  ? "bg-[#f5f6f8] text-[#14171a]"
-                  : "text-[#6b7280] hover:text-[#14171a]"
+              onClick={() => setTab(tabKey)}
+              className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+                tab === tabKey
+                  ? "bg-surface-sidebar text-ink"
+                  : "text-ink-faint hover:text-ink"
               }`}
             >
-              {t === "approvals" ? "Approvals" : "Audit Log"}
+              {tabKey === "approvals"
+                ? t.governance.tabApprovals
+                : t.governance.tabAudit}
             </button>
           ))}
         </div>
 
-        <div className="mt-4 overflow-hidden rounded-lg border border-[#e6e8ec] bg-white">
+        <div className="mt-4 overflow-hidden rounded-lg border border-line bg-surface">
           {tab === "approvals" ? (
             <table className="w-full text-left text-sm">
               <thead>
-                <tr className="border-b border-[#e6e8ec] text-[11px] font-medium uppercase tracking-wider text-[#6b7280]">
-                  <th className="px-5 py-3">Action</th>
-                  <th className="px-5 py-3">Target</th>
-                  <th className="px-5 py-3">Role</th>
-                  <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3 text-right">Decision</th>
+                <tr className="border-b border-line text-[11px] font-medium uppercase tracking-wider text-ink-faint">
+                  <th className="px-5 py-3">{t.governance.colAction}</th>
+                  <th className="px-5 py-3">{t.governance.colTarget}</th>
+                  <th className="px-5 py-3">{t.common.role}</th>
+                  <th className="px-5 py-3">{t.common.status}</th>
+                  <th className="px-5 py-3 text-right">{t.governance.colDecision}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#eef0f3]">
+              <tbody className="divide-y divide-line-subtle">
                 {approvals.length === 0 ? (
                   <tr>
                     <td
                       colSpan={5}
-                      className="px-5 py-10 text-center text-xs text-[#6b7280]"
+                      className="px-5 py-10 text-center text-xs text-ink-faint"
                     >
-                      No pending approval requests.
+                      {t.governance.emptyApprovals}
                     </td>
                   </tr>
                 ) : (
                   approvals.map((a) => (
-                    <tr key={a.id} className="hover:bg-[#fafbfc]">
+                    <tr key={a.id} className="hover:bg-surface-subtle">
                       <td className="px-5 py-3.5">
-                        <div className="font-medium text-[#14171a]">
+                        <div className="font-medium text-ink">
                           {a.actionType}
                         </div>
-                        <div className="max-w-xs truncate text-xs text-[#6b7280]">
+                        <div className="max-w-xs truncate text-xs text-ink-faint">
                           {a.summary}
                         </div>
                       </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-[#4a5056]">
+                      <td className="px-5 py-3.5 font-mono text-xs text-ink-muted">
                         {a.targetServer}
                       </td>
-                      <td className="px-5 py-3.5 capitalize text-xs text-[#4a5056]">
+                      <td className="px-5 py-3.5 capitalize text-xs text-ink-muted">
                         {a.requestedByRole}
                       </td>
                       <td className="px-5 py-3.5">
                         <span
                           className={`rounded px-2 py-0.5 font-mono text-[10px] font-medium uppercase ${
                             a.status === "approved"
-                              ? "bg-[#e6f2ef] text-[#0f5c53]"
+                              ? "bg-accent-soft text-accent"
                               : a.status === "rejected"
-                                ? "bg-[#fdf4f4] text-[#8a2b2b]"
-                                : "bg-[#fbf4e4] text-[#7a5c1d]"
+                                ? "bg-danger-soft text-danger-text"
+                                : "bg-warn-soft text-warn-text"
                           }`}
                         >
-                          {a.status}
+                          {a.status === "approved"
+                            ? t.governance.statusApproved
+                            : a.status === "rejected"
+                              ? t.governance.statusRejected
+                              : t.governance.statusPending}
                         </span>
                       </td>
                       <td className="px-5 py-3.5">
@@ -139,22 +147,22 @@ export default function GovernancePage() {
                             <button
                               type="button"
                               onClick={() => decide(a.id, "approved")}
-                              className="rounded p-1 text-[#0f5c53] hover:bg-[#e6f2ef]"
-                              title="Approve"
+                              className="rounded p-1 text-accent hover:bg-accent-soft"
+                              title={t.common.approve}
                             >
                               <Check className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
                               onClick={() => decide(a.id, "rejected")}
-                              className="rounded p-1 text-[#8a2b2b] hover:bg-[#fdf4f4]"
-                              title="Reject"
+                              className="rounded p-1 text-danger-text hover:bg-danger-soft"
+                              title={t.common.reject}
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
                           </div>
                         ) : (
-                          <div className="text-right font-mono text-[10px] text-[#6b7280]">
+                          <div className="text-right font-mono text-[10px] text-ink-faint">
                             {a.decidedBy ?? "—"}
                           </div>
                         )}
@@ -167,36 +175,36 @@ export default function GovernancePage() {
           ) : (
             <table className="w-full text-left text-sm">
               <thead>
-                <tr className="border-b border-[#e6e8ec] text-[11px] font-medium uppercase tracking-wider text-[#6b7280]">
-                  <th className="px-5 py-3">Time</th>
-                  <th className="px-5 py-3">Actor</th>
-                  <th className="px-5 py-3">Action</th>
-                  <th className="px-5 py-3">Target</th>
+                <tr className="border-b border-line text-[11px] font-medium uppercase tracking-wider text-ink-faint">
+                  <th className="px-5 py-3">{t.governance.colTime}</th>
+                  <th className="px-5 py-3">{t.governance.colActor}</th>
+                  <th className="px-5 py-3">{t.governance.colAction}</th>
+                  <th className="px-5 py-3">{t.governance.colTarget}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#eef0f3]">
+              <tbody className="divide-y divide-line-subtle">
                 {logs.length === 0 ? (
                   <tr>
                     <td
                       colSpan={4}
-                      className="px-5 py-10 text-center text-xs text-[#6b7280]"
+                      className="px-5 py-10 text-center text-xs text-ink-faint"
                     >
-                      No audit events yet.
+                      {t.governance.emptyAudit}
                     </td>
                   </tr>
                 ) : (
                   logs.map((l) => (
-                    <tr key={l.id} className="hover:bg-[#fafbfc]">
-                      <td className="px-5 py-3 font-mono text-[11px] text-[#6b7280]">
-                        {new Date(l.createdAt).toLocaleString("vi-VN")}
+                    <tr key={l.id} className="hover:bg-surface-subtle">
+                      <td className="px-5 py-3 font-mono text-[11px] text-ink-faint">
+                        {new Date(l.createdAt).toLocaleString(intlLocale)}
                       </td>
-                      <td className="px-5 py-3 font-mono text-xs text-[#4a5056]">
+                      <td className="px-5 py-3 font-mono text-xs text-ink-muted">
                         {l.actorRole}
                       </td>
-                      <td className="px-5 py-3 font-mono text-xs font-medium text-[#14171a]">
+                      <td className="px-5 py-3 font-mono text-xs font-medium text-ink">
                         {l.action}
                       </td>
-                      <td className="px-5 py-3 font-mono text-[11px] text-[#6b7280]">
+                      <td className="px-5 py-3 font-mono text-[11px] text-ink-faint">
                         {l.targetType}:{l.targetId.slice(0, 12)}
                       </td>
                     </tr>

@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "eval": "tsx src/mastra/evals/run-eval.ts"
+    "eval": "tsx src/mastra/evals/run-eval.ts",
+    "test:models": "tsx src/mastra/models/routing.test.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.142",

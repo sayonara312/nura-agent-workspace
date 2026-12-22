@@ -1,17 +1,175 @@
 @import "tailwindcss";
 
+:root {
+  color-scheme: light;
+
+  --surface: #ffffff;
+  --surface-subtle: #fafbfc;
+  --surface-sidebar: #f5f6f8;
+  --surface-hover: #eceef2;
+  --surface-active: #e8eaee;
+  --surface-row-hover: #eef0f3;
+
+  --line: #e6e8ec;
+  --line-subtle: #eef0f3;
+  --line-strong: #d8dce2;
+  --switch-off: #d1d5db;
+
+  --ink: #14171a;
+  --ink-body: #1f2428;
+  --ink-secondary: #374151;
+  --ink-muted: #4a5056;
+  --ink-subtle: #5c636a;
+  --ink-faint: #6b7280;
+  --ink-placeholder: #8a9199;
+
+  --accent: #0f5c53;
+  --accent-hover: #0c4a43;
+  --accent-soft: #e6f2ef;
+  --accent-tint: #edf6f4;
+  --accent-border: #cde7e1;
+
+  --warn-soft: #fbf4e4;
+  --warn-text: #7a5c1d;
+
+  --danger-soft: #fdf4f4;
+  --danger-text: #8a2b2b;
+  --danger-hover: #9c2b2b;
+  --danger-border: #e7c4c4;
+
+  --info-soft: #f0f4ff;
+  --info-text: #2b4cb0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --surface: #111315;
+    --surface-subtle: #16191d;
+    --surface-sidebar: #0d0f12;
+    --surface-hover: #1f242a;
+    --surface-active: #252b33;
+    --surface-row-hover: #1c2026;
+
+    --line: #272c34;
+    --line-subtle: #1f242b;
+    --line-strong: #353c47;
+    --switch-off: #3f4754;
+
+    --ink: #eef1f4;
+    --ink-body: #dde2e8;
+    --ink-secondary: #c7ced8;
+    --ink-muted: #adb6c2;
+    --ink-subtle: #96a0ad;
+    --ink-faint: #848f9e;
+    --ink-placeholder: #6e7887;
+
+    --accent: #1d9a8b;
+    --accent-hover: #24b09f;
+    --accent-soft: #132c29;
+    --accent-tint: #102422;
+    --accent-border: #1e4b45;
+
+    --warn-soft: #2c2413;
+    --warn-text: #e2b857;
+
+    --danger-soft: #2d1618;
+    --danger-text: #f08a8a;
+    --danger-hover: #f7a6a6;
+    --danger-border: #5a272a;
+
+    --info-soft: #162238;
+    --info-text: #8bb0f8;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --surface: #111315;
+  --surface-subtle: #16191d;
+  --surface-sidebar: #0d0f12;
+  --surface-hover: #1f242a;
+  --surface-active: #252b33;
+  --surface-row-hover: #1c2026;
+
+  --line: #272c34;
+  --line-subtle: #1f242b;
+  --line-strong: #353c47;
+  --switch-off: #3f4754;
+
+  --ink: #eef1f4;
+  --ink-body: #dde2e8;
+  --ink-secondary: #c7ced8;
+  --ink-muted: #adb6c2;
+  --ink-subtle: #96a0ad;
+  --ink-faint: #848f9e;
+  --ink-placeholder: #6e7887;
+
+  --accent: #1d9a8b;
+  --accent-hover: #24b09f;
+  --accent-soft: #132c29;
+  --accent-tint: #102422;
+  --accent-border: #1e4b45;
+
+  --warn-soft: #2c2413;
+  --warn-text: #e2b857;
+
+  --danger-soft: #2d1618;
+  --danger-text: #f08a8a;
+  --danger-hover: #f7a6a6;
+  --danger-border: #5a272a;
+
+  --info-soft: #162238;
+  --info-text: #8bb0f8;
+}
+
 @theme inline {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
-}
 
-:root {
-  color-scheme: light;
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-surface-sidebar: var(--surface-sidebar);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-active: var(--surface-active);
+  --color-surface-row-hover: var(--surface-row-hover);
+
+  --color-line: var(--line);
+  --color-line-subtle: var(--line-subtle);
+  --color-line-strong: var(--line-strong);
+  --color-switch-off: var(--switch-off);
+
+  --color-ink: var(--ink);
+  --color-ink-body: var(--ink-body);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-subtle: var(--ink-subtle);
+  --color-ink-faint: var(--ink-faint);
+  --color-ink-placeholder: var(--ink-placeholder);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-tint: var(--accent-tint);
+  --color-accent-border: var(--accent-border);
+
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-text: var(--warn-text);
+
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-text: var(--danger-text);
+  --color-danger-hover: var(--danger-hover);
+  --color-danger-border: var(--danger-border);
+
+  --color-info-soft: var(--info-soft);
+  --color-info-text: var(--info-text);
 }
 
 body {
-  background-color: #ffffff;
-  color: #14171a;
+  background-color: var(--surface);
+  color: var(--ink);
 }
 
 @keyframes subtlePulse {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
+import { useI18n } from "@/i18n/context";
 
 type AgentProfile = {
   id: string;
@@ -29,6 +30,7 @@ type Skill = {
 };
 
 export default function AgentsPage() {
+  const { t, intlLocale } = useI18n();
   const [tab, setTab] = useState<"agents" | "skills">("agents");
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -156,35 +158,35 @@ export default function AgentsPage() {
     <WorkspaceShell>
       <div className="mx-auto max-w-5xl px-8 py-8">
         <div className="flex items-center justify-between">
-          <h1 className="text-xl font-semibold tracking-tight text-[#14171a]">
-            {tab === "agents" ? "Agents" : "Skills"}
+          <h1 className="text-xl font-semibold tracking-tight text-ink">
+            {tab === "agents" ? t.agents.titleAgents : t.agents.titleSkills}
           </h1>
           <button
             type="button"
             onClick={() => setShowAdd((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#0f5c53] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c4a43]"
+            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
           >
             <Plus className="h-3.5 w-3.5" />
-            {tab === "agents" ? "New Agent" : "New Skill"}
+            {tab === "agents" ? t.agents.newAgent : t.agents.newSkill}
           </button>
         </div>
 
-        <div className="mt-5 inline-flex rounded-md border border-[#e6e8ec] bg-white p-0.5">
-          {(["agents", "skills"] as const).map((t) => (
+        <div className="mt-5 inline-flex rounded-md border border-line bg-surface p-0.5">
+          {(["agents", "skills"] as const).map((tabKey) => (
             <button
-              key={t}
+              key={tabKey}
               type="button"
               onClick={() => {
-                setTab(t);
+                setTab(tabKey);
                 setShowAdd(false);
               }}
-              className={`rounded px-3 py-1 text-xs font-medium capitalize transition-colors ${
-                tab === t
-                  ? "bg-[#f5f6f8] text-[#14171a]"
-                  : "text-[#6b7280] hover:text-[#14171a]"
+              className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+                tab === tabKey
+                  ? "bg-surface-sidebar text-ink"
+                  : "text-ink-faint hover:text-ink"
               }`}
             >
-              {t}
+              {tabKey === "agents" ? t.agents.tabAgents : t.agents.tabSkills}
             </button>
           ))}
         </div>
@@ -192,20 +194,20 @@ export default function AgentsPage() {
         {showAdd && tab === "agents" && (
           <form
             onSubmit={handleCreateAgent}
-            className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-[#e6e8ec] bg-[#fafbfc] p-4 sm:grid-cols-3"
+            className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-line bg-surface-subtle p-4 sm:grid-cols-3"
           >
             <input
               value={agentName}
               onChange={(e) => setAgentName(e.target.value)}
-              placeholder="Agent name"
-              className="rounded-md border border-[#e6e8ec] bg-white px-3 py-2 text-xs focus:outline-none"
+              placeholder={t.agents.agentNamePlaceholder}
+              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none"
             />
             <select
               value={agentModelRole}
               onChange={(e) =>
                 setAgentModelRole(e.target.value as AgentProfile["modelRole"])
               }
-              className="rounded-md border border-[#e6e8ec] bg-white px-3 py-2 text-xs focus:outline-none"
+              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none"
             >
               <option value="orchestrator">orchestrator</option>
               <option value="researcher">researcher</option>
@@ -216,34 +218,34 @@ export default function AgentsPage() {
               type="number"
               value={agentBudget}
               onChange={(e) => setAgentBudget(Number(e.target.value))}
-              placeholder="Token budget"
-              className="rounded-md border border-[#e6e8ec] bg-white px-3 py-2 font-mono text-xs focus:outline-none"
+              placeholder={t.agents.tokenBudgetPlaceholder}
+              className="rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs focus:outline-none"
             />
             <input
               value={agentDesc}
               onChange={(e) => setAgentDesc(e.target.value)}
-              placeholder="Short description"
-              className="rounded-md border border-[#e6e8ec] bg-white px-3 py-2 text-xs focus:outline-none sm:col-span-2"
+              placeholder={t.agents.agentDescPlaceholder}
+              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-2"
             />
             <input
               value={agentServers}
               onChange={(e) => setAgentServers(e.target.value)}
-              placeholder="MCP servers (comma separated)"
-              className="rounded-md border border-[#e6e8ec] bg-white px-3 py-2 font-mono text-xs focus:outline-none"
+              placeholder={t.agents.mcpServersPlaceholder}
+              className="rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs focus:outline-none"
             />
             <textarea
               rows={2}
               value={agentPrompt}
               onChange={(e) => setAgentPrompt(e.target.value)}
-              placeholder="Role prompt / instructions…"
-              className="resize-none rounded-md border border-[#e6e8ec] bg-white px-3 py-2 text-xs focus:outline-none sm:col-span-3"
+              placeholder={t.agents.rolePromptPlaceholder}
+              className="resize-none rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-3"
             />
             <div className="sm:col-span-3 flex justify-end">
               <button
                 type="submit"
-                className="rounded-md bg-[#0f5c53] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c4a43]"
+                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
               >
-                Create Agent
+                {t.agents.createAgent}
               </button>
             </div>
           </form>
@@ -252,72 +254,72 @@ export default function AgentsPage() {
         {showAdd && tab === "skills" && (
           <form
             onSubmit={handleCreateSkill}
-            className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-[#e6e8ec] bg-[#fafbfc] p-4 sm:grid-cols-2"
+            className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-line bg-surface-subtle p-4 sm:grid-cols-2"
           >
             <input
               value={skillName}
               onChange={(e) => setSkillName(e.target.value)}
-              placeholder="Skill name"
-              className="rounded-md border border-[#e6e8ec] bg-white px-3 py-2 text-xs focus:outline-none"
+              placeholder={t.agents.skillNamePlaceholder}
+              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none"
             />
             <input
               value={skillTags}
               onChange={(e) => setSkillTags(e.target.value)}
-              placeholder="Trigger tags (comma separated)"
-              className="rounded-md border border-[#e6e8ec] bg-white px-3 py-2 font-mono text-xs focus:outline-none"
+              placeholder={t.agents.skillTagsPlaceholder}
+              className="rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs focus:outline-none"
             />
             <input
               value={skillDesc}
               onChange={(e) => setSkillDesc(e.target.value)}
-              placeholder="1-line description (shown in router catalog)"
-              className="rounded-md border border-[#e6e8ec] bg-white px-3 py-2 text-xs focus:outline-none sm:col-span-2"
+              placeholder={t.agents.skillDescPlaceholder}
+              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-2"
             />
             <textarea
               rows={3}
               value={skillBody}
               onChange={(e) => setSkillBody(e.target.value)}
-              placeholder="Full SKILL.md instructions (loaded on demand)…"
-              className="resize-none rounded-md border border-[#e6e8ec] bg-white px-3 py-2 text-xs focus:outline-none sm:col-span-2"
+              placeholder={t.agents.skillBodyPlaceholder}
+              className="resize-none rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-2"
             />
             <div className="sm:col-span-2 flex justify-end">
               <button
                 type="submit"
-                className="rounded-md bg-[#0f5c53] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#0c4a43]"
+                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
               >
-                Create Skill
+                {t.agents.createSkill}
               </button>
             </div>
           </form>
         )}
 
-        <div className="mt-4 overflow-hidden rounded-lg border border-[#e6e8ec] bg-white">
+        <div className="mt-4 overflow-hidden rounded-lg border border-line bg-surface">
           {tab === "agents" ? (
             <table className="w-full text-left text-sm">
               <thead>
-                <tr className="border-b border-[#e6e8ec] text-[11px] font-medium uppercase tracking-wider text-[#6b7280]">
-                  <th className="px-5 py-3">Agent</th>
-                  <th className="px-5 py-3">Role</th>
-                  <th className="px-5 py-3">Budget</th>
-                  <th className="px-5 py-3">Prompt</th>
-                  <th className="px-5 py-3 text-right">Enabled</th>
+                <tr className="border-b border-line text-[11px] font-medium uppercase tracking-wider text-ink-faint">
+                  <th className="px-5 py-3">{t.agents.colAgent}</th>
+                  <th className="px-5 py-3">{t.agents.colRole}</th>
+                  <th className="px-5 py-3">{t.agents.colBudget}</th>
+                  <th className="px-5 py-3">{t.agents.colPrompt}</th>
+                  <th className="px-5 py-3 text-right">{t.common.enabled}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#eef0f3]">
+              <tbody className="divide-y divide-line-subtle">
                 {agents.map((a) => (
-                  <tr key={a.id} className="hover:bg-[#fafbfc]">
+                  <tr key={a.id} className="hover:bg-surface-subtle">
                     <td className="px-5 py-3.5">
-                      <div className="font-medium text-[#14171a]">{a.name}</div>
-                      <div className="font-mono text-[11px] text-[#6b7280]">
+                      <div className="font-medium text-ink">{a.name}</div>
+                      <div className="font-mono text-[11px] text-ink-faint">
                         {a.id}
                       </div>
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-[#4a5056]">
+                    <td className="px-5 py-3.5 font-mono text-xs text-ink-muted">
                       {a.modelRole}
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-[#4a5056]">
-                      {a.tokenBudget.toLocaleString()} tok
+                    <td className="px-5 py-3.5 font-mono text-xs text-ink-muted">
+                      {a.tokenBudget.toLocaleString(intlLocale)} tok
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-[#6b7280]">
+                    <td className="px-5 py-3.5 font-mono text-xs text-ink-faint">
                       v{a.promptVersion}
                     </td>
                     <td className="px-5 py-3.5">
@@ -328,7 +330,7 @@ export default function AgentsPage() {
                           aria-checked={a.enabled}
                           onClick={() => toggleAgent(a)}
                           className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                            a.enabled ? "bg-[#0f5c53]" : "bg-[#d1d5db]"
+                            a.enabled ? "bg-accent" : "bg-switch-off"
                           }`}
                         >
                           <span
@@ -341,8 +343,8 @@ export default function AgentsPage() {
                           <button
                             type="button"
                             onClick={() => removeAgent(a.id)}
-                            className="rounded p-1 text-[#8a9199] hover:text-[#9c2b2b]"
-                            title="Delete agent"
+                            className="rounded p-1 text-ink-placeholder hover:text-danger-hover"
+                            title={t.agents.deleteAgent}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -356,19 +358,19 @@ export default function AgentsPage() {
           ) : (
             <table className="w-full text-left text-sm">
               <thead>
-                <tr className="border-b border-[#e6e8ec] text-[11px] font-medium uppercase tracking-wider text-[#6b7280]">
-                  <th className="px-5 py-3">Skill</th>
-                  <th className="px-5 py-3">Tags</th>
-                  <th className="px-5 py-3">Version</th>
-                  <th className="px-5 py-3 text-right">Enabled</th>
+                <tr className="border-b border-line text-[11px] font-medium uppercase tracking-wider text-ink-faint">
+                  <th className="px-5 py-3">{t.agents.colSkill}</th>
+                  <th className="px-5 py-3">{t.agents.colTags}</th>
+                  <th className="px-5 py-3">{t.agents.colVersion}</th>
+                  <th className="px-5 py-3 text-right">{t.common.enabled}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#eef0f3]">
+              <tbody className="divide-y divide-line-subtle">
                 {skills.map((s) => (
-                  <tr key={s.id} className="hover:bg-[#fafbfc]">
+                  <tr key={s.id} className="hover:bg-surface-subtle">
                     <td className="px-5 py-3.5">
-                      <div className="font-medium text-[#14171a]">{s.name}</div>
-                      <div className="max-w-md truncate text-xs text-[#6b7280]">
+                      <div className="font-medium text-ink">{s.name}</div>
+                      <div className="max-w-md truncate text-xs text-ink-faint">
                         {s.description}
                       </div>
                     </td>
@@ -377,14 +379,14 @@ export default function AgentsPage() {
                         {s.tags.slice(0, 3).map((tag) => (
                           <span
                             key={tag}
-                            className="rounded bg-[#f5f6f8] px-1.5 py-0.5 font-mono text-[10px] text-[#4a5056]"
+                            className="rounded bg-surface-sidebar px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
                           >
                             {tag}
                           </span>
                         ))}
                       </div>
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-[#6b7280]">
+                    <td className="px-5 py-3.5 font-mono text-xs text-ink-faint">
                       v{s.version}
                     </td>
                     <td className="px-5 py-3.5">
@@ -395,7 +397,7 @@ export default function AgentsPage() {
                           aria-checked={s.enabled}
                           onClick={() => toggleSkill(s)}
                           className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                            s.enabled ? "bg-[#0f5c53]" : "bg-[#d1d5db]"
+                            s.enabled ? "bg-accent" : "bg-switch-off"
                           }`}
                         >
                           <span
@@ -407,8 +409,8 @@ export default function AgentsPage() {
                         <button
                           type="button"
                           onClick={() => removeSkill(s.id)}
-                          className="rounded p-1 text-[#8a9199] hover:text-[#9c2b2b]"
-                          title="Delete skill"
+                          className="rounded p-1 text-ink-placeholder hover:text-danger-hover"
+                          title={t.agents.deleteSkill}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

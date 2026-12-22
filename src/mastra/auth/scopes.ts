@@ -5,6 +5,7 @@ export interface RolePolicy {
   allowedMcpServers: string[];
   canManageMcp: boolean;
   canApproveLessons: boolean;
+  canManageModels: boolean;
 }
 
 /**
@@ -18,12 +19,14 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     allowedMcpServers: [],
     canManageMcp: false,
     canApproveLessons: false,
+    canManageModels: false,
   },
   product: {
     role: "product",
     allowedMcpServers: ["mattermost_local_1", "gitlab_local_1"],
     canManageMcp: false,
     canApproveLessons: false,
+    canManageModels: false,
   },
   infra: {
     role: "infra",
@@ -35,12 +38,14 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     ],
     canManageMcp: true,
     canApproveLessons: true,
+    canManageModels: false,
   },
   admin: {
     role: "admin",
     allowedMcpServers: ["*"],
     canManageMcp: true,
     canApproveLessons: true,
+    canManageModels: true,
   },
 };
 
