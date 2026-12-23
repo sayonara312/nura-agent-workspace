@@ -130,6 +130,16 @@ export async function cancelResearchRun(runId: string): Promise<boolean> {
   return true;
 }
 
+export async function isRunCancelled(runId: string): Promise<boolean> {
+  await ensureDbInitialized();
+  const [row] = await db
+    .select({ status: researchRuns.status })
+    .from(researchRuns)
+    .where(eq(researchRuns.id, runId))
+    .limit(1);
+  return row?.status === "cancelled";
+}
+
 export async function recordUsage(input: {
   runId: string;
   agentRole: string;

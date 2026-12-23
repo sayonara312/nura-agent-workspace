@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { appendAuditLog, cancelResearchRun } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
+import { abortLocalRun } from "@/worker/run-abort-registry";
 
 export async function POST(
   request: NextRequest,
@@ -23,6 +24,8 @@ export async function POST(
       { status: 409 },
     );
   }
+
+  abortLocalRun(id);
 
   await appendAuditLog({
     actorRole: auth.role,

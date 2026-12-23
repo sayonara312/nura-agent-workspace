@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Cron } from "croner";
-import { and, asc, desc, eq, lte } from "drizzle-orm";
+import { and, asc, desc, eq, lte, ne } from "drizzle-orm";
 import type { AgentRole } from "@/mastra/auth/scopes";
 import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
 import type {
@@ -107,7 +107,7 @@ export async function updateRunCheckpoint(
         : {}),
       updatedAt: now,
     })
-    .where(eq(researchRuns.id, runId));
+    .where(and(eq(researchRuns.id, runId), ne(researchRuns.status, "cancelled")));
 }
 
 export async function logResearchStep(input: {
@@ -364,6 +364,7 @@ export async function createSchedule(input: {
   cronExpression: string;
   timeZone?: string;
   role?: AgentRole;
+  createdByRole?: AgentRole;
   maxSubAgents?: number;
   enabled?: boolean;
 }): Promise<ResearchScheduleRow> {
@@ -371,6 +372,7 @@ export async function createSchedule(input: {
   const now = new Date();
   const timeZone = input.timeZone?.trim() || "Asia/Ho_Chi_Minh";
   const nextRunAt = computeNextRunIso(input.cronExpression, timeZone, now);
+  const role = input.role ?? "viewer";
 
   const row: ResearchScheduleRow = {
     id: crypto.randomUUID(),
@@ -378,7 +380,8 @@ export async function createSchedule(input: {
     query: input.query.trim(),
     cronExpression: input.cronExpression.trim(),
     timeZone,
-    role: input.role ?? "viewer",
+    role,
+    createdByRole: input.createdByRole ?? role,
     maxSubAgents: input.maxSubAgents ?? 3,
     enabled: input.enabled ?? true,
     lastRunAt: null,

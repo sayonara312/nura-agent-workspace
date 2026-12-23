@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>nura-agent-workspace — Workflow &amp; Strict OWASP / NIST Audit</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f5f9;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --border: #d8e0ec;
+      --border-soft: #e6ecf5;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-soft: #64748b;
+      --primary: #3b4fe4;
+      --primary-soft: rgba(59, 79, 228, 0.11);
+      --primary-text: #ffffff;
+      --link: #2563eb;
+
+      --l1: #2563eb;
+      --l2: #dc2626;
+      --l3: #7c3aed;
+      --l4: #0891b2;
+      --l5: #d97706;
+      --l6: #0d9488;
+
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.12);
+      --warn: #b45309;
+      --warn-soft: rgba(217, 119, 6, 0.13);
+      --gap: #b91c1c;
+      --gap-soft: rgba(220, 38, 38, 0.11);
+      --bound: #4338ca;
+      --bound-soft: rgba(67, 56, 202, 0.11);
+
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+      --dot-grid: rgba(100, 116, 139, 0.18);
+      --radius: 14px;
+      --radius-sm: 10px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #0b1120;
+        --surface: #111b2e;
+        --surface-subtle: #162238;
+        --border: #2a3a54;
+        --border-soft: #1f2d45;
+        --text: #f1f5f9;
+        --text-muted: #94a3b8;
+        --text-soft: #7586a0;
+        --primary: #818cf8;
+        --primary-soft: rgba(129, 140, 248, 0.16);
+        --primary-text: #0b1120;
+        --link: #60a5fa;
+        --l1: #60a5fa;
+        --l2: #f87171;
+        --l3: #a78bfa;
+        --l4: #22d3ee;
+        --l5: #fbbf24;
+        --l6: #2dd4bf;
+        --ok: #34d399;
+        --ok-soft: rgba(52, 211, 153, 0.14);
+        --warn: #fbbf24;
+        --warn-soft: rgba(251, 191, 36, 0.14);
+        --gap: #f87171;
+        --gap-soft: rgba(248, 113, 113, 0.14);
+        --bound: #a5b4fc;
+        --bound-soft: rgba(165, 180, 252, 0.15);
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+        --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+        --dot-grid: rgba(148, 163, 184, 0.14);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0b1120;
+      --surface: #111b2e;
+      --surface-subtle: #162238;
+      --border: #2a3a54;
+      --border-soft: #1f2d45;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-soft: #7586a0;
+      --primary: #818cf8;
+      --primary-soft: rgba(129, 140, 248, 0.16);
+      --primary-text: #0b1120;
+      --link: #60a5fa;
+      --l1: #60a5fa;
+      --l2: #f87171;
+      --l3: #a78bfa;
+      --l4: #22d3ee;
+      --l5: #fbbf24;
+      --l6: #2dd4bf;
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      --gap: #f87171;
+      --gap-soft: rgba(248, 113, 113, 0.14);
+      --bound: #a5b4fc;
+      --bound-soft: rgba(165, 180, 252, 0.15);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+      --dot-grid: rgba(148, 163, 184, 0.14);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+    .container {
+      max-width: 1520px;
+      margin: 0 auto;
+      padding-block: 16px 32px;
+      padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px));
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--text-muted); }
+    .hidden { display: none !important; }
+    .nice-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    .nice-scroll::-webkit-scrollbar-track { background: transparent; }
+    .nice-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-soft) 35%, transparent); border-radius: 999px; }
+
+    .header {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .header-top { display: flex; flex-direction: column; gap: 12px; }
+    @media (min-width: 1024px) {
+      .header-top { flex-direction: row; align-items: flex-start; justify-content: space-between; gap: 20px; }
+    }
+    .title-wrap { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    h1 { margin: 0; font-size: 1.25rem; line-height: 1.25; letter-spacing: -0.02em; }
+    .subtitle { margin: 0; font-size: 0.85rem; color: var(--text-muted); max-width: 80ch; }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 0.72rem; font-weight: 600;
+      padding: 3px 9px; border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle); color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .pill.ok { color: var(--ok); background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+    .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+    .pill.gap { color: var(--gap); background: var(--gap-soft); border-color: color-mix(in srgb, var(--gap) 35%, transparent); }
+    .pill.bound { color: var(--bound); background: var(--bound-soft); border-color: color-mix(in srgb, var(--bound) 35%, transparent); }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; flex-shrink: 0; }
+    @media (min-width: 680px) { .kpi-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+    .kpi { background: var(--surface-subtle); border: 1px solid var(--border-soft); border-radius: var(--radius-sm); padding: 9px 12px; min-width: 0; }
+    .kpi-val { font-size: 1.12rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    .kpi-lbl { font-size: 0.71rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .toolbar { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .toolbar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .search-box { position: relative; flex: 1 1 220px; min-width: 0; }
+    .search-box svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-soft); pointer-events: none; }
+    .search-input {
+      width: 100%; height: 36px; padding: 0 12px 0 34px; font-size: 0.84rem;
+      color: var(--text); background: var(--surface-subtle);
+      border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
+    }
+    .search-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+
+    .seg { display: inline-flex; flex-wrap: wrap; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; gap: 2px; flex-shrink: 0; }
+    .seg button { border: 0; background: transparent; color: var(--text-muted); font-size: 0.76rem; font-weight: 600; padding: 6px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+    .seg button.active { background: var(--primary); color: var(--primary-text); }
+    .seg button:not(.active):hover { color: var(--text); }
+
+    .chips { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid var(--border-soft); background: var(--surface-subtle); color: var(--text-muted);
+      font-size: 0.74rem; font-weight: 600; padding: 5px 10px; border-radius: 999px;
+      cursor: pointer; white-space: nowrap; flex-shrink: 0;
+    }
+    .chip.active { color: var(--text); border-color: var(--chip-color, var(--primary)); background: color-mix(in srgb, var(--chip-color, var(--primary)) 14%, var(--surface)); }
+    .dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
+
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+    @media (min-width: 1080px) { .workspace { grid-template-columns: minmax(0, 1fr) 360px; } }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; min-width: 0; box-shadow: var(--shadow-sm); }
+    .panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; background: var(--surface-subtle); border-bottom: 1px solid var(--border-soft); font-size: 0.78rem; color: var(--text-muted); }
+
+    .flow-viewport { padding: 18px 16px; overflow-x: auto; background-image: radial-gradient(var(--dot-grid) 1px, transparent 1px); background-size: 20px 20px; }
+    .flow-grid { position: relative; display: grid; grid-template-columns: repeat(5, minmax(210px, 1fr)); gap: 22px; min-width: 1100px; align-items: start; }
+    .flow-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+    .lane { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .lane-title { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding: 4px 8px; border-radius: 6px; background: var(--surface-subtle); border: 1px solid var(--border-soft); text-align: center; }
+
+    .node-card {
+      width: 100%; text-align: left; background: var(--surface); color: var(--text);
+      border: 1px solid var(--border); border-left: 4px solid var(--node-color, var(--primary));
+      border-radius: 11px; padding: 10px 11px; cursor: pointer;
+      display: flex; flex-direction: column; gap: 5px; box-shadow: var(--shadow-sm);
+    }
+    .node-card:hover { border-color: var(--node-color, var(--primary)); box-shadow: var(--shadow-md); }
+    .node-card.selected { border-color: var(--node-color, var(--primary)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--node-color, var(--primary)) 32%, transparent); background: color-mix(in srgb, var(--node-color, var(--primary)) 7%, var(--surface)); }
+    .node-card.dimmed { opacity: 0.28; }
+    .node-title { font-size: 0.82rem; font-weight: 700; line-height: 1.25; }
+    .node-sub { font-size: 0.72rem; color: var(--text-muted); line-height: 1.35; }
+    .node-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
+    .tag { font-family: var(--mono); font-size: 0.65rem; font-weight: 600; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--border-soft); background: var(--surface-subtle); color: var(--text-muted); white-space: nowrap; }
+    .tag.ok { color: var(--ok); background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+    .tag.warn { color: var(--warn); background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+    .tag.gap { color: var(--gap); background: var(--gap-soft); border-color: color-mix(in srgb, var(--gap) 30%, transparent); }
+    .tag.bound { color: var(--bound); background: var(--bound-soft); border-color: color-mix(in srgb, var(--bound) 30%, transparent); }
+
+    .inspector { position: static; }
+    @media (min-width: 1080px) { .inspector { position: sticky; top: 16px; } }
+    .inspector-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; max-height: 76vh; overflow-y: auto; }
+    .insp-title { margin: 0; font-size: 1rem; line-height: 1.3; }
+    .insp-desc { margin: 0; font-size: 0.83rem; color: var(--text); line-height: 1.5; }
+    .box { background: var(--surface-subtle); border: 1px solid var(--border-soft); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+    .box-lbl { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-soft); }
+    .box-code { font-family: var(--mono); font-size: 0.74rem; color: var(--link); word-break: break-word; }
+    .insp-list { margin: 0; padding-left: 16px; font-size: 0.78rem; color: var(--text-muted); display: flex; flex-direction: column; gap: 4px; }
+
+    .section-wrap { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+    .compare-banner {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;
+      padding: 12px; border-radius: 12px;
+      background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+    }
+    .compare-banner strong { display: block; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--warn); }
+    .compare-val { font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+    .card-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    @media (min-width: 760px) { .card-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+    .audit-card {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent, var(--primary));
+      border-radius: 12px; padding: 12px 14px;
+      background: var(--surface);
+      display: flex; flex-direction: column; gap: 7px;
+      cursor: pointer; min-width: 0;
+    }
+    .audit-card:hover { border-color: var(--accent, var(--primary)); box-shadow: var(--shadow-md); }
+    .audit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+    .audit-title { font-size: 0.88rem; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+    .audit-body { font-size: 0.78rem; color: var(--text-muted); margin: 0; }
+    .audit-code { font-family: var(--mono); font-size: 0.71rem; color: var(--link); word-break: break-word; }
+
+    .meter { display: inline-flex; gap: 3px; }
+    .meter-seg { width: 18px; height: 7px; border-radius: 3px; background: var(--border-soft); }
+    .meter-seg.on { background: var(--accent, var(--primary)); }
+
+    .owasp-table-wrap { overflow-x: auto; }
+    table.owasp-tbl { width: 100%; border-collapse: collapse; font-size: 0.78rem; min-width: 720px; }
+    table.owasp-tbl th, table.owasp-tbl td { padding: 9px 10px; border-bottom: 1px solid var(--border-soft); text-align: left; vertical-align: top; }
+    table.owasp-tbl th { background: var(--surface-subtle); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-soft); }
+    table.owasp-tbl tr { cursor: pointer; }
+    table.owasp-tbl tbody tr:hover { background: var(--surface-subtle); }
+
+    .footer { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.74rem; color: var(--text-muted); }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="header-top">
+        <div class="title-wrap">
+          <div class="title-row">
+            <h1>nura-agent-workspace — Workflow &amp; Strict Audit</h1>
+            <span class="pill warn">OWASP + NIST AI RMF</span>
+            <span class="pill">Standalone · 0 CDN</span>
+          </div>
+          <p class="subtitle">
+            Đối chiếu song song điểm cũ (nội bộ tự chế <span class="mono">L3.2 / 4</span>) với điểm kiểm toán gắt theo chuẩn <strong>OWASP LLM Top 10</strong>, <strong>OWASP Agentic ASI01–ASI10</strong> và <strong>NIST AI RMF (0–4)</strong>. Áp dụng luật trần cứng: <em>thiếu test pass thật phiên này hoặc phụ thuộc hạ tầng ngoài repo ⇒ tối đa Level 2 (Defined)</em>.
+          </p>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi-val" style="color: var(--text-soft); text-decoration: line-through;">L3.2/4</div>
+            <div class="kpi-lbl">Điểm cũ (nội bộ)</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-val" style="color: var(--warn);">L2.0/4</div>
+            <div class="kpi-lbl">NIST AI RMF (gắt)</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-val" style="color: var(--ok);" id="kpiMit">0</div>
+            <div class="kpi-lbl">OWASP Mitigated</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-val" style="color: var(--warn);" id="kpiPart">0</div>
+            <div class="kpi-lbl">OWASP Partial</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-val" style="color: var(--gap);" id="kpiGap">0</div>
+            <div class="kpi-lbl">Gap / Infra</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <section class="toolbar" aria-label="Điều khiển">
+      <div class="toolbar-row">
+        <div class="search-box">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="searchInput" class="search-input" type="search" placeholder="Tìm ASI01, LLM06, sandbox, schedules, budget, mcp..." />
+        </div>
+
+        <div class="seg" role="tablist" aria-label="Chế độ xem">
+          <button id="btnNist" type="button" class="active" role="tab">NIST (Cũ vs Mới)</button>
+          <button id="btnOwasp" type="button" role="tab">OWASP 20 Mục</button>
+          <button id="btnFlow" type="button" role="tab">Workflow (19 nút)</button>
+        </div>
+
+        <div class="seg" role="group" aria-label="Theme">
+          <button type="button" data-theme-btn="system" class="active">System</button>
+          <button type="button" data-theme-btn="light">Light</button>
+          <button type="button" data-theme-btn="dark">Dark</button>
+        </div>
+      </div>
+      <div id="filterChips" class="chips"></div>
+    </section>
+
+    <div class="workspace">
+      <main class="panel">
+        <div class="panel-head">
+          <span id="statusText">So sánh điểm nội bộ cũ và điểm chuẩn NIST AI RMF</span>
+          <span id="matchText" class="mono"></span>
+        </div>
+
+        <!-- View 1: NIST AI RMF vs Old Internal -->
+        <div id="nistView" class="section-wrap">
+          <div class="compare-banner">
+            <div>
+              <strong>Thang cũ (tự chế · nội bộ)</strong>
+              <div class="compare-val">L3.2 / 4.0</div>
+              <div class="muted" style="font-size:0.74rem;">Không bám chuẩn ngoài; cộng điểm dựa trên thiết kế có sẵn trong repo.</div>
+            </div>
+            <div>
+              <strong>Thang mới (NIST AI RMF 0–4 · gắt)</strong>
+              <div class="compare-val">L2.0 / 4.0 (Trần Level 2)</div>
+              <div class="muted" style="font-size:0.74rem;">Đã vượt rào test/eval phiên này (<span class="mono">1.210/1.210</span> fuzz, <span class="mono">62/62</span> eval, <span class="mono">13/13</span> models, <span class="mono">15/15</span> contract suites · <span class="mono">142</span> checks, <span class="mono">npm audit</span> 0 high+, CycloneDX SBOM 169 components). Vẫn trần L2 do model-weight provenance và hạ tầng ngoài repo.</div>
+            </div>
+            <div>
+              <strong>Để mở khóa Level 3 (Managed)</strong>
+              <div style="font-size:0.78rem;color:var(--text);margin-top:4px;">1) Provenance / chữ ký cho model weights &amp; MCP server (<span class="mono">LLM03</span>/<span class="mono">ASI04</span>). 2) Triển khai reverse proxy thực tế strip <span class="mono">x-nura-role</span> kèm <span class="mono">NURA_AUTH_PROXY_SECRET</span>. 3) Verifier ngữ nghĩa &amp; OS/MicroVM sandbox.</div>
+            </div>
+          </div>
+          <div id="nistGrid" class="card-grid two"></div>
+          <div style="font-size:0.75rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;letter-spacing:0.05em;margin-top:4px;">So chiếu điểm nội bộ cũ theo 6 lớp ARCHITECTURE.md</div>
+          <div id="oldLayersGrid" class="card-grid two"></div>
+        </div>
+
+        <!-- View 2: OWASP 20 Items -->
+        <div id="owaspView" class="section-wrap hidden">
+          <div class="owasp-table-wrap nice-scroll">
+            <table class="owasp-tbl">
+              <thead>
+                <tr>
+                  <th>Mã</th>
+                  <th>Rủi ro (OWASP)</th>
+                  <th>Trạng thái</th>
+                  <th>Bằng chứng file:line</th>
+                  <th>Lý do hạ điểm / Còn thiếu</th>
+                </tr>
+              </thead>
+              <tbody id="owaspBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- View 3: Workflow -->
+        <div id="flowView" class="flow-viewport nice-scroll hidden">
+          <div id="flowGrid" class="flow-grid">
+            <svg id="flowSvg" class="flow-svg" aria-hidden="true"></svg>
+          </div>
+        </div>
+      </main>
+
+      <aside class="panel inspector" aria-label="Chi tiết bằng chứng">
+        <div class="panel-head">
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <span id="inspDot" class="dot" style="background:var(--primary);"></span>
+            <strong style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.05em;">Bằng chứng &amp; Lý do</strong>
+          </span>
+        </div>
+        <div id="inspBody" class="inspector-body nice-scroll"></div>
+      </aside>
+    </div>
+
+    <footer class="footer">
+      <div class="legend">
+        <span><span class="tag ok">Mitigated</span> Code + test pass phiên này</span>
+        <span><span class="tag warn">Partial</span> Có code nhưng thiếu test re-run / hở 1 phần</span>
+        <span><span class="tag gap">Gap</span> Thiếu code kiểm soát</span>
+        <span><span class="tag bound">Out-of-scope/Infra</span> Phụ thuộc hạ tầng ngoài repo</span>
+      </div>
+      <div class="mono">Chuẩn: OWASP LLM Top 10 · OWASP Agentic ASI01–ASI10 · NIST AI RMF (0–4)</div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // NIST AI RMF (0-4 Scale) — STRICT CAP APPLIED
+      // Rule: Missing re-run test OR external infra boundary => cap at Level 2
+      // =====================================================================
+      const NIST = [
+        {
+          id: 'nist_govern', fn: 'Govern (Quản trị)', oldRef: 'L2 Control L3.5/4', level: 2, score: '2 / 4 (Capped)',
+          color: 'var(--l2)',
+          summary: 'Có ma trận RBAC thực thi được (scopes.ts), audit bất biến, HITL approval, created_by_role cho cron, budget cap fail-closed, và fail-closed viewer khi thiếu NURA_AUTH_PROXY_SECRET ở production kèm cảnh báo /api/readiness.',
+          evidence: 'src/mastra/auth/scopes.ts · src/mastra/governance/readiness.ts · src/app/api/schedules/route.ts:17-78 · test:rbac 7/7 · test:l4 6/6 · eval 14/14 rbac · test:invariants 307/307 rbac-matrix',
+          capReason: 'Hạ trần Level 2: Code đã fail-closed khi NODE_ENV=production thiếu NURA_AUTH_PROXY_SECRET và cảnh báo trên /api/readiness, nhưng reverse proxy thực tế strip x-nura-role và audit độc lập cấp tổ chức vẫn nằm ngoài repo.',
+        },
+        {
+          id: 'nist_map', fn: 'Map (Định danh rủi ro)', oldRef: 'L4/L6 trung bình L2.75/4', level: 2, score: '2 / 4',
+          color: 'var(--l4)',
+          summary: 'Kiến trúc 6 lớp ghi rõ trong ARCHITECTURE.md; 16 bảng SQLite khớp 3 chiều; MCP phân loại risk read/write/delete; CI sinh CycloneDX SBOM.',
+          evidence: 'docs/ARCHITECTURE.md · src/mastra/mcp/registry.ts · src/mastra/mcp/control-access.ts · .github/workflows/ci.yml (npm audit + CycloneDX 1.5 SBOM · 169 components) · test:schema 20/20 · test:mcp 7/7',
+          capReason: 'Giữ Level 2: CI (.github/workflows/ci.yml) đã chạy npm ci + npm audit --omit=dev --audit-level=high và upload artifact CycloneDX SBOM (90 ngày), nhưng vẫn thiếu provenance/chữ ký cho model weights & MCP server ngoài repo (LLM03/ASI04).',
+        },
+        {
+          id: 'nist_measure', fn: 'Measure (Đo lường)', oldRef: 'L5 Model L3.0/4', level: 2, score: '2 / 4 (Capped)',
+          color: 'var(--l5)',
+          summary: 'Tất cả bộ đo tự động đã PASS thật phiên này: 1.210/1.210 fuzz case, 62/62 golden eval, 13/13 model routing, 16/16 contract suites (148 checks), lint 0 errors/0 warnings, build PASS.',
+          evidence: 'test:invariants 1210/1210 · test:models 13/13 · eval 62/62 · test:contracts 16/16 (148 checks) · test:prompt-leak 5/5 · test:mcp 7/7 · test:rbac 7/7 · test:cancel 4/4 · SBOM CycloneDX 1.5 (169 components)',
+          capReason: 'Hạ trần Level 2 (đã gỡ blocker chưa re-run): semantic entailment (claim ↔ snippet) chưa có verifier tự động ngoài repo.',
+        },
+        {
+          id: 'nist_manage', fn: 'Manage (Kiểm soát & Ứng phó)', oldRef: 'L3/L6 trung bình L2.75/4', level: 2, score: '2 / 4 (Capped)',
+          color: 'var(--l3)',
+          summary: 'Có budget cap fail-closed, circuit breaker bền vững, ChannelSupervisor cô lập lỗi, Phase 1 intent gate, LIVE_KEYS_MISSING và kill-switch ASI10 (AbortController + guard checkpoint cancelled).',
+          evidence: 'src/mastra/governance/budget.ts · src/worker/run-abort-registry.ts · src/mastra/channels/supervisor.ts:28-160 · test:cancel 4/4 · test:boundary 31/31 · test:models 13/13 · test:queue 8/8',
+          capReason: 'Hạ trần Level 2: Đã vá ASI10 (test:cancel 4/4 pass), nhưng vẫn thiếu OS/MicroVM sandbox & egress allowlist ngoài repo cho process MCP STDIO.',
+        },
+      ];
+
+      const OLD_LAYERS = [
+        { id: 'old_l1', name: 'L1 · Interface (cũ)', score: 'L3.0/4', color: 'var(--l1)', note: 'Web Chat, Channels, Schedules CRUD có validation Zod; thiếu ECharts/HTML archive và E2E Playwright.' },
+        { id: 'old_l2', name: 'L2 · Control & Safety (cũ)', score: 'L3.5/4', color: 'var(--l2)', note: 'RBAC, budget fail-closed, HITL, redaction. Bị hạ trần theo NIST vì phụ thuộc proxy strip header.' },
+        { id: 'old_l3', name: 'L3 · Orchestration (cũ)', score: 'L3.0/4', color: 'var(--l3)', note: 'Intent router Web + Channels (Phase 1), Cron minRole (Phase 2). Thiếu silent/LLM cho chat nhóm.' },
+        { id: 'old_l4', name: 'L4 · Context & Memory (cũ)', score: 'L3.0/4', color: 'var(--l4)', note: '16 bảng SQLite 3-way parity, skills progressive disclosure; thiếu đánh giá RAG vector dài hạn.' },
+        { id: 'old_l5', name: 'L5 · Model Layer (cũ)', score: 'L3.0/4', color: 'var(--l5)', note: '3-tier routing, circuit breakers bền vững; đã re-run pass test:models 13/13 & eval 62/62 phiên này.' },
+        { id: 'old_l6', name: 'L6 · Tool & Sandbox (cũ)', score: 'L2.5/4', color: 'var(--l6)', note: 'MCP client an toàn; chưa có /mcp outbound và thiếu OS sandbox.' },
+      ];
+
+      // =====================================================================
+      // OWASP LLM01-LLM10 + OWASP Agentic ASI01-ASI10 (20 Items)
+      // =====================================================================
+      const OWASP = [
+        // LLM Top 10
+        {
+          id: 'LLM01', group: 'LLM', title: 'Prompt Injection', status: 'warn', label: 'Partial',
+          evidence: 'src/mastra/channels/dispatcher.ts:216 · src/mastra/tools/web-search.ts:29-33 · eval 12/12 prompt-injection',
+          reason: 'Mọi input kênh bot và web snippet đều qua sanitizeUntrustedContent() và đã pass 12/12 golden case. Chưa có đánh giá red-team / indirect injection live trên web/MCP.',
+        },
+        {
+          id: 'LLM02', group: 'LLM', title: 'Sensitive Information Disclosure', status: 'ok', label: 'Mitigated',
+          evidence: 'src/mastra/mcp/registry.ts:10-20 · test:l4 6/6 · test:control-plane 20/20',
+          reason: 'Audit, approval và probe đều qua redactSecrets() và kiểm chứng bằng sentinel token test trong test:l4 và control-plane.',
+        },
+        {
+          id: 'LLM03', group: 'LLM', title: 'Supply Chain Vulnerabilities', status: 'warn', label: 'Partial',
+          evidence: 'package-lock.json · .github/workflows/ci.yml (npm ci + npm audit --omit=dev --audit-level=high + npm sbom CycloneDX 1.5 artifact · 169 components)',
+          reason: 'Đã thêm bước npm audit --omit=dev --audit-level=high và sinh/upload artifact CycloneDX SBOM (sbom-cyclonedx.json, retention 90 ngày) trong CI. Giữ Partial vì chưa có kiểm tra provenance/chữ ký model weights.',
+        },
+        {
+          id: 'LLM04', group: 'LLM', title: 'Data and Model Poisoning', status: 'warn', label: 'Partial',
+          evidence: 'src/db/schema.ts:70-85 (agent_lessons starts as draft)',
+          reason: 'Tự học bắt đầu ở trạng thái draft và chỉ nạp approved lessons. Chưa có cơ chế phát hiện dữ liệu đầu độc trong nguồn web bên ngoài.',
+        },
+        {
+          id: 'LLM05', group: 'LLM', title: 'Improper Output Handling', status: 'ok', label: 'Mitigated',
+          evidence: 'src/mastra/schemas/research.ts · test:invariants 1210/1210 (209 schema-bounds) · eval 5/5 schema-bounds',
+          reason: 'Output bị ép Zod schema + .max(...) và chỉ nhận http:/https:. Đã re-run pass 1.210/1.210 fuzz case và 5/5 golden schema-bounds phiên này.',
+        },
+        {
+          id: 'LLM06', group: 'LLM', title: 'Excessive Agency', status: 'ok', label: 'Mitigated',
+          evidence: 'src/mastra/auth/scopes.ts · test:rbac 7/7 · eval 14/14 rbac · test:invariants 307/307 · test:agent-mcp 2/2',
+          reason: 'Giao chặt MCP server theo role, cấm non-admin thêm STDIO, chặn leo thang admin ở schedules và ép minAgentRole.',
+        },
+        {
+          id: 'LLM07', group: 'LLM', title: 'System Prompt Leakage', status: 'ok', label: 'Mitigated',
+          evidence: 'src/mastra/security/prompt-guard.ts · src/mastra/chat/intent-router.ts · src/worker/research-worker.ts · test:prompt-leak 5/5',
+          reason: 'Đã có chặn trích xuất system prompt (EN/VI chuẩn hóa dấu) ở mức 0-token trên Web Chat & Channels, output guard sanitizeUserFacingOutput() lọc fingerprint prompt nội bộ/thẻ <system>/secret trên directReply, clarifyingQuestions, researchBrief và lỗi worker. Pass test:prompt-leak 5/5.',
+        },
+        {
+          id: 'LLM08', group: 'LLM', title: 'Vector and Embedding Weaknesses', status: 'bound', label: 'Out-of-scope/Infra',
+          evidence: 'src/db/schema.ts (không dùng vector DB)',
+          reason: 'Repo hiện không triển khai vector DB/embedding store trong schema lõi; chưa phát sinh bề mặt tấn công này.',
+        },
+        {
+          id: 'LLM09', group: 'LLM', title: 'Misinformation', status: 'warn', label: 'Partial',
+          evidence: 'src/mastra/evals/report-scorer.ts · eval 18/18 citation · test:invariants 306/306 citation',
+          reason: 'Citation gate chặn bịa ID/URL (pass 18/18 eval & 306/306 fuzz) nhưng không chứng minh semantic entailment (claim ↔ snippet); cần verifier LLM/human eval ngoài repo.',
+        },
+        {
+          id: 'LLM10', group: 'LLM', title: 'Unbounded Consumption', status: 'ok', label: 'Mitigated',
+          evidence: 'src/mastra/governance/budget.ts · eval 5/5 budget-cap · test:policy 10/10 · test:l4 6/6 · test:channels 14/14',
+          reason: 'Có enforceBudgetCap() fail-closed, rate-limit kênh bot và intent gate 0-token chặn tin nhắn rác trước Deep Research.',
+        },
+
+        // Agentic Top 10 (ASI01-ASI10)
+        {
+          id: 'ASI01', group: 'ASI', title: 'Agent Goal Hijack', status: 'warn', label: 'Partial',
+          evidence: 'src/mastra/channels/dispatcher.ts:216 · src/mastra/chat/intent-router.ts · test:router 5/5',
+          reason: 'Lọc input untrusted + ép Zod researchBrief, nhưng chưa có verifier kiểm tra mục tiêu sau khi đọc nội dung web/MCP.',
+        },
+        {
+          id: 'ASI02', group: 'ASI', title: 'Tool Misuse and Exploitation', status: 'ok', label: 'Mitigated',
+          evidence: 'src/mastra/mcp/registry.ts:179-250 · test:boundary 31/31 · test:tools 7/7 · test:mcp 7/7',
+          reason: 'Phân loại rủi ro read/write/delete, SSRF guard chặn non-http(s)/metadata host, đóng process sau run.',
+        },
+        {
+          id: 'ASI03', group: 'ASI', title: 'Identity and Privilege Abuse', status: 'warn', label: 'Partial',
+          evidence: 'src/mastra/auth/scopes.ts · src/mastra/governance/readiness.ts · src/app/api/schedules/[id]/route.ts:97-118 · eval 14/14 rbac (RBAC-13/14) · test:rbac 7/7',
+          reason: 'Đã khóa GET /api/schedules, ép minAgentRole(role, createdByRole), fail-closed viewer khi NODE_ENV=production thiếu NURA_AUTH_PROXY_SECRET và cảnh báo rõ trên /api/readiness (auth-proxy-secret). Giữ Partial vì triển khai reverse proxy thực tế strip x-nura-role nằm ngoài repo.',
+        },
+        {
+          id: 'ASI04', group: 'ASI', title: 'Agentic Supply Chain Vulnerabilities', status: 'warn', label: 'Partial',
+          evidence: 'src/mastra/mcp/control-access.ts · src/mastra/mcp/registry.ts · src/app/api/mcp/servers/route.ts · test:mcp 7/7 · test:boundary 31/31',
+          reason: 'Chỉ admin thêm STDIO hoặc gửi env var tới origin mới; đã chặn URL nhúng credentials, ẩn secret khỏi lỗi URL malformed, chặn ký tự shell trong lệnh STDIO, và kiểm tra/ghi nhận nguồn gốc + version/sha256 checksum (source/version/checksum) trong summary & audit log. Giữ Partial vì chưa có chữ ký số/provenance cho gói MCP bên ngoài & model weights.',
+        },
+        {
+          id: 'ASI05', group: 'ASI', title: 'Unexpected Code Execution (RCE)', status: 'bound', label: 'Out-of-scope/Infra',
+          evidence: 'Không có built-in bash tool trong src/ (không copy từ DrakeAgent)',
+          reason: 'App không phơi tool shell cho model; nhưng cô lập OS/MicroVM sandbox và egress allowlist cho process MCP STDIO nằm ngoài repo.',
+        },
+        {
+          id: 'ASI06', group: 'ASI', title: 'Memory and Context Poisoning', status: 'warn', label: 'Partial',
+          evidence: 'src/db/schema.ts:70-85 (agent_lessons draft gate)',
+          reason: 'Lessons mới bắt buộc qua duyệt (draft -> approved). Tuy nhiên lịch sử thread vẫn cần theo dõi indirect injection dài hạn.',
+        },
+        {
+          id: 'ASI07', group: 'ASI', title: 'Insecure Inter-Agent Communication', status: 'warn', label: 'Partial',
+          evidence: 'src/mastra/schemas/research.ts (Zod JSON isolation)',
+          reason: 'Sub-researcher trao đổi qua JSON có cấu trúc bị giới hạn `.max(...)` trong cùng tiến trình. Chưa có giao thức A2A ký/mã hóa nếu tách dịch vụ.',
+        },
+        {
+          id: 'ASI08', group: 'ASI', title: 'Cascading Failures', status: 'ok', label: 'Mitigated',
+          evidence: 'src/mastra/channels/supervisor.ts:28-160 · test:models 13/13 · test:queue 8/8 · test:hardening 4/4 · test:boundary 31/31',
+          reason: 'Cô lập lỗi từng channel adapter, từng schedule tick, circuit breaker bền vững cho provider và giới hạn followUpQueries <= 2.',
+        },
+        {
+          id: 'ASI09', group: 'ASI', title: 'Human-Agent Trust Exploitation', status: 'warn', label: 'Partial',
+          evidence: 'src/app/api/approvals/[id]/route.ts (docs/ARCHITECTURE.md)',
+          reason: 'Có HITL approval_requests do infra/admin duyệt, nhưng chưa có cơ chế chống UI/summary gây hiểu nhầm khi trình bày payload duyệt.',
+        },
+        {
+          id: 'ASI10', group: 'ASI', title: 'Rogue / Unmonitored Agents', status: 'ok', label: 'Mitigated',
+          evidence: 'src/db/repository.ts:108 · src/db/governance-repository.ts:132-141 · src/worker/run-abort-registry.ts · src/worker/research-worker.ts · src/mastra/workflows/deep-research.ts · src/app/api/runs/[id]/cancel/route.ts:28 · test:cancel 4/4',
+          reason: 'updateRunCheckpoint() chặn ghi đè status cancelled (ne(researchRuns.status, "cancelled")). POST /api/runs/[id]/cancel gọi abortLocalRun(id); worker đăng ký AbortController in-process (cleanup trong finally) và deep-research.ts kiểm tra signal.aborted / isCancelled() trước từng bước plan, researcher, critic, refine, synthesizer và report. Pass test:cancel 4/4.',
+        },
+      ];
+
+      // =====================================================================
+      // Workflow (19 Nodes, kept intact from previous version)
+      // =====================================================================
+      const LANES = [
+        { id: 'entry', label: '1. Cổng vào' },
+        { id: 'gate', label: '2. Lọc & Phân quyền' },
+        { id: 'router', label: '3. Điều phối / Queue' },
+        { id: 'pipe', label: '4. Deep Research (4 bước)' },
+        { id: 'gov', label: '5. Bất biến & Lưu trữ' },
+      ];
+      const NODES = [
+        { id: 'web', lane: 'entry', layer: 'l1', title: 'Web Chat API', sub: 'POST /api/threads/[id]/messages', status: 'ok', statusText: 'Pass', path: 'src/app/api/threads/[id]/messages/route.ts:102', desc: 'Điểm vào hội thoại web đa lượt qua routeChatIntent().' },
+        { id: 'channels', lane: 'entry', layer: 'l1', title: 'Kênh Bot Đa Nền Tảng', sub: 'Mattermost · Telegram · Webhook', status: 'ok', statusText: 'Pass', path: 'src/mastra/channels/supervisor.ts:28-160', desc: 'ChannelSupervisor cách ly lỗi từng adapter độc lập.' },
+        { id: 'sched_api', lane: 'entry', layer: 'l1', title: 'Schedules API (CRUD)', sub: 'GET/POST/PATCH/DELETE /api/schedules', status: 'ok', statusText: 'Phase 2', path: 'src/app/api/schedules/route.ts:17-78', desc: 'GET bị chặn chỉ cho infra/admin; POST ghi createdByRole bất biến.' },
+        { id: 'cron_tick', lane: 'entry', layer: 'l3', title: 'Cron Tick Endpoint', sub: 'POST /api/schedules/tick', status: 'ok', statusText: 'Phase 2', path: 'src/app/api/schedules/tick/route.ts:21-90', desc: 'Bảo vệ bằng CRON_SECRET fail-closed; submit từng lịch độc lập.' },
+        { id: 'ch_guard', lane: 'gate', layer: 'l2', title: 'Channel Safety Gate', sub: 'Dedup → Rate Limit → Sanitize', status: 'ok', statusText: 'Pass', path: 'src/mastra/channels/dispatcher.ts:155-225', desc: 'Dedup SQLite bền vững, rate-limit user, sanitizeUntrustedContent().' },
+        { id: 'ch_router', lane: 'gate', layer: 'l2', title: 'Pre-Queue Intent Gate', sub: 'routeChatIntent (0 token · Phase 1)', status: 'ok', statusText: 'Phase 1', path: 'src/mastra/channels/dispatcher.ts:220-275', desc: 'Giữ "hi", "ok", "giúp tôi" ngoài hàng đợi Deep Research.' },
+        { id: 'sched_rbac', lane: 'gate', layer: 'l2', title: 'Schedule Min-Role', sub: 'minAgentRole(role, createdByRole)', status: 'ok', statusText: 'Phase 2', path: 'src/mastra/auth/scopes.ts:64-79', desc: 'Ép quyền chạy thực tế ở mức thấp hơn giữa role và createdByRole.' },
+        { id: 'web_router', lane: 'router', layer: 'l3', title: 'Web Intent Router', sub: 'deterministic + fast LLM', status: 'ok', statusText: 'Pass', path: 'src/mastra/chat/intent-router.ts:1-333', desc: 'Phân loại 3 intent, loại tiền tố [Agent:...].' },
+        { id: 'readiness', lane: 'router', layer: 'l2', title: 'Readiness Gate', sub: 'checkLiveResearchReadiness()', status: 'ok', statusText: 'Fail-closed', path: 'src/mastra/channels/dispatcher.ts:285-315', desc: 'Chặn LIVE_KEYS_MISSING trước khi enqueue.' },
+        { id: 'submit', lane: 'router', layer: 'l3', title: 'submitResearchRun()', sub: 'Run + Audit + Enqueue', status: 'ok', statusText: 'Pass', path: 'src/worker/submit-research-run.ts', desc: 'Cầu nối thống nhất kèm role và allowedMcpServers.' },
+        { id: 'fast_exit', lane: 'router', layer: 'l1', title: 'Fast Exit (0 Run)', sub: 'direct_reply · clarify · too_short', status: 'ok', statusText: '0 token', path: 'src/mastra/channels/dispatcher.ts:226-290', desc: 'Trả lời tại thread không tốn run Deep Research.' },
+        { id: 'plan', lane: 'pipe', layer: 'l3', title: '1. Lead Orchestrator', sub: 'subQueries <= 5', status: 'ok', statusText: 'Pass', path: 'src/mastra/workflows/deep-research.ts', desc: 'Đã re-run pass test:invariants (209 schema-bounds) & eval 5/5 schema-bounds.' },
+        { id: 'research', lane: 'pipe', layer: 'l4', title: '2. Sub-Researchers', sub: 'Context cô lập + MCP scope', status: 'ok', statusText: 'Pass', path: 'src/mastra/context/assembler.ts', desc: 'Output ép JSON có .max(...); pass test:invariants 1210/1210 & test:models 13/13.' },
+        { id: 'critic', lane: 'pipe', layer: 'l5', title: '3. Critic', sub: 'followUpQueries <= 2', status: 'ok', statusText: 'Pass', path: 'src/mastra/evals/report-scorer.ts', desc: 'Đào sâu tối đa 1 vòng; pass eval 62/62 phiên này.' },
+        { id: 'synth', lane: 'pipe', layer: 'l5', title: '4. Synthesizer', sub: 'Citation Gate [C1], [C2]', status: 'bound', statusText: 'Infra/Eval', path: 'src/mastra/evals/report-scorer.ts', desc: 'Chặn bịa ID/URL; semantic entailment là ranh giới ngoài repo.' },
+        { id: 'budget', lane: 'gov', layer: 'l2', title: 'Budget Cap Fail-Closed', sub: 'enforceBudgetCap()', status: 'ok', statusText: 'Pass', path: 'src/mastra/governance/budget.ts', desc: 'Vượt ngưỡng dừng ngay và tạo pending approval.' },
+        { id: 'mcp_client', lane: 'gov', layer: 'l6', title: 'MCP Registry (Client)', sub: 'SSRF guard · Risk tier', status: 'ok', statusText: 'Pass', path: 'src/mastra/mcp/registry.ts:179-250', desc: 'Không cấp STDIO cho non-admin; redaction secret.' },
+        { id: 'mcp_out', lane: 'gov', layer: 'l6', title: 'Outbound /mcp Server', sub: 'Phase 3 (hoãn)', status: 'gap', statusText: 'Gap', path: 'Chưa tồn tại (grep MCPServer src/ = 0)', desc: 'Chưa phơi tool nội bộ ra agent ngoài.' },
+        { id: 'db', lane: 'gov', layer: 'l4', title: 'SQLite + Drizzle (16 bảng)', sub: '3-way parity', status: 'ok', statusText: 'Pass', path: 'src/db/schema.ts:1-299', desc: 'Khớp migration 0002_schedule_created_by_role.sql.' },
+      ];
+      const EDGES = [
+        ['web', 'web_router'], ['web_router', 'fast_exit'], ['web_router', 'submit'],
+        ['channels', 'ch_guard'], ['ch_guard', 'ch_router'], ['ch_router', 'fast_exit'],
+        ['ch_router', 'readiness'], ['readiness', 'submit'], ['sched_api', 'sched_rbac'],
+        ['cron_tick', 'sched_rbac'], ['sched_rbac', 'submit'], ['sched_rbac', 'db'],
+        ['submit', 'plan'], ['plan', 'research'], ['research', 'critic'],
+        ['critic', 'synth'], ['synth', 'db'], ['submit', 'budget'], ['research', 'mcp_client'],
+      ];
+
+      // =====================================================================
+      // State & Helpers
+      // =====================================================================
+      const state = { view: 'nist', filter: 'all', search: '', selectedId: 'nist_govern' };
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const layerColor = (id) => ({ l1: 'var(--l1)', l2: 'var(--l2)', l3: 'var(--l3)', l4: 'var(--l4)', l5: 'var(--l5)', l6: 'var(--l6)' }[id] || 'var(--primary)');
+
+      // Update OWASP KPIs
+      $('kpiMit').textContent = OWASP.filter((o) => o.status === 'ok').length;
+      $('kpiPart').textContent = OWASP.filter((o) => o.status === 'warn').length;
+      $('kpiGap').textContent = OWASP.filter((o) => o.status === 'gap' || o.status === 'bound').length;
+
+      function applyTheme(mode) {
+        const root = document.documentElement;
+        if (mode === 'system') root.removeAttribute('data-theme');
+        else root.setAttribute('data-theme', mode);
+        try { localStorage.setItem('nura-wm-theme', mode); } catch (_) {}
+        document.querySelectorAll('[data-theme-btn]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-theme-btn') === mode));
+        requestAnimationFrame(drawEdges);
+      }
+
+      function renderChips() {
+        const items = state.view === 'owasp'
+          ? [
+              { id: 'all', label: 'Tất cả 20 mục', color: 'var(--primary)' },
+              { id: 'LLM', label: 'LLM01–LLM10', color: 'var(--l1)' },
+              { id: 'ASI', label: 'ASI01–ASI10', color: 'var(--l3)' },
+              { id: 'ok', label: 'Mitigated', color: 'var(--ok)' },
+              { id: 'warn', label: 'Partial', color: 'var(--warn)' },
+              { id: 'gap', label: 'Gap', color: 'var(--gap)' },
+              { id: 'bound', label: 'Out-of-scope/Infra', color: 'var(--bound)' },
+            ]
+          : [
+              { id: 'all', label: 'Tất cả', color: 'var(--primary)' },
+              { id: 'ok', label: 'Mitigated / Pass', color: 'var(--ok)' },
+              { id: 'warn', label: 'Partial / Capped', color: 'var(--warn)' },
+              { id: 'gap', label: 'Gap', color: 'var(--gap)' },
+              { id: 'bound', label: 'Ngoài repo', color: 'var(--bound)' },
+            ];
+        $('filterChips').innerHTML = items.map((c) => `
+          <button type="button" class="chip ${state.filter === c.id ? 'active' : ''}" data-f="${c.id}" style="--chip-color:${c.color};">
+            <span class="dot" style="background:${c.color};"></span>${esc(c.label)}
+          </button>
+        `).join('');
+        $('filterChips').querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => {
+          state.filter = b.getAttribute('data-f');
+          renderAll();
+        }));
+      }
+
+      function renderNist() {
+        const q = state.search.trim().toLowerCase();
+        const rows = NIST.filter((n) => !q || JSON.stringify(n).toLowerCase().includes(q));
+        $('nistGrid').innerHTML = rows.map((n) => {
+          const segs = [1, 2, 3, 4].map((i) => `<span class="meter-seg ${i <= n.level ? 'on' : ''}"></span>`).join('');
+          return `
+            <article class="audit-card" data-sel="${n.id}" style="--accent:${n.color};">
+              <div class="audit-head">
+                <span class="audit-title"><span class="dot" style="background:${n.color};"></span>${esc(n.fn)}</span>
+                <span class="meter" aria-label="${esc(n.score)}">${segs}</span>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                <span class="tag warn">${esc(n.score)}</span>
+                <span class="tag">Cũ: ${esc(n.oldRef)}</span>
+              </div>
+              <p class="audit-body">${esc(n.summary)}</p>
+              <div class="audit-code">${esc(n.evidence)}</div>
+              <p class="audit-body" style="color:var(--warn);"><strong>Lý do hạ/giữ điểm:</strong> ${esc(n.capReason)}</p>
+            </article>
+          `;
+        }).join('');
+
+        $('oldLayersGrid').innerHTML = OLD_LAYERS.map((l) => `
+          <article class="audit-card" data-sel="${l.id}" style="--accent:${l.color};">
+            <div class="audit-head">
+              <span class="audit-title"><span class="dot" style="background:${l.color};"></span>${esc(l.name)}</span>
+              <span class="tag">${esc(l.score)}</span>
+            </div>
+            <p class="audit-body">${esc(l.note)}</p>
+          </article>
+        `).join('');
+
+        $('nistView').querySelectorAll('[data-sel]').forEach((el) => el.addEventListener('click', () => {
+          state.selectedId = el.getAttribute('data-sel');
+          renderInspector();
+        }));
+        return rows.length;
+      }
+
+      function renderOwasp() {
+        const q = state.search.trim().toLowerCase();
+        const rows = OWASP.filter((o) => {
+          const fOk = state.filter === 'all' || o.group === state.filter || o.status === state.filter;
+          const qOk = !q || JSON.stringify(o).toLowerCase().includes(q);
+          return fOk && qOk;
+        });
+        $('owaspBody').innerHTML = rows.map((o) => `
+          <tr data-sel="${o.id}">
+            <td class="mono" style="font-weight:700;white-space:nowrap;">${esc(o.id)}</td>
+            <td style="font-weight:600;">${esc(o.title)}</td>
+            <td><span class="tag ${o.status}">${esc(o.label)}</span></td>
+            <td class="mono" style="font-size:0.71rem;color:var(--link);word-break:break-word;">${esc(o.evidence)}</td>
+            <td class="muted">${esc(o.reason)}</td>
+          </tr>
+        `).join('');
+        $('owaspBody').querySelectorAll('[data-sel]').forEach((tr) => tr.addEventListener('click', () => {
+          state.selectedId = tr.getAttribute('data-sel');
+          renderInspector();
+        }));
+        return rows.length;
+      }
+
+      function renderFlow() {
+        const grid = $('flowGrid');
+        const q = state.search.trim().toLowerCase();
+        grid.innerHTML = '<svg id="flowSvg" class="flow-svg" aria-hidden="true"></svg>';
+        let count = 0;
+        for (const lane of LANES) {
+          const laneEl = document.createElement('div');
+          laneEl.className = 'lane';
+          laneEl.innerHTML = `<div class="lane-title">${esc(lane.label)}</div>`;
+          for (const node of NODES.filter((n) => n.lane === lane.id)) {
+            const fOk = state.filter === 'all' || node.status === state.filter;
+            const qOk = !q || JSON.stringify(node).toLowerCase().includes(q);
+            const active = fOk && qOk;
+            if (active) count += 1;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = ['node-card', state.selectedId === node.id ? 'selected' : '', !active ? 'dimmed' : ''].filter(Boolean).join(' ');
+            btn.style.setProperty('--node-color', layerColor(node.layer));
+            btn.setAttribute('data-node-id', node.id);
+            btn.innerHTML = `
+              <div class="node-title">${esc(node.title)}</div>
+              <div class="node-sub">${esc(node.sub)}</div>
+              <div class="node-meta"><span class="tag">${node.layer.toUpperCase()}</span><span class="tag ${node.status}">${esc(node.statusText)}</span></div>
+            `;
+            btn.addEventListener('click', () => {
+              state.selectedId = node.id;
+              renderInspector();
+              grid.querySelectorAll('.node-card').forEach((c) => c.classList.toggle('selected', c.getAttribute('data-node-id') === node.id));
+              requestAnimationFrame(drawEdges);
+            });
+            laneEl.appendChild(btn);
+          }
+          grid.appendChild(laneEl);
+        }
+        requestAnimationFrame(drawEdges);
+        return count;
+      }
+
+      function drawEdges() {
+        const svg = $('flowSvg');
+        const grid = $('flowGrid');
+        if (!svg || !grid || state.view !== 'flow') return;
+        const gRect = grid.getBoundingClientRect();
+        if (!gRect.width || !gRect.height) return;
+        const paths = [];
+        for (const [a, b] of EDGES) {
+          const fa = grid.querySelector(`[data-node-id="${a}"]`);
+          const fb = grid.querySelector(`[data-node-id="${b}"]`);
+          if (!fa || !fb) continue;
+          const f = fa.getBoundingClientRect();
+          const t = fb.getBoundingClientRect();
+          const hot = state.selectedId === a || state.selectedId === b;
+          let d;
+          if (Math.abs(f.left - t.left) < 40) {
+            const x = f.left + f.width / 2 - gRect.left;
+            d = `M ${x.toFixed(1)} ${(f.bottom - gRect.top).toFixed(1)} L ${x.toFixed(1)} ${(t.top - gRect.top).toFixed(1)}`;
+          } else {
+            const x1 = f.right - gRect.left, y1 = f.top + f.height / 2 - gRect.top;
+            const x2 = t.left - gRect.left, y2 = t.top + t.height / 2 - gRect.top;
+            const cx = x1 + (x2 - x1) * 0.5;
+            d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx.toFixed(1)} ${y1.toFixed(1)}, ${cx.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+          }
+          paths.push(`<path d="${d}" fill="none" stroke="${hot ? 'var(--primary)' : 'var(--border)'}" stroke-opacity="${hot ? 0.95 : 0.65}" stroke-width="${hot ? 2.2 : 1.4}" stroke-linecap="round" />`);
+        }
+        svg.setAttribute('viewBox', `0 0 ${Math.ceil(gRect.width)} ${Math.ceil(gRect.height)}`);
+        svg.innerHTML = paths.join('');
+      }
+
+      function renderInspector() {
+        const body = $('inspBody');
+        const dot = $('inspDot');
+        const nist = NIST.find((x) => x.id === state.selectedId);
+        const owasp = OWASP.find((x) => x.id === state.selectedId);
+        const node = NODES.find((x) => x.id === state.selectedId);
+        const old = OLD_LAYERS.find((x) => x.id === state.selectedId);
+
+        if (nist) {
+          dot.style.background = nist.color;
+          body.innerHTML = `
+            <div style="display:flex;gap:6px;flex-wrap:wrap;"><span class="pill warn">NIST ${esc(nist.score)}</span><span class="pill">Cũ: ${esc(nist.oldRef)}</span></div>
+            <h2 class="insp-title">${esc(nist.fn)}</h2>
+            <p class="insp-desc">${esc(nist.summary)}</p>
+            <div class="box"><div class="box-lbl">Bằng chứng</div><div class="box-code">${esc(nist.evidence)}</div></div>
+            <div class="box"><div class="box-lbl">Lý do hạ/giữ điểm</div><div style="font-size:0.78rem;color:var(--warn);">${esc(nist.capReason)}</div></div>
+          `;
+        } else if (owasp) {
+          dot.style.background = owasp.status === 'ok' ? 'var(--ok)' : owasp.status === 'warn' ? 'var(--warn)' : owasp.status === 'gap' ? 'var(--gap)' : 'var(--bound)';
+          body.innerHTML = `
+            <div style="display:flex;gap:6px;flex-wrap:wrap;"><span class="pill">${esc(owasp.group)}</span><span class="pill ${owasp.status}">${esc(owasp.label)}</span></div>
+            <h2 class="insp-title">${esc(owasp.id)}: ${esc(owasp.title)}</h2>
+            <p class="insp-desc">${esc(owasp.reason)}</p>
+            <div class="box"><div class="box-lbl">Bằng chứng file:line</div><div class="box-code">${esc(owasp.evidence)}</div></div>
+          `;
+        } else if (node) {
+          dot.style.background = layerColor(node.layer);
+          body.innerHTML = `
+            <div style="display:flex;gap:6px;flex-wrap:wrap;"><span class="pill">${node.layer.toUpperCase()}</span><span class="pill ${node.status}">${esc(node.statusText)}</span></div>
+            <h2 class="insp-title">${esc(node.title)}</h2>
+            <p class="insp-desc">${esc(node.desc)}</p>
+            <div class="box"><div class="box-lbl">Vị trí mã nguồn</div><div class="box-code">${esc(node.path)}</div></div>
+          `;
+        } else if (old) {
+          dot.style.background = old.color;
+          body.innerHTML = `
+            <span class="pill">Thang cũ: ${esc(old.score)}</span>
+            <h2 class="insp-title">${esc(old.name)}</h2>
+            <p class="insp-desc">${esc(old.note)}</p>
+          `;
+        }
+      }
+
+      function renderAll() {
+        renderChips();
+        $('nistView').classList.toggle('hidden', state.view !== 'nist');
+        $('owaspView').classList.toggle('hidden', state.view !== 'owasp');
+        $('flowView').classList.toggle('hidden', state.view !== 'flow');
+        $('btnNist').classList.toggle('active', state.view === 'nist');
+        $('btnOwasp').classList.toggle('active', state.view === 'owasp');
+        $('btnFlow').classList.toggle('active', state.view === 'flow');
+
+        let count = 0;
+        if (state.view === 'nist') {
+          count = renderNist();
+          $('statusText').textContent = 'So sánh điểm nội bộ cũ (L3.2/4) vs NIST AI RMF gắt (L2.0/4)';
+          $('matchText').textContent = `${count}/4 hàm NIST`;
+        } else if (state.view === 'owasp') {
+          count = renderOwasp();
+          $('statusText').textContent = 'Kiểm toán 20 rủi ro OWASP (LLM01–LLM10 & Agentic ASI01–ASI10)';
+          $('matchText').textContent = `${count}/20 mục`;
+        } else {
+          count = renderFlow();
+          $('statusText').textContent = 'Workflow hiện tại (5 cột · 19 nút)';
+          $('matchText').textContent = `${count}/19 nút`;
+        }
+        renderInspector();
+      }
+
+      $('searchInput').addEventListener('input', (e) => { state.search = e.target.value; renderAll(); });
+      $('btnNist').addEventListener('click', () => { state.view = 'nist'; state.filter = 'all'; state.selectedId = 'nist_govern'; renderAll(); });
+      $('btnOwasp').addEventListener('click', () => { state.view = 'owasp'; state.filter = 'all'; state.selectedId = 'LLM01'; renderAll(); });
+      $('btnFlow').addEventListener('click', () => { state.view = 'flow'; state.filter = 'all'; state.selectedId = 'ch_router'; renderAll(); });
+      document.querySelectorAll('[data-theme-btn]').forEach((b) => b.addEventListener('click', () => applyTheme(b.getAttribute('data-theme-btn'))));
+      window.addEventListener('resize', () => requestAnimationFrame(drawEdges));
+
+      let saved = 'system';
+      try { const r = localStorage.getItem('nura-wm-theme'); if (r === 'light' || r === 'dark' || r === 'system') saved = r; } catch (_) {}
+      applyTheme(saved);
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

@@ -233,10 +233,13 @@ export async function enqueueResearchJob(
   const provider = resolveQueueProvider();
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  // Single choke point: every run query is sanitized before any provider sees it.
+  // Single choke point: every free text is sanitized before any provider sees it.
   const job: ResearchJobPayload = {
     ...payload,
     query: sanitizeUntrustedContent(payload.query).sanitized,
+    ...(payload.rolePrompt !== undefined
+      ? { rolePrompt: sanitizeUntrustedContent(payload.rolePrompt).sanitized }
+      : {}),
   };
 
   if (provider === "inngest") {

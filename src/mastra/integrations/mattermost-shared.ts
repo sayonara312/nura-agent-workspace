@@ -4,7 +4,7 @@
  *
  * Reused by:
  * - `src/app/api/integrations/mattermost/webhook/route.ts` (limits, rate limiter)
- * - `src/worker/mattermost-ws-worker.ts`
+ * - `src/worker/mattermost-ws-worker.ts` (dedup, rate limiter)
  */
 import {
   resolveAllowedMcpServers,
@@ -178,6 +178,10 @@ export class PostDeduplicator {
     return true;
   }
 
+  release(postId: string): void {
+    this.seen.delete(postId.trim());
+  }
+
   get size(): number {
     return this.seen.size;
   }
@@ -320,7 +324,8 @@ export interface MattermostDispatchContext {
 }
 
 /**
- * Shared RBAC + prompt sanitization helper of the legacy WS worker.
+ * RBAC + prompt sanitization helper the legacy WS worker used before it moved
+ * to `ChannelDispatcher`; kept for its contract tests.
  * Always maps teamDomain through `resolveRoleFromMattermost` (zero escalation)
  * and runs `sanitizeUntrustedContent()` before passing text to the agent queue.
  */

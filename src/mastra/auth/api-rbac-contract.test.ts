@@ -853,6 +853,31 @@ async function main() {
     );
     assert.equal(delRes.status, 403);
     await expectAudit("schedule.delete_denied", "infra");
+
+    // GET /api/schedules must deny viewer/product and allow infra/admin
+    for (const deniedRole of ["viewer", "product"] as const) {
+      const listDenied = await schedulesRoute.GET(
+        new NextRequest("http://localhost/api/schedules", {
+          method: "GET",
+          headers: { "x-nura-role": deniedRole },
+        }),
+      );
+      assert.equal(listDenied.status, 403);
+      await expectAudit("schedule.list_denied", deniedRole);
+    }
+    const listAllowed = await schedulesRoute.GET(
+      new NextRequest("http://localhost/api/schedules", {
+        method: "GET",
+        headers: { "x-nura-role": "infra" },
+      }),
+    );
+    assert.equal(listAllowed.status, 200);
+
+    // minAgentRole enforces least privilege between schedule.role and createdByRole
+    const { minAgentRole } = await import("./scopes");
+    assert.equal(minAgentRole("infra", "product"), "product");
+    assert.equal(minAgentRole("admin", "viewer"), "viewer");
+    assert.equal(minAgentRole("product", "admin"), "product");
   });
 
   await check("secret-gated endpoints fail closed (401) and never leak token sentinels", async () => {
@@ -1080,6 +1105,79 @@ async function main() {
     );
 
     assert.ok(ALL_ROLES.length === 4);
+  });
+
+  await check("production mode fails closed to viewer when NURA_AUTH_PROXY_SECRET is missing and warns in readiness", async () => {
+    const { isAuthProxySecretConfigured, resolveRoleFromHeaders } = await import("./scopes");
+    const { buildReadinessPayload } = await import("@/mastra/governance/readiness");
+
+    const env = process.env as Record<string, string | undefined>;
+    const prevNodeEnv = env.NODE_ENV;
+    const prevSecret = env.NURA_AUTH_PROXY_SECRET;
+    const prevDefault = env.NURA_DEFAULT_ROLE;
+
+    try {
+      env.NODE_ENV = "production";
+      delete env.NURA_AUTH_PROXY_SECRET;
+      env.NURA_DEFAULT_ROLE = "admin";
+
+      assert.equal(isAuthProxySecretConfigured(), false);
+      assert.equal(
+        resolveRoleFromHeaders(new Headers({ "x-nura-role": "admin" })),
+        "viewer",
+      );
+      assert.equal(
+        resolveRoleFromHeaders(new Headers({ "x-nura-role": "infra" })),
+        "viewer",
+      );
+
+      const warnPayload = await buildReadinessPayload();
+      const warnCheck = warnPayload.checks.find((c) => c.id === "auth-proxy-secret");
+      assert.ok(warnCheck, "Missing auth-proxy-secret readiness check");
+      assert.equal(warnCheck.status, "warn");
+      assert.ok(warnCheck.detail.includes("WARNING"));
+
+      env.NURA_AUTH_PROXY_SECRET = "prod-proxy-secret-never-leak-999";
+      assert.equal(isAuthProxySecretConfigured(), true);
+      assert.equal(
+        resolveRoleFromHeaders(new Headers({ "x-nura-role": "admin" })),
+        "viewer",
+      );
+      assert.equal(
+        resolveRoleFromHeaders(
+          new Headers({
+            "x-nura-role": "admin",
+            "x-nura-proxy-secret": "wrong",
+          }),
+        ),
+        "viewer",
+      );
+      assert.equal(
+        resolveRoleFromHeaders(
+          new Headers({
+            "x-nura-role": "admin",
+            "x-nura-proxy-secret": "prod-proxy-secret-never-leak-999",
+          }),
+        ),
+        "admin",
+      );
+
+      const passPayload = await buildReadinessPayload();
+      const passCheck = passPayload.checks.find((c) => c.id === "auth-proxy-secret");
+      assert.ok(passCheck);
+      assert.equal(passCheck.status, "pass");
+      assert.ok(
+        !JSON.stringify(passPayload).includes("prod-proxy-secret-never-leak-999"),
+        "Readiness payload leaked NURA_AUTH_PROXY_SECRET",
+      );
+    } finally {
+      if (prevNodeEnv === undefined) delete env.NODE_ENV;
+      else env.NODE_ENV = prevNodeEnv;
+      if (prevSecret === undefined) delete env.NURA_AUTH_PROXY_SECRET;
+      else env.NURA_AUTH_PROXY_SECRET = prevSecret;
+      if (prevDefault === undefined) delete env.NURA_DEFAULT_ROLE;
+      else env.NURA_DEFAULT_ROLE = prevDefault;
+    }
   });
 
   client.close();

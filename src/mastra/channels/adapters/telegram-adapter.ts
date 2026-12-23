@@ -43,6 +43,16 @@ export class TelegramConfigError extends Error {
   }
 }
 
+class TelegramApiError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = "TelegramApiError";
+  }
+}
+
 export interface TelegramUser {
   id: number;
   is_bot?: boolean;
@@ -275,15 +285,17 @@ export class TelegramChannelAdapter implements ChannelAdapter {
 
       const rawText = await res.text();
       if (!res.ok) {
-        throw new Error(
+        throw new TelegramApiError(
           `Telegram API ${method} HTTP ${res.status}: ${scrubTelegramText(rawText, this.tgConfig.token)}`,
+          res.status,
         );
       }
 
       const parsed = (rawText ? JSON.parse(rawText) : {}) as TelegramApiResponse<T>;
       if (!parsed.ok) {
-        throw new Error(
+        throw new TelegramApiError(
           `Telegram API ${method} error ${parsed.error_code ?? "unknown"}: ${scrubTelegramText(parsed.description ?? "request failed", this.tgConfig.token)}`,
+          parsed.error_code,
         );
       }
       return parsed.result as T;
@@ -389,11 +401,13 @@ export class TelegramChannelAdapter implements ChannelAdapter {
 
     let dispatched = 0;
     for (const update of updates) {
+      // Acknowledge only after handling: a throw keeps the offset here, so
+      // Telegram redelivers this update and the ones after it.
+      const didDispatch = await this.handleUpdate(update);
+      if (didDispatch) dispatched += 1;
       if (typeof update.update_id === "number" && update.update_id >= this.nextOffset) {
         this.nextOffset = update.update_id + 1;
       }
-      const didDispatch = await this.handleUpdate(update);
-      if (didDispatch) dispatched += 1;
     }
 
     return dispatched;
@@ -484,7 +498,8 @@ export class TelegramChannelAdapter implements ChannelAdapter {
         err instanceof Error ? err.message : String(err),
         this.tgConfig.token,
       );
-      this.status = "degraded";
+      const status = err instanceof TelegramApiError ? err.status : undefined;
+      this.status = status === 401 || status === 403 ? "error" : "degraded";
       this.lastError = msg;
       this.handlers?.onError?.(this.connectionId, new Error(msg));
 

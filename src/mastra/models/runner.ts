@@ -212,6 +212,11 @@ const defaultSleep = (ms: number) =>
 
 export interface ExecuteWithRoutingOptions<T> {
   role: AgentRoleKey;
+  /**
+   * Role whose model chain serves this call (default `role`). Budget, telemetry
+   * and the active-model pin stay on `role`.
+   */
+  chainRole?: AgentRoleKey;
   runId?: string | null;
   actorRole?: string;
   stepsUsed?: number;
@@ -262,7 +267,7 @@ export async function executeWithRoutingChain<T>(
 ): Promise<ExecutionResult<T>> {
   const routing = options.routing ?? loadModelRoutingConfig().routing;
   const activePolicy = options.policy ?? loadPolicyConfig().policy;
-  const resolved = resolveExecutionChain(options.role, routing, {
+  const resolved = resolveExecutionChain(options.chainRole ?? options.role, routing, {
     startTier: options.startTier,
     escalate: options.escalate ?? true,
     respectCircuitBreaker: options.respectCircuitBreaker ?? true,

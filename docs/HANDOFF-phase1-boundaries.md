@@ -93,7 +93,7 @@ Mỗi phản ví dụ dưới đây phải thành contract test và phải bị 
 
 ## 5. Để lại cho sau
 
-- **Phase 2:** `submitResearchRun`; thu gọn worker cũ; `requireApproval` khi agent chạy (F9); `rolePrompt`/`modelRole`/`tokenBudget` (F12); `defaultRole`/`rateLimit` theo kết nối (F13); trạng thái `FAIL` và `degraded` (F14); mất tin khi queue lỗi, tiến trình MCP không đóng, skill trống = tất cả (F15); tách `/connections`.
+- **Phase 2 (đang trên nhánh `phase2-run-pipeline`, chưa commit):** `submitResearchRun`; thu gọn worker cũ; `requireApproval` khi agent chạy (F9); `rolePrompt`/`modelRole`/`tokenBudget` (F12); `defaultRole`/`rateLimit` theo kết nối (F13); trạng thái `FAIL` và `degraded` (F14); mất tin khi queue lỗi, tiến trình MCP không đóng, skill trống = tất cả (F15); tách `/connections`. Xem chi tiết tại `docs/HANDOFF-phase2-run-pipeline.md`.
 - **Phase 3:** khai báo role được dùng ngay trên server thay cho ID gắn cứng (F11); gán agent cho channel; adapter mới.
 
 ## 6. Trạng thái (2026-12-23)
@@ -129,3 +129,9 @@ Cả hai lỗ từng ghi ở mục rủi ro đã bị chặn, có test trong `bo
 - `DATABASE_URL` từ xa cần `CHANNEL_EVENT_STORE_DB_PATH`, nếu thiếu thì webhook trả `503`.
 - `infra` muốn gửi `${BIEN}` tới một host mới (kể cả tạo từ mẫu Mattermost/GitLab/Jira HTTP lần đầu) phải nhờ `admin`. Xóa server cuối cùng dùng một cặp thì tạo lại cũng cần `admin`.
 - Form sửa server HTTP: xóa hết dòng header giờ xóa thật (trước đây vẫn giữ header cũ).
+
+### Phase 2 (2026-12-23, nhánh `phase2-run-pipeline`, chưa commit)
+
+- Đã hoàn tất các mục đã duyệt: `submitResearchRun` (5 đường tạo run), F9 (ẩn tool `requireApproval` khỏi agent), F12 (chat truyền `rolePrompt`/`modelRole`/`tokenBudget`), F13 (`rateLimit` theo kết nối, `defaultRole` có hiệu lực với team không khớp), F14 (trạng thái `error`/`degraded`/`healthy`), F15 (nhả dedup/báo gửi lại/webhook `503`/giữ offset Telegram, đóng MCP sau discovery, skill trống = không skill), worker cũ là vỏ mỏng trên `MattermostChannelAdapter` + `ChannelDispatcher`, tách `/connections` thành component giữ nguyên giao diện và hành vi.
+- Đã kiểm tra đối chiếu: từng mục đều có test chặn trong `boundary-contract.test.ts` (P2-1..P2-9) và `channels-contract.test.ts` (F13, F14, F15a).
+- Chi tiết và danh sách chưa thử thật xem `docs/HANDOFF-phase2-run-pipeline.md`.

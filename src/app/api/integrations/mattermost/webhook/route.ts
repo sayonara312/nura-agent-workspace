@@ -6,10 +6,11 @@ import { WebhookReplyAdapter } from "@/mastra/channels/adapters/webhook-reply-ad
 import { ChannelDispatcher } from "@/mastra/channels/dispatcher";
 import { loadChannelRegistryConfig } from "@/mastra/channels/registry";
 import { SqliteChannelEventStore } from "@/mastra/channels/sqlite-event-store";
-import type {
-  ChannelConnectionConfig,
-  ChannelEventStore,
-  NormalizedInboundEvent,
+import {
+  ChannelSubmitError,
+  type ChannelConnectionConfig,
+  type ChannelEventStore,
+  type NormalizedInboundEvent,
 } from "@/mastra/channels/types";
 import {
   DEFAULT_MAX_QUERY_CHARS,
@@ -33,6 +34,8 @@ const webhookRateLimiter = new MattermostRateLimiter({
   maxRequests: 20,
   windowMs: 60_000,
 });
+/** Limiters of connections with their own `rateLimit`, kept across requests. */
+const connectionLimiters = new Map<string, MattermostRateLimiter>();
 
 class DedupStoreError extends Error {}
 
@@ -51,6 +54,7 @@ function openEventStore(): ChannelEventStore {
   return {
     tryAcquire: (conn, evt) => guard(() => store.tryAcquire(conn, evt)),
     has: (conn, evt) => guard(() => store.has(conn, evt)),
+    release: (conn, evt) => guard(() => store.release(conn, evt)),
   };
 }
 
@@ -180,10 +184,17 @@ export async function POST(request: NextRequest) {
     const dispatcher = new ChannelDispatcher({
       eventStore: openEventStore(),
       rateLimiter: webhookRateLimiter,
+      connectionLimiters,
     });
     outcome = await dispatcher.dispatch(event, adapter);
   } catch (err) {
     if (err instanceof DedupStoreError) return dedupUnavailable();
+    if (err instanceof ChannelSubmitError) {
+      return NextResponse.json(
+        { response_type: "ephemeral", code: "QUEUE_UNAVAILABLE", text: adapter.replyText },
+        { status: 503 },
+      );
+    }
     throw err;
   }
 
@@ -204,6 +215,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       response_type: "ephemeral",
       text: "Cú pháp: `/research <chủ đề cần nghiên cứu>` (tối thiểu 3 ký tự).",
+    });
+  }
+  if (outcome.status === "direct_reply" || outcome.status === "clarify") {
+    return NextResponse.json({
+      response_type: "ephemeral",
+      text: adapter.replyText,
     });
   }
   if (outcome.status === "live_keys_missing") {

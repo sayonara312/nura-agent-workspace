@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { MCPClient } from "@mastra/mcp";
@@ -226,12 +227,20 @@ export function validateMcpHttpUrl(rawUrl: string): URL | null {
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error(`Invalid MCP HTTP URL: ${trimmed.slice(0, 120)}`);
+    const safeSample = sanitizeUntrustedContent(trimmed.split("?")[0] ?? "")
+      .sanitized.slice(0, 80);
+    throw new Error(`Invalid MCP HTTP URL: ${safeSample}`);
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(
       `Unsupported MCP URL scheme "${parsed.protocol}". Only http: and https: are allowed.`,
+    );
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error(
+      "Blocked MCP HTTP URL: embedded credentials are not allowed in URLs.",
     );
   }
 
@@ -355,12 +364,31 @@ const serverIdSchema = z
   .max(64, "Server ID must be at most 64 characters")
   .regex(/^[a-z0-9_]+$/i, "Server ID must be alphanumeric/underscore");
 
+export const MCP_SERVER_SOURCES = ["catalog", "manual", "import"] as const;
+export type McpServerSource = (typeof MCP_SERVER_SOURCES)[number];
+
+const mcpVersionSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9._+-]+$/, "Version must be alphanumeric (e.g. 1.2.3)");
+
+const mcpChecksumSchema = z
+  .string()
+  .regex(/^sha256:[a-f0-9]{64}$/i, "Checksum must be sha256:<64 hex chars>");
+
+const UNSAFE_STDIO_COMMAND_RE = /[;&|`$<>\0\r\n]/;
+
 const baseServerSchema = z.object({
   label: z.string().min(1).max(120),
   platform: z.enum(MCP_PLATFORMS),
   enabled: z.boolean().default(false),
   description: z.string().max(400).optional(),
   toolPolicies: z.record(z.string().min(1).max(128), mcpToolPolicySchema).optional(),
+  /** Provenance / pinning metadata (ASI04 supply-chain tracking). */
+  source: z.enum(MCP_SERVER_SOURCES).optional(),
+  version: mcpVersionSchema.optional(),
+  checksum: mcpChecksumSchema.optional(),
 });
 
 export const httpServerSchema = baseServerSchema.extend({
@@ -385,8 +413,22 @@ export const httpServerSchema = baseServerSchema.extend({
 
 export const stdioServerSchema = baseServerSchema.extend({
   transport: z.literal("stdio"),
-  command: z.string().min(1).max(256),
-  args: z.array(z.string().max(512)).max(64).default([]),
+  command: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .refine((val) => !UNSAFE_STDIO_COMMAND_RE.test(val), {
+      message: "STDIO command must not contain shell control characters",
+    }),
+  args: z
+    .array(
+      z.string().max(512).refine((val) => !val.includes("\0"), {
+        message: "STDIO args must not contain null bytes",
+      }),
+    )
+    .max(64)
+    .default([]),
   env: z.record(z.string().min(1).max(128), z.string().max(2048)).optional(),
 });
 
@@ -408,6 +450,9 @@ export interface McpServerSummary {
   transport: McpServerEntry["transport"];
   enabled: boolean;
   description?: string;
+  source?: McpServerSource;
+  version?: string;
+  checksum?: string;
   missingEnvVars: string[];
   toolPolicies: Record<string, McpToolPolicy>;
   health: McpServerHealth;
@@ -544,6 +589,9 @@ function toServerSummary(id: string, entry: McpServerEntry): McpServerSummary {
     transport: entry.transport,
     enabled: entry.enabled,
     description: entry.description,
+    source: entry.source,
+    version: entry.version,
+    checksum: entry.checksum,
     missingEnvVars: collectMissingEnvVars(entry),
     toolPolicies: entry.toolPolicies ?? {},
     health: getMcpServerHealth(id),
@@ -619,7 +667,11 @@ export function createMcpServer(
   entry: McpServerEntry,
 ): McpServerSummary {
   const validId = serverIdSchema.parse(serverId);
-  const validEntry = mcpServerEntrySchema.parse(entry);
+  const parsedEntry = mcpServerEntrySchema.parse(entry);
+  const validEntry: McpServerEntry = {
+    ...parsedEntry,
+    source: parsedEntry.source ?? "manual",
+  };
   if (validEntry.transport === "http") {
     validateMcpHttpUrl(validEntry.url);
   }
@@ -643,6 +695,9 @@ export interface UpdateMcpServerPatch {
   platform?: McpServerEntry["platform"];
   enabled?: boolean;
   description?: string;
+  source?: McpServerSource;
+  version?: string;
+  checksum?: string;
   transport?: "http" | "stdio";
   url?: string;
   headers?: Record<string, string>;
@@ -710,6 +765,9 @@ export function previewMcpServerUpdate(
       platform: patch.platform ?? current.platform,
       enabled: patch.enabled ?? current.enabled,
       description: patch.description ?? current.description,
+      source: patch.source ?? current.source,
+      version: patch.version ?? current.version,
+      checksum: patch.checksum ?? current.checksum,
       toolPolicies: patch.toolPolicies ?? current.toolPolicies,
       transport: "http",
       url: nextUrl,
@@ -727,6 +785,9 @@ export function previewMcpServerUpdate(
       platform: patch.platform ?? current.platform,
       enabled: patch.enabled ?? current.enabled,
       description: patch.description ?? current.description,
+      source: patch.source ?? current.source,
+      version: patch.version ?? current.version,
+      checksum: patch.checksum ?? current.checksum,
       toolPolicies: patch.toolPolicies ?? current.toolPolicies,
       transport: "stdio",
       command:
@@ -873,6 +934,7 @@ export function importMcpConfig(
       );
       next = {
         ...entry,
+        source: entry.source ?? "import",
         url,
         headers: Object.keys(headers).length > 0 ? headers : undefined,
       };
@@ -881,6 +943,7 @@ export function importMcpConfig(
       const env = restoreRedactedRecord(entry.env ?? {}, prevEnv, "env");
       next = {
         ...entry,
+        source: entry.source ?? "import",
         args: restoreRedactedArgs(entry.args, prev?.transport === "stdio" ? prev.args : []),
         env: Object.keys(env).length > 0 ? env : undefined,
       };
@@ -1092,8 +1155,10 @@ export function createActiveMcpClient(filterIds?: string[]): {
     return { client: null, activeIds: [], skipped };
   }
 
+  // Unique per call: MCPClient shares instances by id, and closing one run's
+  // client must not disconnect another's.
   const client = new MCPClient({
-    id: `nura-mcp-${activeIds.sort().join("-")}`,
+    id: `nura-mcp-${activeIds.sort().join("-")}-${randomUUID()}`,
     servers: clientServers,
     timeout: 15_000,
   });
@@ -1118,8 +1183,10 @@ function matchToolToServer(
 
 /**
  * Discovers tools across all active MCP servers with fault isolation.
- * Filters out tools disabled by `toolPolicies` and wraps remaining tools
- * with `wrapMcpToolsWithGuardrails()`.
+ * `tools` (what agents get) leaves out tools disabled or approval-gated by
+ * `toolPolicies` (`toolDetails` lists them all) and is wrapped with
+ * `wrapMcpToolsWithGuardrails()`. The caller must `close()` when done, which
+ * ends the MCP connections and STDIO processes.
  */
 export async function discoverMcpTools(serverNames?: string[]): Promise<{
   tools: ToolsInput;
@@ -1127,11 +1194,19 @@ export async function discoverMcpTools(serverNames?: string[]): Promise<{
   activeIds: string[];
   skipped: Array<{ id: string; reason: string }>;
   errors: Record<string, string>;
+  close: () => Promise<void>;
 }> {
   const { servers } = loadMcpRegistryConfig();
   const { client, activeIds, skipped } = createActiveMcpClient(serverNames);
+  const close = async () => {
+    try {
+      await client?.disconnect();
+    } catch {
+      // Ignore cleanup error: the run or probe already has its result.
+    }
+  };
   if (!client) {
-    return { tools: {}, toolDetails: [], activeIds: [], skipped, errors: {} };
+    return { tools: {}, toolDetails: [], activeIds: [], skipped, errors: {}, close };
   }
 
   const start = Date.now();
@@ -1167,7 +1242,8 @@ export async function discoverMcpTools(serverNames?: string[]): Promise<{
         requireApproval,
       });
 
-      if (enabled) {
+      // No approval flow exists, so agents never receive a gated tool.
+      if (enabled && !requireApproval) {
         filteredRaw[fullName] = tool;
       }
     }
@@ -1177,8 +1253,9 @@ export async function discoverMcpTools(serverNames?: string[]): Promise<{
     }
 
     const tools = wrapMcpToolsWithGuardrails(filteredRaw as ToolsInput);
-    return { tools, toolDetails, activeIds, skipped, errors: {} };
+    return { tools, toolDetails, activeIds, skipped, errors: {}, close };
   } catch (err) {
+    await close();
     const latencyMs = Date.now() - start;
     const msg = sanitizeUntrustedContent(
       err instanceof Error ? err.message : "MCP discovery failed",
@@ -1194,6 +1271,7 @@ export async function discoverMcpTools(serverNames?: string[]): Promise<{
       errors: {
         discovery: msg,
       },
+      close,
     };
   }
 }

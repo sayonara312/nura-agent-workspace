@@ -1,5 +1,6 @@
 /**
- * Phase 1 boundary contracts (docs/HANDOFF-phase1-boundaries.md, F1-F8 and F10).
+ * Phase 1 boundary contracts (docs/HANDOFF-phase1-boundaries.md, F1-F8 and F10)
+ * and the Phase 2 run pipeline ones (P2-*).
  * Each section proves one counter-example is blocked and the legitimate case
  * still works. Everything runs against temp files and loopback fake servers.
  */
@@ -64,7 +65,7 @@ async function startCaptureServer(status: number) {
 const FAKE_MCP_SOURCE = `
 const fs = require("node:fs");
 const log = process.argv[2];
-fs.appendFileSync(log, "launch\\n");
+fs.appendFileSync(log, "launch:" + process.pid + "\\n");
 const tool = (name, description) => ({ name, description, inputSchema: { type: "object", properties: {} } });
 let buffer = "";
 process.stdin.on("data", (chunk) => {
@@ -150,6 +151,16 @@ async function main() {
   const { TelegramChannelAdapter } = await import("@/mastra/channels/adapters/telegram-adapter");
   const { createLegacyWorkerDeduplicator } = await import("@/worker/mattermost-ws-worker");
   const { enqueueResearchJob } = await import("@/worker/queue");
+  const intentRouter = await import("@/mastra/chat/intent-router");
+  // Stub the fast intent router so route tests never make network calls or trip circuit breakers.
+  (intentRouter.chatRouterAgent as { generate: unknown }).generate = async (prompt: string) => ({
+    object: {
+      intent: "deep_research",
+      reason: "test_stub",
+      clarifyingQuestions: [],
+      researchBrief: prompt.replace(/^[\s\S]*Latest user message:\s*/, "").trim(),
+    },
+  });
   const mcpRoute = await import("@/app/api/mcp/servers/route");
   const mcpIdRoute = await import("@/app/api/mcp/servers/[id]/route");
   const researchRoute = await import("@/app/api/research/route");
@@ -952,6 +963,392 @@ async function main() {
     }
   });
 
+  // --- Phase 2 -------------------------------------------------------------
+
+  const { eq } = await import("drizzle-orm");
+  const { db } = await import("@/db");
+  const { researchSchedules } = await import("@/db/schema");
+  const { createSchedule, listResearchRuns } = await import("@/db/repository");
+  const { getRunUsageTotal } = await import("@/db/governance-repository");
+  const { getAgentModel } = await import("@/mastra/models/config");
+  const agents = await import("@/mastra/agents");
+  const { selectSkillsForQuery } = await import("@/mastra/skills/loader");
+  const { executeResearchJob } = await import("@/worker/research-worker");
+  const { runDeepResearchWithEvents } = await import("@/mastra/workflows/deep-research");
+  const tickRoute = await import("@/app/api/schedules/tick/route");
+  const scheduleRoute = await import("@/app/api/schedules/[id]/route");
+
+  /** Queue that rejects any job mentioning "poison". */
+  const flaky = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      res.writeHead(body.includes("poison") ? 500 : 200, { "content-type": "application/json" });
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => flaky.listen(0, "127.0.0.1", resolve));
+  const flakyUrl = `http://127.0.0.1:${(flaky.address() as { port: number }).port}`;
+  async function withFlakyQueue(fn: () => Promise<void>) {
+    process.env.INNGEST_EVENT_URL = flakyUrl;
+    try {
+      await fn();
+    } finally {
+      process.env.INNGEST_EVENT_URL = queue.url;
+    }
+  }
+  const runsMatching = async (marker: string) =>
+    (await listResearchRuns(200)).filter((r) => r.query.includes(marker));
+
+  await check("P2-1 research and chat: an enqueue failure marks the run failed", () =>
+    withFlakyQueue(async () => {
+      await assert.rejects(
+        () =>
+          researchRoute.POST(
+            makeReq("http://localhost/api/research", "POST", "infra", { query: "poison research" }),
+          ),
+        /queue:inngest/,
+      );
+      await assert.rejects(() => postMessage("deep-researcher", "poison chat"), /queue:inngest/);
+      for (const marker of ["poison research", "poison chat"]) {
+        const [run] = await runsMatching(marker);
+        assert.equal(run.status, "failed", marker);
+      }
+      // The stored chat query stays the user's content; only the job is composed.
+      assert.equal((await runsMatching("poison chat"))[0].query, "poison chat");
+      const [failedRun] = await runsMatching("poison research");
+      assert.ok((await getResearchRunById(failedRun.id))!.errorMessage?.includes("queue:inngest"));
+    }),
+  );
+
+  const dueSchedule = async (name: string) => {
+    const row = await createSchedule({
+      name,
+      query: "nightly status",
+      cronExpression: "0 9 * * *",
+      role: "viewer",
+    });
+    await db
+      .update(researchSchedules)
+      .set({ nextRunAt: "2000-01-01T00:00:00.000Z" })
+      .where(eq(researchSchedules.id, row.id));
+    return row;
+  };
+
+  await check("P2-1 tick: one failing schedule does not stop the others", () =>
+    withFlakyQueue(async () => {
+      await dueSchedule("poison-first");
+      const good = await dueSchedule("healthy-second");
+      const res = await tickRoute.POST(
+        makeReq("http://localhost/api/schedules/tick", "POST", "infra"),
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as {
+        dueCount: number;
+        triggered: Array<{ scheduleId: string }>;
+        failed?: Array<{ name: string }>;
+      };
+      assert.equal(body.dueCount, 2);
+      assert.deepEqual(body.triggered.map((t) => t.scheduleId), [good.id]);
+      assert.deepEqual(body.failed?.map((f) => f.name), ["poison-first"]);
+      assert.equal((await runsMatching("poison-first"))[0].status, "failed");
+      assert.equal((await runsMatching("healthy-second"))[0].status, "queued");
+      assert.ok(await hasAudit("schedule.tick_executed", '"failedCount":1'));
+
+      await dueSchedule("poison-only");
+      const allFailed = await tickRoute.POST(
+        makeReq("http://localhost/api/schedules/tick", "POST", "infra"),
+      );
+      assert.equal(allFailed.status, 500, "nothing triggered is still an error for cron");
+    }),
+  );
+
+  await check("P2-1 triggerNow: an enqueue failure marks the run failed", () =>
+    withFlakyQueue(async () => {
+      const row = await dueSchedule("poison-now");
+      await assert.rejects(
+        () =>
+          scheduleRoute.PATCH(
+            makeReq(`http://localhost/api/schedules/${row.id}`, "PATCH", "infra", {
+              triggerNow: true,
+            }),
+            { params: Promise.resolve({ id: row.id }) },
+          ),
+        /queue:inngest/,
+      );
+      assert.equal((await runsMatching("poison-now"))[0].status, "failed");
+      await db.delete(researchSchedules).where(eq(researchSchedules.id, row.id));
+    }),
+  );
+
+  await check("P2-2 webhook returns 503 on queue failure and accepts the resend", () =>
+    withFlakyQueue(async () => {
+      process.env.MATTERMOST_WEBHOOK_TOKENS = "tok-default";
+      const res = await hook({ token: "tok-default", post_id: "q1", user_id: "q", text: "poison hook" });
+      assert.equal(res.status, 503);
+      assert.equal(res.body.code, "QUEUE_UNAVAILABLE");
+      assert.ok(String(res.body.text).includes("gửi lại"));
+      assert.equal((await runsMatching("poison hook"))[0].status, "failed");
+      const retry = await hook({ token: "tok-default", post_id: "q1", user_id: "q", text: "fine now" });
+      assert.equal(retry.status, 200);
+      assert.equal(retry.body.duplicate, undefined);
+    }),
+  );
+
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const launchedPids = () => [...readLog().matchAll(/launch:(\d+)/g)].map((m) => Number(m[1]));
+  async function assertAllExited() {
+    const pids = launchedPids();
+    assert.ok(pids.length > 0, "the MCP process was launched");
+    for (let i = 0; i < 100 && pids.some(alive); i += 1) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.deepEqual(pids.filter(alive), [], "MCP processes must be closed");
+  }
+
+  await check("P2-6 agents never receive approval-gated tools", async () => {
+    registry.createMcpServer("gate_srv", stdioEntry());
+    const gated = await registry.discoverMcpTools(["gate_srv"]);
+    try {
+      assert.deepEqual(Object.keys(gated.tools).sort(), [
+        "gate_srv_list_items",
+        "gate_srv_sync_items",
+      ]);
+      assert.equal(gated.toolDetails.length, 3);
+      assert.equal(
+        gated.toolDetails.find((t) => t.toolName === "delete_item")?.requireApproval,
+        true,
+      );
+    } finally {
+      await gated.close?.();
+    }
+
+    registry.setMcpToolPolicy("gate_srv", "delete_item", { requireApproval: false });
+    registry.setMcpToolPolicy("gate_srv", "sync_items", { requireApproval: true });
+    const opened = await registry.discoverMcpTools(["gate_srv"]);
+    try {
+      assert.deepEqual(Object.keys(opened.tools).sort(), [
+        "gate_srv_delete_item",
+        "gate_srv_list_items",
+      ]);
+    } finally {
+      await opened.close?.();
+    }
+  });
+
+  await check("P2-7 discovery closes MCP processes (close, probe, errors)", async () => {
+    fs.rmSync(fakeLog, { force: true });
+    // The client may launch a server more than once while negotiating.
+    const first = await registry.discoverMcpTools(["gate_srv"]);
+    const ofFirst = launchedPids();
+    const second = await registry.discoverMcpTools(["gate_srv"]);
+    const ofSecond = launchedPids().slice(ofFirst.length);
+    assert.ok(ofSecond.some(alive), "the second client is connected");
+    await first.close();
+    await first.close();
+    // Closing one discovery must not tear down another with the same servers.
+    assert.ok(ofSecond.some(alive), "the second client stays connected");
+    await second.close();
+    await assertAllExited();
+
+    fs.rmSync(fakeLog, { force: true });
+    const probe = await mcpGet("?probe=1", "infra");
+    assert.equal(probe.status, 200);
+    await assertAllExited();
+
+    const empty = await registry.discoverMcpTools([]);
+    await empty.close();
+  });
+
+  await check("P2-8 an agent without skills loads none", async () => {
+    const all = await platform.listSkills();
+    assert.ok(all.some((s) => s.id === "deep-research-vn"));
+    const none = selectSkillsForQuery("deep-research-vn please", all, []);
+    assert.deepEqual(none.loaded, []);
+    assert.deepEqual(none.catalog, []);
+    assert.equal(none.promptBlock, "");
+    const one = selectSkillsForQuery("deep-research-vn please", all, ["deep-research-vn"]);
+    assert.deepEqual(one.loaded.map((s) => s.id), ["deep-research-vn"]);
+  });
+
+  /** Replaces the four LLM agents so the real workflow runs without a network. */
+  const prompts: Record<"plan" | "research" | "critic" | "synth", string[]> = {
+    plan: [],
+    research: [],
+    critic: [],
+    synth: [],
+  };
+  const researcherModels: string[] = [];
+  let failResearch = false;
+  const stub = (agent: object, fn: (prompt: string) => unknown) => {
+    (agent as { generate: unknown }).generate = async (prompt: string) => ({ object: fn(prompt) });
+  };
+  const subQuery = { id: "q1", question: "q", searchQueries: ["q"], rationale: "r" };
+  const citation = { id: "C1", title: "t", url: "https://example.com/a", snippet: "s" };
+  stub(agents.orchestratorAgent, (p) => {
+    prompts.plan.push(p);
+    return { objective: "o", scope: "s", subQueries: [subQuery] };
+  });
+  stub(agents.researcherAgent, (p) => {
+    prompts.research.push(p);
+    researcherModels.push(getAgentModel("researcher"));
+    if (failResearch) throw new Error("400 invalid request");
+    return {
+      subQueryId: "q1",
+      summary: "sum",
+      findings: Array.from({ length: 30 }, (_, i) => ({
+        subQueryId: "q1",
+        claim: `claim ${i} ${"c".repeat(200)}`,
+        evidence: "e".repeat(600),
+        citationIds: ["C1"],
+        confidence: "high",
+      })),
+      citations: [citation],
+    };
+  });
+  stub(agents.criticAgent, (p) => {
+    prompts.critic.push(p);
+    return { isSufficient: true, score: 90, strengths: [], gaps: [], followUpQueries: [] };
+  });
+  stub(agents.synthesizerAgent, (p) => {
+    prompts.synth.push(p);
+    return {
+      title: "t",
+      executiveSummary: "s [C1]",
+      sections: [{ heading: "h", bodyMarkdown: "b [C1]" }],
+      keyTakeaways: ["k [C1]"],
+      limitations: [],
+      citations: [citation],
+    };
+  });
+  const tier = (model: string) => ({ model, maxRetries: 0, fallback: [] });
+  const role = (name: string) => ({
+    defaultTier: "standard",
+    tiers: {
+      fast: tier(`openai/${name}`),
+      standard: tier(`openai/${name}`),
+      deep: tier(`openai/${name}`),
+    },
+  });
+  fs.writeFileSync(
+    process.env.MODEL_CONFIG_PATH!,
+    JSON.stringify({
+      orchestrator: role("model-orch"),
+      researcher: role("model-research"),
+      critic: role("model-critic"),
+      synthesizer: role("model-synth"),
+    }),
+  );
+
+  await check("P2-7 a research run closes its MCP processes, also when it fails", async () => {
+    fs.rmSync(fakeLog, { force: true });
+    await runDeepResearchWithEvents("check items", 1, () => {}, { allowedMcpServers: ["gate_srv"] });
+    await assertAllExited();
+
+    fs.rmSync(fakeLog, { force: true });
+    failResearch = true;
+    try {
+      await assert.rejects(() =>
+        runDeepResearchWithEvents("check items", 1, () => {}, { allowedMcpServers: ["gate_srv"] }),
+      );
+    } finally {
+      failResearch = false;
+    }
+    await assertAllExited();
+  });
+
+  await check("P2-9 agent settings reach prompts, researcher model and context budget", async () => {
+    const agent = await platform.createAgentProfile({
+      name: "Tuned",
+      description: "d",
+      rolePrompt: `ROLE-SENTINEL answer as an auditor ${SECRET}`,
+      modelRole: "critic",
+      tokenBudget: 500,
+      allowedMcpServers: [],
+    });
+    assert.equal((await postMessage(agent.id, "audit the release")).res.status, 202);
+    const job = lastJob() as Json & { runId: string; query: string };
+    assert.equal(job.modelRole, "critic");
+    assert.equal(job.tokenBudget, 500);
+    assert.ok(String(job.rolePrompt).includes("ROLE-SENTINEL"));
+    assert.equal(String(job.rolePrompt).includes(SECRET), false);
+
+    for (const list of Object.values(prompts)) list.length = 0;
+    researcherModels.length = 0;
+    await executeResearchJob(job as unknown as Parameters<typeof executeResearchJob>[0]);
+    for (const step of ["plan", "research", "synth"] as const) {
+      assert.ok(prompts[step][0]?.includes("ROLE-SENTINEL"), `${step} prompt has the role`);
+    }
+    assert.deepEqual(researcherModels, ["openai/model-critic"]);
+    const usage = (await getRunUsageTotal(job.runId)).rows;
+    const models = Object.fromEntries(usage.map((u) => [u.agentRole, u.model]));
+    assert.deepEqual(models, {
+      orchestrator: "openai/model-orch",
+      researcher: "openai/model-critic",
+      critic: "openai/model-critic",
+      synthesizer: "openai/model-synth",
+    });
+    assert.equal((await getResearchRunById(job.runId))!.status, "completed");
+    assert.ok(prompts.critic[0].length < 500 * 4 + 400, "critic context is capped");
+
+    const statuses = async (tokenBudget?: number) => {
+      const seen: string[] = [];
+      await runDeepResearchWithEvents(
+        "q".repeat(20),
+        1,
+        (e) => void (e.type === "status" && seen.push(e.message)),
+        { allowedMcpServers: [], tokenBudget },
+      );
+      return seen.join("\n");
+    };
+    const small = await statuses(500);
+    assert.equal(small.match(/\/500 tok/g)?.length, 3, "planner, critic and synthesizer");
+    const large = await statuses(32_000);
+    for (const limit of ["/2000 tok", "/5000 tok", "/8000 tok"]) assert.ok(large.includes(limit), limit);
+    assert.ok((await statuses()).includes("/8000 tok"));
+  });
+
+  await check("P2-9 agent fields reach inngest and trigger intact", async () => {
+    const payload = {
+      runId: "r-agent",
+      query: "q",
+      maxSubAgents: 1,
+      mode: "live" as const,
+      rolePrompt: `be brief ${SECRET}`,
+      modelRole: "critic" as const,
+      tokenBudget: 900,
+    };
+    process.env.TRIGGER_SECRET_KEY = "boundary-trigger-key";
+    try {
+      for (const provider of ["inngest", "trigger"]) {
+        process.env.QUEUE_PROVIDER = provider;
+        let sent: Json = {};
+        await enqueueResearchJob(payload, {
+          fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body)) as { data?: Json; payload?: Json };
+            sent = (body.data ?? body.payload)!;
+            return Response.json({});
+          }) as typeof fetch,
+        });
+        assert.equal(sent.modelRole, "critic", provider);
+        assert.equal(sent.tokenBudget, 900, provider);
+        assert.ok(String(sent.rolePrompt).startsWith("be brief "), provider);
+        assert.equal(String(sent.rolePrompt).includes(SECRET), false, provider);
+      }
+    } finally {
+      process.env.QUEUE_PROVIDER = "inngest";
+      delete process.env.TRIGGER_SECRET_KEY;
+    }
+  });
+
+  flaky.close();
   queue.close();
   client.close();
   try {

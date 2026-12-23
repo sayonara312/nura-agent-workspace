@@ -96,6 +96,7 @@ export function ensureDbInitialized(): Promise<void> {
           cron_expression TEXT NOT NULL,
           time_zone TEXT NOT NULL,
           role TEXT NOT NULL,
+          created_by_role TEXT NOT NULL DEFAULT 'viewer',
           max_sub_agents INTEGER NOT NULL,
           enabled INTEGER NOT NULL,
           last_run_at TEXT,
@@ -105,6 +106,16 @@ export function ensureDbInitialized(): Promise<void> {
           updated_at TEXT NOT NULL
         );
       `);
+      // Backfill `created_by_role` on pre-existing databases (fail-closed default 'viewer').
+      const scheduleCols = await client.execute(`PRAGMA table_info(research_schedules);`);
+      const hasCreatedByRole = scheduleCols.rows.some(
+        (r) => String((r as Record<string, unknown>).name) === "created_by_role",
+      );
+      if (!hasCreatedByRole) {
+        await client.execute(
+          `ALTER TABLE research_schedules ADD COLUMN created_by_role TEXT NOT NULL DEFAULT 'viewer';`,
+        );
+      }
       await client.execute(`
         CREATE TABLE IF NOT EXISTS agent_profiles (
           id TEXT PRIMARY KEY NOT NULL,

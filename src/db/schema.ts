@@ -96,6 +96,10 @@ export const researchSchedules = sqliteTable("research_schedules", {
   cronExpression: text("cron_expression").notNull(),
   timeZone: text("time_zone").notNull(),
   role: text("role").$type<"viewer" | "product" | "infra" | "admin">().notNull(),
+  createdByRole: text("created_by_role")
+    .$type<"viewer" | "product" | "infra" | "admin">()
+    .notNull()
+    .default("viewer"),
   maxSubAgents: integer("max_sub_agents").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull(),
   lastRunAt: text("last_run_at"),

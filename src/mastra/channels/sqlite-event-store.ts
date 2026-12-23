@@ -234,6 +234,11 @@ export class SqliteChannelEventStore implements ChannelEventStore {
     return true;
   }
 
+  release(connectionId: string, externalEventId: string): void {
+    this.assertOpen();
+    this.deleteOneStmt.run(connectionId.trim(), externalEventId.trim());
+  }
+
   pruneExpired(): number {
     this.assertOpen();
     const result = this.deleteExpiredStmt.run(this.now());

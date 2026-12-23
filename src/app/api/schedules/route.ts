@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse, connection } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import { createSchedule, listSchedules } from "@/db/repository";
@@ -14,8 +14,15 @@ const createSchema = z.object({
   enabled: z.boolean().default(true),
 });
 
-export async function GET() {
-  await connection();
+export async function GET(request: NextRequest) {
+  const auth = await requireAuthorization(request, {
+    permission: "canManageMcp",
+    deniedAction: "schedule.list_denied",
+    targetType: "schedule",
+    targetId: "all",
+    message: "Forbidden: only infra or admin can list schedules.",
+  });
+  if (!auth.ok) return auth.response;
   const schedules = await listSchedules();
   return NextResponse.json({ schedules });
 }
@@ -60,13 +67,20 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const schedule = await createSchedule(parsed.data);
+    const schedule = await createSchedule({
+      ...parsed.data,
+      createdByRole: auth.role,
+    });
     await appendAuditLog({
       actorRole: auth.role,
       action: "schedule.created",
       targetType: "schedule",
       targetId: schedule.id,
-      detail: { role: schedule.role, enabled: schedule.enabled },
+      detail: {
+        role: schedule.role,
+        createdByRole: schedule.createdByRole,
+        enabled: schedule.enabled,
+      },
     });
     return NextResponse.json({ schedule }, { status: 201 });
   } catch (err) {

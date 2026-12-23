@@ -4,6 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { listMcpPlatformCatalog } from "@/mastra/mcp/catalog";
 import {
+  summarizeMcpProvenance,
+  validateMcpRegistrationEntry,
+} from "@/mastra/mcp/control-access";
+import {
   MCP_PLATFORMS,
   REDACTED_SECRET_PLACEHOLDER,
   classifyToolRisk,
@@ -224,6 +228,103 @@ async function main() {
 
     // Clean up test server
     deleteMcpServer("notion_test");
+  });
+
+  await check("ASI04 blocks credentialed/malformed URLs, unsafe STDIO commands, bad pins without leaking secrets", () => {
+    const urlSecret = "sk-mcp-url-sentinel-9876543210abcd";
+    const validHash = `sha256:${"a".repeat(64)}`;
+
+    // Embedded credentials in HTTP URL must fail closed without echoing the secret.
+    assert.throws(
+      () => validateMcpHttpUrl(`https://bot:${urlSecret}@mcp.example.com/mcp`),
+      (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return msg.includes("embedded credentials") && !msg.includes(urlSecret);
+      },
+    );
+
+    // Malformed URL with secret in query must not leak the secret in the error.
+    assert.throws(
+      () => validateMcpHttpUrl(`not-a-url?token=${urlSecret}`),
+      (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return msg.includes("Invalid MCP HTTP URL") && !msg.includes(urlSecret);
+      },
+    );
+
+    // Registration boundary helper returns error without leaking secret.
+    const regErr = validateMcpRegistrationEntry({
+      label: "Cred URL",
+      platform: "custom",
+      transport: "http",
+      enabled: false,
+      url: `https://bot:${urlSecret}@mcp.example.com/mcp`,
+    });
+    assert.ok(regErr && !regErr.includes(urlSecret));
+
+    // Unsafe STDIO command with shell control chars must fail closed.
+    for (const badCmd of ["npx; rm -rf /", "node | cat /etc/passwd", "cmd\nwhoami", "sh $(id)"]) {
+      assert.throws(() =>
+        createMcpServer("bad_stdio_cmd", {
+          label: "Bad STDIO",
+          platform: "custom",
+          transport: "stdio",
+          enabled: false,
+          command: badCmd,
+          args: [],
+        }),
+      );
+    }
+
+    // Invalid version or checksum format must fail closed.
+    assert.throws(() =>
+      createMcpServer("bad_version", {
+        label: "Bad Version",
+        platform: "custom",
+        transport: "http",
+        enabled: false,
+        url: "https://mcp.example.com/mcp",
+        version: "1.0.0;drop",
+      }),
+    );
+    assert.throws(() =>
+      createMcpServer("bad_checksum", {
+        label: "Bad Checksum",
+        platform: "custom",
+        transport: "http",
+        enabled: false,
+        url: "https://mcp.example.com/mcp",
+        checksum: "md5:1234",
+      }),
+    );
+
+    // Valid pinned metadata is recorded on create and surfaced in summaries & provenance helper.
+    const pinned = createMcpServer("pinned_srv", {
+      label: "Pinned Server",
+      platform: "notion",
+      transport: "http",
+      enabled: false,
+      url: "https://mcp.notion.com/mcp",
+      version: "1.4.2",
+      checksum: validHash,
+    });
+    assert.equal(pinned.source, "manual");
+    assert.equal(pinned.version, "1.4.2");
+    assert.equal(pinned.checksum, validHash);
+    assert.deepEqual(
+      summarizeMcpProvenance({
+        label: "Pinned Server",
+        platform: "notion",
+        transport: "http",
+        enabled: false,
+        url: "https://mcp.notion.com/mcp",
+        version: "1.4.2",
+        checksum: validHash,
+      }),
+      { source: "manual", version: "1.4.2", hasChecksum: true },
+    );
+
+    deleteMcpServer("pinned_srv");
   });
 
   try {

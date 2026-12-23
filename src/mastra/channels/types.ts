@@ -123,7 +123,24 @@ export interface ChannelHealth {
   rateLimitedCount: number;
 }
 
+/**
+ * The event could not be queued and its dedup key was released. Adapters with
+ * redelivery must not acknowledge it, so the platform sends it again.
+ */
+export class ChannelSubmitError extends Error {
+  readonly connectionId: string;
+  readonly externalEventId: string;
+
+  constructor(connectionId: string, externalEventId: string, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "ChannelSubmitError";
+    this.connectionId = connectionId;
+    this.externalEventId = externalEventId;
+  }
+}
+
 export interface ChannelAdapterHandlers {
+  /** Rejects with `ChannelSubmitError` when the event should be redelivered. */
   onEvent: (event: NormalizedInboundEvent) => Promise<void>;
   onError?: (connectionId: string, err: unknown) => void;
 }
@@ -158,6 +175,8 @@ export interface ChannelRolePolicy {
 export interface ChannelEventStore {
   tryAcquire(connectionId: string, externalEventId: string): boolean;
   has(connectionId: string, externalEventId: string): boolean;
+  /** Forgets an acquired key so a redelivery of a failed event is accepted. */
+  release(connectionId: string, externalEventId: string): void;
 }
 
 export class InMemoryChannelEventStore implements ChannelEventStore {
@@ -220,6 +239,10 @@ export class InMemoryChannelEventStore implements ChannelEventStore {
       return false;
     }
     return true;
+  }
+
+  release(connectionId: string, externalEventId: string): void {
+    this.seen.delete(this.key(connectionId, externalEventId));
   }
 
   get size(): number {

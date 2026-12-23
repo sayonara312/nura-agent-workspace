@@ -63,6 +63,20 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
 
 const VALID_ROLES = new Set<AgentRole>(["viewer", "product", "infra", "admin"]);
 
+const ROLE_RANK: Record<AgentRole, number> = {
+  viewer: 0,
+  product: 1,
+  infra: 2,
+  admin: 3,
+};
+
+/** Returns the least-privileged role between `a` and `b`. Unknown values fall back to `"viewer"`. */
+export function minAgentRole(a: AgentRole, b: AgentRole): AgentRole {
+  const safeA: AgentRole = VALID_ROLES.has(a) ? a : "viewer";
+  const safeB: AgentRole = VALID_ROLES.has(b) ? b : "viewer";
+  return ROLE_RANK[safeA] <= ROLE_RANK[safeB] ? safeA : safeB;
+}
+
 export function getRolePolicy(role: AgentRole): RolePolicy {
   return ROLE_POLICIES[role] ?? ROLE_POLICIES.viewer;
 }
@@ -75,22 +89,36 @@ function constantTimeEqual(a: string, b: string): boolean {
 }
 
 /**
+ * Returns true when `NURA_AUTH_PROXY_SECRET` is configured (non-empty after trim).
+ */
+export function isAuthProxySecretConfigured(): boolean {
+  return Boolean(process.env.NURA_AUTH_PROXY_SECRET?.trim());
+}
+
+/**
  * Resolves the caller's role from an upstream auth proxy header (`x-nura-role`),
  * falling back to `NURA_DEFAULT_ROLE` (defaults to least-privilege "viewer").
- * When `NURA_AUTH_PROXY_SECRET` is configured, `x-nura-role` is trusted ONLY if
- * `x-nura-proxy-secret` matches in constant time (fail-closed to "viewer").
+ * - When `NURA_AUTH_PROXY_SECRET` is configured, `x-nura-role` is trusted ONLY if
+ *   `x-nura-proxy-secret` matches in constant time (fail-closed to "viewer").
+ * - When `NODE_ENV === "production"` and `NURA_AUTH_PROXY_SECRET` is missing,
+ *   `x-nura-role` is never trusted (fail-closed to "viewer").
  */
 export function resolveRoleFromHeaders(headers: Headers): AgentRole {
   const proxySecret = process.env.NURA_AUTH_PROXY_SECRET?.trim();
+  const isProduction = process.env.NODE_ENV === "production";
   const fromHeader = headers.get("x-nura-role")?.trim().toLowerCase() as
     | AgentRole
     | undefined;
   if (fromHeader && VALID_ROLES.has(fromHeader)) {
-    if (proxySecret) {
-      const provided = headers.get("x-nura-proxy-secret")?.trim() ?? "";
-      if (!provided || !constantTimeEqual(provided, proxySecret)) {
+    if (!proxySecret) {
+      if (isProduction) {
         return "viewer";
       }
+      return fromHeader;
+    }
+    const provided = headers.get("x-nura-proxy-secret")?.trim() ?? "";
+    if (!provided || !constantTimeEqual(provided, proxySecret)) {
+      return "viewer";
     }
     return fromHeader;
   }

@@ -19,6 +19,7 @@
     "test:schema": "tsx src/db/schema-drift.test.ts",
     "test:tools": "tsx src/mastra/tools/tool-guardrails-contract.test.ts",
     "test:queue": "tsx src/worker/queue-contract.test.ts",
+    "test:cancel": "tsx src/worker/run-cancel-contract.test.ts",
     "test:hardening": "tsx src/mastra/governance/hardening-contract.test.ts",
     "test:layout": "tsx src/layout/layout-contract.test.ts",
     "test:control-plane": "tsx src/mastra/models/control-plane.test.ts",
@@ -28,7 +29,9 @@
     "test:agent-mcp": "tsx src/mastra/auth/agent-mcp-contract.test.ts",
     "test:db": "tsx src/db/admin-repository.test.ts",
     "test:boundary": "tsx src/mastra/governance/boundary-contract.test.ts",
-    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy && npm run test:no-fake && npm run test:mcp && npm run test:agent-mcp && npm run test:db && npm run test:boundary"
+    "test:router": "tsx src/mastra/chat/intent-router.test.ts",
+    "test:prompt-leak": "tsx src/mastra/security/prompt-leak-contract.test.ts",
+    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:cancel && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy && npm run test:no-fake && npm run test:mcp && npm run test:agent-mcp && npm run test:db && npm run test:boundary && npm run test:router && npm run test:prompt-leak"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.142",

@@ -8,7 +8,7 @@ import {
   TelegramConfigError,
   type TelegramUpdate,
 } from "@/mastra/channels/adapters/telegram-adapter";
-import { ChannelDispatcher } from "@/mastra/channels/dispatcher";
+import { ChannelDispatcher, resolveChannelRole } from "@/mastra/channels/dispatcher";
 import {
   buildAdaptersFromRegistry,
   clearChannelAdapterFactories,
@@ -19,6 +19,8 @@ import { SqliteChannelEventStore } from "@/mastra/channels/sqlite-event-store";
 import { ChannelSupervisor } from "@/mastra/channels/supervisor";
 import {
   ChannelConnectionConfigSchema,
+  ChannelSubmitError,
+  InMemoryChannelEventStore,
   type ChannelAdapter,
   type ChannelAdapterHandlers,
   type ChannelConnectionConfig,
@@ -26,6 +28,7 @@ import {
   type ChannelReplyTarget,
   type NormalizedInboundEvent,
 } from "@/mastra/channels/types";
+import { MattermostRateLimiter } from "@/mastra/integrations/mattermost-shared";
 import type { WebSocketLike } from "@/worker/mattermost-ws-worker";
 import type { ResearchJobPayload } from "@/worker/research-worker";
 
@@ -716,6 +719,408 @@ async function main() {
         // Windows may briefly retain SQLite handles after close().
       }
     }
+  });
+
+  // --- Phase 2 (F13, F14, F15a) -------------------------------------------
+
+  const ready = () => ({
+    ready: true,
+    hasLlm: true,
+    hasSearch: true,
+    missing: [],
+    configuredLlmIds: ["openai"],
+    message: "ok",
+  });
+  const silent = { info: () => {}, warn: () => {}, error: () => {} };
+  const okEnqueue = async () => ({ provider: "local", enqueuedAt: new Date().toISOString() });
+  const connection = (
+    id: string,
+    extra: Partial<ChannelConnectionConfig> = {},
+  ): ChannelConnectionConfig => ({
+    id,
+    platform: "mattermost",
+    enabled: true,
+    mode: "websocket",
+    defaultRole: "viewer",
+    ...extra,
+  });
+  const inbound = (
+    connectionId: string,
+    externalEventId: string,
+    extra: Partial<NormalizedInboundEvent> = {},
+  ): NormalizedInboundEvent => ({
+    connectionId,
+    platform: "mattermost",
+    externalEventId,
+    channelId: "c1",
+    threadId: "",
+    userId: "u1",
+    userName: "linh",
+    teamDomain: "",
+    text: "check the gateway",
+    isDirectMessage: true,
+    isMention: false,
+    ...extra,
+  });
+
+  await check("F13 rateLimit applies per connection; others keep the injected limiter", async () => {
+    let runs = 0;
+    const connectionLimiters = new Map();
+    const make = () =>
+      new ChannelDispatcher({
+        connectionLimiters,
+        rateLimiter: new MattermostRateLimiter({ maxRequests: 2, windowMs: 60_000 }),
+        checkReadiness: ready,
+        createRun: async () => `run-${++runs}`,
+        enqueueJob: okEnqueue,
+        auditLog: async () => {},
+      });
+    const tight = new MockSlackAdapter(
+      "tight",
+      connection("tight", { rateLimit: { maxRequests: 1, windowMs: 60_000 } }),
+    );
+    const loose = new MockSlackAdapter("loose", connection("loose"));
+    assert.equal((await make().dispatch(inbound("tight", "1"), tight)).status, "accepted");
+    // A new dispatcher sharing the map (webhook route) keeps counting.
+    assert.equal((await make().dispatch(inbound("tight", "2"), tight)).status, "rate_limited");
+    const dispatcher = make();
+    assert.equal((await dispatcher.dispatch(inbound("loose", "1"), loose)).status, "accepted");
+    assert.equal((await dispatcher.dispatch(inbound("loose", "2"), loose)).status, "accepted");
+    assert.equal((await dispatcher.dispatch(inbound("loose", "3"), loose)).status, "rate_limited");
+  });
+
+  await check("F13 role order: teamRoleMap, env team lists (no map), defaultRole; never admin", () => {
+    const role = (
+      teamDomain: string,
+      extra: Partial<ChannelConnectionConfig>,
+      platform: "mattermost" | "slack" = "mattermost",
+    ) =>
+      resolveChannelRole(inbound("c", "e", { teamDomain }), {
+        platform,
+        config: connection("c", extra),
+      });
+    assert.equal(role("ops", { teamRoleMap: { ops: "product" } }), "product");
+    assert.equal(role("ops", { defaultRole: "product" }), "infra", "env list wins without a map");
+    assert.equal(role("guests", { defaultRole: "product" }), "product", "no env match");
+    assert.equal(role("", { defaultRole: "infra" }), "infra");
+    assert.equal(role("ops", { teamRoleMap: { x: "infra" }, defaultRole: "product" }), "product");
+    assert.equal(role("ops", { defaultRole: "product" }, "slack"), "product");
+    assert.equal(role("x", { defaultRole: "admin" as never }), "viewer");
+    assert.equal(resolveChannelRole(inbound("c", "e"), { platform: "mattermost" }), "viewer");
+  });
+
+  await check("F15a failed submit releases the dedup key, asks to resend and surfaces", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nura-release-"));
+    const sqlite = new SqliteChannelEventStore({ dbPath: path.join(tmp, "events.db") });
+    try {
+      for (const store of [new InMemoryChannelEventStore(), sqlite]) {
+        let down = true;
+        const failedRuns: string[] = [];
+        const enqueued: ResearchJobPayload[] = [];
+        const dispatcher = new ChannelDispatcher({
+          eventStore: store,
+          rateLimiter: new MattermostRateLimiter({ maxRequests: 1, windowMs: 60_000 }),
+          checkReadiness: ready,
+          createRun: async () => "run-x",
+          markRunFailed: async (runId) => void failedRuns.push(runId),
+          enqueueJob: async (payload) => {
+            if (down) throw new Error("queue offline");
+            enqueued.push(payload);
+            return okEnqueue();
+          },
+          auditLog: async () => {},
+        });
+        const adapter = new MockSlackAdapter("mm_q", connection("mm_q"));
+        const event = inbound("mm_q", "post-1");
+
+        await assert.rejects(() => dispatcher.dispatch(event, adapter), ChannelSubmitError);
+        await assert.rejects(() => dispatcher.dispatch(event, adapter), ChannelSubmitError);
+        assert.equal(store.has("mm_q", "post-1"), false, "key must be released");
+        assert.deepEqual(failedRuns, ["run-x", "run-x"]);
+        assert.equal(adapter.replies.length, 1, "one reply per failed event, not per redelivery");
+        assert.ok(adapter.replies[0].message.includes("gửi lại"));
+
+        down = false;
+        // Redelivery of the failed event is not charged to the rate limit again.
+        assert.equal((await dispatcher.dispatch(event, adapter)).status, "accepted");
+        assert.equal((await dispatcher.dispatch(event, adapter)).status, "duplicate");
+        assert.equal(enqueued.length, 1);
+      }
+    } finally {
+      sqlite.close();
+      try {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      } catch {
+        // Windows may briefly retain SQLite handles after close().
+      }
+    }
+  });
+
+  await check("F15a Telegram keeps the offset at a failed update despite the supervisor", async () => {
+    let down = true;
+    const offsets: number[] = [];
+    const enqueued: ResearchJobPayload[] = [];
+    const update = (id: number): TelegramUpdate => ({
+      update_id: id,
+      message: {
+        message_id: id,
+        from: { id: 5, is_bot: false, username: "linh" },
+        chat: { id: 77, type: "private" },
+        text: `question number ${id}`,
+      },
+    });
+    const tg = new TelegramChannelAdapter({
+      connectionId: "tg_q",
+      env: { TELEGRAM_BOT_TOKEN: "1:test" },
+      pollLoopEnabled: false,
+      logger: silent,
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/getMe")) {
+          return Response.json({ ok: true, result: { id: 9, username: "nura_bot" } });
+        }
+        if (url.endsWith("/getUpdates")) {
+          const { offset } = JSON.parse(String(init?.body)) as { offset: number };
+          offsets.push(offset);
+          return Response.json({
+            ok: true,
+            result: [update(10), update(11)].filter((u) => u.update_id >= offset),
+          });
+        }
+        return Response.json({ ok: true, result: {} });
+      }) as typeof fetch,
+    });
+    const supervisor = new ChannelSupervisor({
+      dispatcher: new ChannelDispatcher({
+        checkReadiness: ready,
+        createRun: async () => "run-tg",
+        markRunFailed: async () => {},
+        enqueueJob: async (payload) => {
+          if (down && payload.query.includes("number 11")) throw new Error("queue offline");
+          enqueued.push(payload);
+          return okEnqueue();
+        },
+        auditLog: async () => {},
+      }),
+      adapters: [tg],
+      logger: silent,
+    });
+    await supervisor.startAll();
+
+    await assert.rejects(() => tg.pollOnce(), ChannelSubmitError);
+    await assert.rejects(() => tg.pollOnce(), ChannelSubmitError);
+    down = false;
+    await tg.pollOnce();
+    await tg.pollOnce();
+    assert.deepEqual(offsets, [0, 11, 11, 12]);
+    assert.equal(enqueued.length, 2);
+    await supervisor.stopAll();
+  });
+
+  await check("F15a Mattermost socket replies to a failed post without an unhandled error", async () => {
+    const replies: Array<{ channel_id: string; root_id?: string; message: string }> = [];
+    const mm = new MattermostChannelAdapter({
+      connectionId: "mm_drop",
+      mmConfig: { baseUrl: "https://mm.example.internal", wsUrl: "wss://mm", token: "tok-drop" },
+      config: connection("mm_drop"),
+      fetchImpl: createFakeMmFetch(replies),
+      createWebSocket: (url) => new FakeWebSocket(url),
+      logger: silent,
+    });
+    const supervisor = new ChannelSupervisor({
+      dispatcher: new ChannelDispatcher({
+        checkReadiness: ready,
+        createRun: async () => "run-mm",
+        markRunFailed: async () => {},
+        enqueueJob: async () => {
+          throw new Error("queue offline");
+        },
+        auditLog: async () => {},
+      }),
+      adapters: [mm],
+      logger: silent,
+    });
+    await supervisor.startAll();
+    await mm.handleRawFrame(
+      JSON.stringify({
+        event: "posted",
+        data: {
+          channel_type: "D",
+          post: JSON.stringify({ id: "p1", user_id: "u", channel_id: "dm", message: "status check" }),
+        },
+      }),
+    );
+    assert.equal(replies.length, 1);
+    assert.ok(replies[0].message.includes("gửi lại"));
+    assert.ok(supervisor.getHealthSummary()[0].lastError);
+    await supervisor.stopAll();
+  });
+
+  await check("F14 Mattermost health follows auth failure, recovery and socket drops", async () => {
+    const sockets: FakeWebSocket[] = [];
+    const scheduled: Array<{ delay: number; fn: () => void }> = [];
+    const errors: string[] = [];
+    const mm = new MattermostChannelAdapter({
+      connectionId: "mm_health",
+      mmConfig: { baseUrl: "https://mm.example.internal", wsUrl: "wss://mm", token: "tok-health-1" },
+      fetchImpl: createFakeMmFetch([]),
+      createWebSocket: (url) => {
+        const ws = new FakeWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      backoffBaseMs: 100,
+      random: () => 1,
+      setTimeoutFn: ((fn: () => void, delay: number) => {
+        scheduled.push({ delay, fn });
+        return scheduled.length as unknown as ReturnType<typeof setTimeout>;
+      }) as typeof setTimeout,
+      clearTimeoutFn: (() => {}) as typeof clearTimeout,
+      logger: silent,
+    });
+    const supervisor = new ChannelSupervisor({
+      dispatcher: new ChannelDispatcher(),
+      adapters: [mm],
+      logger: { ...silent, warn: (msg) => void errors.push(msg) },
+    });
+    const health = () => supervisor.getHealthSummary()[0];
+    await supervisor.startAll();
+    assert.equal(health().status, "healthy");
+
+    const fail = JSON.stringify({ seq_reply: 1, status: "FAIL", error: { message: "bad tok-health-1" } });
+    await mm.handleRawFrame(fail);
+    assert.equal(health().status, "error");
+    assert.ok(health().lastError?.includes("auth"));
+    assert.equal(health().lastError?.includes("tok-health-1"), false);
+    assert.equal(errors.length, 1, "onError reaches the supervisor");
+    assert.equal(sockets[0].readyState, 3, "failed socket is closed");
+    assert.equal(scheduled.length, 1);
+
+    scheduled[0].fn();
+    assert.equal(health().status, "error", "still failing until auth is confirmed");
+    await mm.handleRawFrame(fail);
+    assert.equal(scheduled[1].delay, 200, "backoff grows while auth keeps failing");
+    scheduled[1].fn();
+
+    await mm.handleRawFrame(JSON.stringify({ seq_reply: 2, status: "OK" }));
+    assert.equal(health().status, "healthy");
+    assert.equal(health().lastError, null);
+
+    sockets[2].close();
+    assert.equal(health().status, "degraded");
+    scheduled[2].fn();
+    await mm.handleRawFrame(JSON.stringify({ seq_reply: 3, status: "OK" }));
+    assert.equal(health().status, "healthy");
+    assert.equal(health().lastError, null);
+    await supervisor.stopAll();
+    assert.equal(health().status, "stopped");
+  });
+
+  await check("F14 Telegram health is degraded/error while polling fails, then recovers", async () => {
+    let mode: "ok" | "down" | "auth" = "down";
+    const timers: Array<() => void> = [];
+    const tg = new TelegramChannelAdapter({
+      connectionId: "tg_health",
+      env: { TELEGRAM_BOT_TOKEN: "1:test" },
+      logger: silent,
+      setTimeoutFn: ((fn: () => void, delay: number) => {
+        // Request abort timers are long; only poll scheduling is captured.
+        if (delay <= 30_000) timers.push(fn);
+        return 1 as unknown as ReturnType<typeof setTimeout>;
+      }) as typeof setTimeout,
+      clearTimeoutFn: (() => {}) as typeof clearTimeout,
+      fetchImpl: (async (input: string | URL | Request) => {
+        if (String(input).endsWith("/getMe")) {
+          return Response.json({ ok: true, result: { id: 9, username: "nura_bot" } });
+        }
+        if (mode === "down") throw new Error("network unreachable");
+        if (mode === "auth") return new Response("Unauthorized", { status: 401 });
+        return Response.json({ ok: true, result: [] });
+      }) as typeof fetch,
+    });
+    const supervisor = new ChannelSupervisor({
+      dispatcher: new ChannelDispatcher(),
+      adapters: [tg],
+      logger: silent,
+    });
+    const poll = async () => {
+      timers.shift()!();
+      for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r));
+      return supervisor.getHealthSummary()[0];
+    };
+    await supervisor.startAll();
+    assert.equal((await poll()).status, "degraded");
+    mode = "auth";
+    assert.equal((await poll()).status, "error");
+    mode = "ok";
+    const recovered = await poll();
+    assert.equal(recovered.status, "healthy");
+    assert.equal(recovered.lastError, null);
+    assert.equal(timers.length, 1, "polling continues");
+    await supervisor.stopAll();
+  });
+
+  await check("F15 intent router keeps greetings/acks/vague pings out of Deep Research queue", async () => {
+    let createdRuns = 0;
+    let enqueuedJobs = 0;
+    const replies: Array<{ text: string }> = [];
+    const adapter = new MockSlackAdapter("slack_intent");
+    const dispatcher = new ChannelDispatcher({
+      checkReadiness: () => ({
+        ready: true,
+        hasLlm: true,
+        hasSearch: true,
+        configuredLlmIds: ["test"],
+        missing: [],
+        message: "",
+      }),
+      createRun: async () => {
+        createdRuns += 1;
+        return `run-${createdRuns}`;
+      },
+      enqueueJob: async () => {
+        enqueuedJobs += 1;
+        return { provider: "inline", enqueuedAt: new Date().toISOString() };
+      },
+      auditLog: async () => {},
+    });
+    const makeEvt = (id: string, text: string): NormalizedInboundEvent => ({
+      platform: "slack",
+      connectionId: "slack_intent",
+      externalEventId: id,
+      channelId: "C1",
+      threadId: id,
+      teamDomain: "product",
+      userId: "u1",
+      userName: "alice",
+      text,
+      isDirectMessage: false,
+      isMention: true,
+      receivedAt: new Date().toISOString(),
+    });
+    const origReply = adapter.replyInThread.bind(adapter);
+    adapter.replyInThread = async (target) => {
+      replies.push({ text: target.message });
+      return origReply(target);
+    };
+
+    const r1 = await dispatcher.dispatch(makeEvt("e1", "hi"), adapter);
+    assert.equal(r1.status, "direct_reply");
+    const r2 = await dispatcher.dispatch(makeEvt("e2", "ok"), adapter);
+    assert.equal(r2.status, "direct_reply");
+    const r3 = await dispatcher.dispatch(makeEvt("e3", "giúp tôi"), adapter);
+    assert.equal(r3.status, "clarify");
+    assert.equal(createdRuns, 0);
+    assert.equal(enqueuedJobs, 0);
+    assert.equal(replies.length, 3);
+
+    const r4 = await dispatcher.dispatch(
+      makeEvt("e4", "phân tích kiến trúc auth của repo này"),
+      adapter,
+    );
+    assert.equal(r4.status, "accepted");
+    assert.equal(createdRuns, 1);
+    assert.equal(enqueuedJobs, 1);
   });
 
   process.stdout.write(`\nSummary: ${passed} passed, ${failed} failed\n`);

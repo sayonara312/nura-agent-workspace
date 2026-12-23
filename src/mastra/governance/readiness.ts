@@ -11,6 +11,7 @@ import {
 import { getDailyUsageTotal, getUsageSummary } from "@/db/governance-repository";
 import { ensureTelemetryHydrated } from "@/db/telemetry-bootstrap";
 import { getTelemetryAggregateStats } from "@/db/telemetry-repository";
+import { isAuthProxySecretConfigured } from "@/mastra/auth/scopes";
 import { getBudgetPolicy } from "@/mastra/governance/budget";
 import { listCredentialStatuses } from "@/mastra/models/credentials";
 import { listProviderStatuses } from "@/mastra/models/registry";
@@ -94,6 +95,8 @@ export async function buildReadinessPayload() {
   const healthyProviders = providers.filter((p) => p.probe.status === "healthy");
   const openBreakers = providers.filter((p) => p.circuit.state === "open");
   const budgetPolicy = getBudgetPolicy();
+  const authProxySecretConfigured = isAuthProxySecretConfigured();
+  const isProduction = process.env.NODE_ENV === "production";
 
   const checks = [
     {
@@ -132,6 +135,20 @@ export async function buildReadinessPayload() {
       label: "Redacted Audit & Approval Queue",
       status: (pendingApprovalsRow[0]?.value ?? 0) > 0 ? ("warn" as const) : ("pass" as const),
       detail: `${pendingApprovalsRow[0]?.value ?? 0} pending approvals (${pendingBudgetApprovalsRow[0]?.value ?? 0} budget overrides) · secretStoreMode=${secretStoreMode} · ${configuredCredentials.length}/${credentials.length} credentials configured`,
+    },
+    {
+      id: "auth-proxy-secret",
+      label: "Auth Proxy Secret Verification",
+      status: authProxySecretConfigured
+        ? ("pass" as const)
+        : isProduction
+          ? ("warn" as const)
+          : ("local_only" as const),
+      detail: authProxySecretConfigured
+        ? "NURA_AUTH_PROXY_SECRET configured (x-nura-role requires constant-time x-nura-proxy-secret match)."
+        : isProduction
+          ? "WARNING: NURA_AUTH_PROXY_SECRET missing in production — x-nura-role fails closed to viewer."
+          : "NURA_AUTH_PROXY_SECRET not set (local mode; production enforces fail-closed fallback to viewer).",
     },
   ];
 

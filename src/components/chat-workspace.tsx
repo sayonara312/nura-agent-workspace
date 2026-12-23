@@ -458,6 +458,12 @@ export function ChatWorkspace() {
                         </p>
                       )}
 
+                      {!m.run?.report && m.content.trim().length > 0 && (
+                        <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink-body">
+                          {m.content}
+                        </p>
+                      )}
+
                       {m.run?.report && (
                         <div className="space-y-3 text-sm leading-relaxed text-ink-body">
                           <p>{renderCited(m.run.report.executiveSummary)}</p>

@@ -8,12 +8,15 @@ import {
   synthesizerAgent,
 } from "../agents";
 import { executeWithRoutingChain } from "../models/runner";
+import { AGENT_ROLES, type AgentRoleKey } from "../models/config";
+import { sanitizeUntrustedContent } from "../security/prompt-guard";
 import { getApprovedLessonsForContext } from "@/db/repository";
 import {
   CONTEXT_BUDGETS,
   assembleContextBlocks,
   compactFindingsForBudget,
   estimateTokens,
+  type AgentRoleBudgetKey,
 } from "../context/assembler";
 import { discoverMcpTools } from "../mcp/registry";
 import {
@@ -146,10 +149,13 @@ async function runSingleResearcher(
     actorRole?: string;
     stepsUsed?: number;
     onUsage?: (usage: StepUsageReport) => void;
+    rolePrompt?: string;
+    modelRole?: AgentRoleKey;
   },
 ) {
   const hasMcp = mcpTools && Object.keys(mcpTools).length > 0;
   const prompt = [
+    ...(runtimeCtx?.rolePrompt ? [`Agent Role: ${runtimeCtx.rolePrompt}`] : []),
     `Assigned Sub-Query ID: ${subQuery.id}`,
     `Question: ${subQuery.question}`,
     `Suggested Search Queries: ${subQuery.searchQueries.join(" | ")}`,
@@ -161,6 +167,7 @@ async function runSingleResearcher(
 
   const exec = await executeWithRoutingChain({
     role: "researcher",
+    chainRole: runtimeCtx?.modelRole,
     runId: runtimeCtx?.runId,
     actorRole: runtimeCtx?.actorRole,
     stepsUsed: runtimeCtx?.stepsUsed,
@@ -371,6 +378,16 @@ export const deepResearchWorkflow = createWorkflow({
   .then(synthesizeStep)
   .commit();
 
+export class RunCancelledError extends Error {
+  readonly runId?: string;
+
+  constructor(runId?: string, message = "Research run was cancelled") {
+    super(message);
+    this.name = "RunCancelledError";
+    this.runId = runId;
+  }
+}
+
 /**
  * Streaming runner for Next.js App Router SSE endpoints.
  * Emits granular step events so the UI can show parallel sub-agent progress in real time.
@@ -384,14 +401,56 @@ export async function runDeepResearchWithEvents(
     runId?: string;
     actorRole?: string;
     onUsage?: (usage: StepUsageReport) => void;
+    /** Agent instructions added to the planner, researcher and synthesizer. */
+    rolePrompt?: string;
+    /** Model routing chain for the researcher step. */
+    modelRole?: AgentRoleKey;
+    /** Ceiling on each step's context input, under `CONTEXT_BUDGETS`. */
+    tokenBudget?: number;
+    /** AbortSignal triggered by local kill-switch (`abortLocalRun`). */
+    signal?: AbortSignal;
+    /** DB/external cancellation check executed before each workflow step. */
+    isCancelled?: () => Promise<boolean> | boolean;
   },
 ): Promise<ResearchReport> {
   const now = () => new Date().toISOString();
+  const ensureNotCancelled = async () => {
+    if (options?.signal?.aborted) {
+      throw new RunCancelledError(options?.runId);
+    }
+    if (options?.isCancelled && (await options.isCancelled())) {
+      throw new RunCancelledError(options?.runId);
+    }
+  };
   let stepsUsed = 0;
   const nextStepCount = () => {
     stepsUsed += 1;
     return stepsUsed;
   };
+
+  // The payload may arrive from an external queue, so check what it carries.
+  const rolePrompt = sanitizeUntrustedContent(options?.rolePrompt?.trim() ?? "").sanitized;
+  const modelRole = AGENT_ROLES.find((r) => r === options?.modelRole);
+  const budgetFor = (step: AgentRoleBudgetKey) => {
+    const cap = options?.tokenBudget;
+    return typeof cap === "number" && cap > 0
+      ? Math.min(CONTEXT_BUDGETS[step], cap)
+      : CONTEXT_BUDGETS[step];
+  };
+  // Required, so a small budget trims the elastic blocks and never the role.
+  const roleBlocks = rolePrompt
+    ? [
+        {
+          id: "agent-role",
+          label: "Agent Role",
+          content: rolePrompt,
+          priority: 100,
+          required: true,
+        },
+      ]
+    : [];
+
+  await ensureNotCancelled();
 
   emit({
     type: "status",
@@ -400,9 +459,12 @@ export async function runDeepResearchWithEvents(
     timestamp: now(),
   });
 
+  await ensureNotCancelled();
+
   const approvedLessons = await getApprovedLessonsForContext(5).catch(() => []);
   const orchestratorCtx = assembleContextBlocks(
     [
+      ...roleBlocks,
       {
         id: "task",
         label: "Research Request",
@@ -423,7 +485,7 @@ export async function runDeepResearchWithEvents(
           ]
         : []),
     ],
-    CONTEXT_BUDGETS.orchestrator,
+    budgetFor("orchestrator"),
   );
 
   emit({
@@ -432,6 +494,8 @@ export async function runDeepResearchWithEvents(
     message: `Lead Orchestrator planning (${orchestratorCtx.estimatedTokens}/${orchestratorCtx.maxTokens} tok, ${orchestratorCtx.utilizationPct}%)…`,
     timestamp: now(),
   });
+
+  await ensureNotCancelled();
 
   const planExec = await executeWithRoutingChain({
     role: "orchestrator",
@@ -466,248 +530,268 @@ export async function runDeepResearchWithEvents(
   };
   emit({ type: "plan", data: plan, timestamp: now() });
 
+  await ensureNotCancelled();
+
   const scopedServers = options?.allowedMcpServers;
   const mcpDiscovery =
     Array.isArray(scopedServers) && scopedServers.length === 0
-      ? { tools: {}, activeIds: [] as string[], skipped: [], errors: {} }
+      ? { tools: {}, activeIds: [] as string[], skipped: [], errors: {}, close: async () => {} }
       : await discoverMcpTools(scopedServers);
-  const mcpTools = mcpDiscovery.tools;
-  const mcpNote =
-    mcpDiscovery.activeIds.length > 0
-      ? ` (+ MCP: ${mcpDiscovery.activeIds.join(", ")})`
-      : "";
+  try {
+    const mcpTools = mcpDiscovery.tools;
+    const mcpNote =
+      mcpDiscovery.activeIds.length > 0
+        ? ` (+ MCP: ${mcpDiscovery.activeIds.join(", ")})`
+        : "";
 
-  emit({
-    type: "status",
-    step: "research",
-    message: `Running ${plan.subQueries.length} isolated sub-researchers in parallel${mcpNote}…`,
-    timestamp: now(),
-  });
-
-  const round1Results = await Promise.all(
-    plan.subQueries.map(async (sq) => {
-      emit({
-        type: "researcher_start",
-        subQueryId: sq.id,
-        question: sq.question,
-        timestamp: now(),
-      });
-      const res = await runSingleResearcher(sq, mcpTools, {
-        runId: options?.runId,
-        actorRole: options?.actorRole,
-        stepsUsed: nextStepCount(),
-        onUsage: options?.onUsage,
-      });
-      emit({
-        type: "researcher_done",
-        subQueryId: sq.id,
-        summary: res.summary,
-        findingsCount: res.findings.length,
-        citationsCount: res.citations.length,
-        timestamp: now(),
-      });
-      return res;
-    }),
-  );
-
-  let store = mergeCitations(round1Results);
-
-  const criticFindings = compactFindingsForBudget(
-    store.findings,
-    Math.floor(CONTEXT_BUDGETS.critic * 0.75),
-  );
-  const criticCtx = assembleContextBlocks(
-    [
-      {
-        id: "objective",
-        label: "Objective & Scope",
-        content: `Objective: ${plan.objective}\nScope: ${plan.scope}\nTotal citations: ${store.citations.length}`,
-        priority: 100,
-        required: true,
-      },
-      {
-        id: "findings",
-        label: `Collected Findings (compacted: ${criticFindings.compactedCount}, dropped: ${criticFindings.droppedCount})`,
-        content: JSON.stringify(criticFindings.findings, null, 2),
-        priority: 90,
-        required: true,
-      },
-    ],
-    CONTEXT_BUDGETS.critic,
-  );
-
-  emit({
-    type: "status",
-    step: "critique",
-    message: `Critic Agent auditing findings (${criticCtx.estimatedTokens}/${criticCtx.maxTokens} tok, ${criticCtx.utilizationPct}%)…`,
-    timestamp: now(),
-  });
-
-  const critiqueExec = await executeWithRoutingChain({
-    role: "critic",
-    runId: options?.runId,
-    actorRole: options?.actorRole,
-    stepsUsed: nextStepCount(),
-    execute: () =>
-      criticAgent.generate(criticCtx.text, {
-        structuredOutput: { schema: critiqueResultSchema },
-      }),
-  });
-  const critiqueRes = critiqueExec.value;
-
-  if (critiqueRes.object) {
-    const criticUsage = extractUsageTokens(
-      critiqueRes,
-      criticCtx.estimatedTokens,
-      estimateTokens(JSON.stringify(critiqueRes.object)),
-    );
-    options?.onUsage?.({
-      agentRole: "critic",
-      model: critiqueExec.model,
-      ...criticUsage,
-    });
     emit({
-      type: "critique",
-      data: critiqueRes.object,
-      round: 1,
+      type: "status",
+      step: "research",
+      message: `Running ${plan.subQueries.length} isolated sub-researchers in parallel${mcpNote}…`,
       timestamp: now(),
     });
 
-    if (
-      !critiqueRes.object.isSufficient &&
-      critiqueRes.object.followUpQueries.length > 0
-    ) {
-      const followUps = critiqueRes.object.followUpQueries.slice(0, 2);
+    const round1Results = await Promise.all(
+      plan.subQueries.map(async (sq) => {
+        await ensureNotCancelled();
+        emit({
+          type: "researcher_start",
+          subQueryId: sq.id,
+          question: sq.question,
+          timestamp: now(),
+        });
+        const res = await runSingleResearcher(sq, mcpTools, {
+          runId: options?.runId,
+          actorRole: options?.actorRole,
+          stepsUsed: nextStepCount(),
+          onUsage: options?.onUsage,
+          rolePrompt,
+          modelRole,
+        });
+        emit({
+          type: "researcher_done",
+          subQueryId: sq.id,
+          summary: res.summary,
+          findingsCount: res.findings.length,
+          citationsCount: res.citations.length,
+          timestamp: now(),
+        });
+        return res;
+      }),
+    );
+
+    let store = mergeCitations(round1Results);
+
+    const criticFindings = compactFindingsForBudget(
+      store.findings,
+      Math.floor(budgetFor("critic") * 0.75),
+    );
+    const criticCtx = assembleContextBlocks(
+      [
+        {
+          id: "objective",
+          label: "Objective & Scope",
+          content: `Objective: ${plan.objective}\nScope: ${plan.scope}\nTotal citations: ${store.citations.length}`,
+          priority: 100,
+          required: true,
+        },
+        {
+          id: "findings",
+          label: `Collected Findings (compacted: ${criticFindings.compactedCount}, dropped: ${criticFindings.droppedCount})`,
+          content: JSON.stringify(criticFindings.findings, null, 2),
+          priority: 90,
+          required: true,
+        },
+      ],
+      budgetFor("critic"),
+    );
+
+    emit({
+      type: "status",
+      step: "critique",
+      message: `Critic Agent auditing findings (${criticCtx.estimatedTokens}/${criticCtx.maxTokens} tok, ${criticCtx.utilizationPct}%)…`,
+      timestamp: now(),
+    });
+
+    await ensureNotCancelled();
+
+    const critiqueExec = await executeWithRoutingChain({
+      role: "critic",
+      runId: options?.runId,
+      actorRole: options?.actorRole,
+      stepsUsed: nextStepCount(),
+      execute: () =>
+        criticAgent.generate(criticCtx.text, {
+          structuredOutput: { schema: critiqueResultSchema },
+        }),
+    });
+    const critiqueRes = critiqueExec.value;
+
+    if (critiqueRes.object) {
+      const criticUsage = extractUsageTokens(
+        critiqueRes,
+        criticCtx.estimatedTokens,
+        estimateTokens(JSON.stringify(critiqueRes.object)),
+      );
+      options?.onUsage?.({
+        agentRole: "critic",
+        model: critiqueExec.model,
+        ...criticUsage,
+      });
       emit({
-        type: "status",
-        step: "refine",
-        message: `Running ${followUps.length} follow-up researcher(s) to close gaps…`,
+        type: "critique",
+        data: critiqueRes.object,
+        round: 1,
         timestamp: now(),
       });
 
-      const round2Results = await Promise.all(
-        followUps.map(async (sq) => {
-          emit({
-            type: "researcher_start",
-            subQueryId: sq.id,
-            question: sq.question,
-            timestamp: now(),
-          });
-          const res = await runSingleResearcher(sq, mcpTools, {
-        runId: options?.runId,
-        actorRole: options?.actorRole,
-        stepsUsed: nextStepCount(),
-        onUsage: options?.onUsage,
-      });
-          emit({
-            type: "researcher_done",
-            subQueryId: sq.id,
-            summary: res.summary,
-            findingsCount: res.findings.length,
-            citationsCount: res.citations.length,
-            timestamp: now(),
-          });
-          return res;
-        }),
-      );
+      if (
+        !critiqueRes.object.isSufficient &&
+        critiqueRes.object.followUpQueries.length > 0
+      ) {
+        await ensureNotCancelled();
+        const followUps = critiqueRes.object.followUpQueries.slice(0, 2);
+        emit({
+          type: "status",
+          step: "refine",
+          message: `Running ${followUps.length} follow-up researcher(s) to close gaps…`,
+          timestamp: now(),
+        });
 
-      store = mergeCitations(round2Results, store.citations, store.findings);
+        const round2Results = await Promise.all(
+          followUps.map(async (sq) => {
+            await ensureNotCancelled();
+            emit({
+              type: "researcher_start",
+              subQueryId: sq.id,
+              question: sq.question,
+              timestamp: now(),
+            });
+            const res = await runSingleResearcher(sq, mcpTools, {
+              runId: options?.runId,
+              actorRole: options?.actorRole,
+              stepsUsed: nextStepCount(),
+              onUsage: options?.onUsage,
+              rolePrompt,
+              modelRole,
+            });
+            emit({
+              type: "researcher_done",
+              subQueryId: sq.id,
+              summary: res.summary,
+              findingsCount: res.findings.length,
+              citationsCount: res.citations.length,
+              timestamp: now(),
+            });
+            return res;
+          }),
+        );
+
+        store = mergeCitations(round2Results, store.citations, store.findings);
+      }
     }
+
+    const synthFindings = compactFindingsForBudget(
+      store.findings,
+      Math.floor(budgetFor("synthesizer") * 0.55),
+    );
+    const synthCtx = assembleContextBlocks(
+      [
+        ...roleBlocks,
+        {
+          id: "objective",
+          label: "Report Objective",
+          content: `Original Query: ${query}\nObjective: ${plan.objective}`,
+          priority: 100,
+          required: true,
+        },
+        {
+          id: "citations",
+          label: "Verified Citations Store (cite ONLY these IDs)",
+          content: JSON.stringify(store.citations, null, 2),
+          priority: 95,
+          required: true,
+        },
+        {
+          id: "findings",
+          label: `Distilled Findings (compacted: ${synthFindings.compactedCount}, dropped: ${synthFindings.droppedCount})`,
+          content: JSON.stringify(synthFindings.findings, null, 2),
+          priority: 90,
+          required: true,
+        },
+        ...(critiqueRes.object
+          ? [
+              {
+                id: "critique-notes",
+                label: "Critic Notes",
+                content: JSON.stringify(
+                  {
+                    strengths: critiqueRes.object.strengths,
+                    gaps: critiqueRes.object.gaps,
+                  },
+                  null,
+                  2,
+                ),
+                priority: 60,
+              },
+            ]
+          : []),
+      ],
+      budgetFor("synthesizer"),
+    );
+
+    emit({
+      type: "status",
+      step: "synthesize",
+      message: `Synthesizer compiling report (${synthCtx.estimatedTokens}/${synthCtx.maxTokens} tok, ${synthCtx.utilizationPct}%)…`,
+      timestamp: now(),
+    });
+
+    await ensureNotCancelled();
+
+    const reportExec = await executeWithRoutingChain({
+      role: "synthesizer",
+      runId: options?.runId,
+      actorRole: options?.actorRole,
+      stepsUsed: nextStepCount(),
+      execute: () =>
+        synthesizerAgent.generate(synthCtx.text, {
+          structuredOutput: { schema: researchReportSchema },
+        }),
+    });
+    const reportRes = reportExec.value;
+
+    if (!reportRes.object) {
+      throw new Error("Synthesizer failed to produce a research report.");
+    }
+
+    const synthUsage = extractUsageTokens(
+      reportRes,
+      synthCtx.estimatedTokens,
+      estimateTokens(JSON.stringify(reportRes.object)),
+    );
+    options?.onUsage?.({
+      agentRole: "synthesizer",
+      model: reportExec.model,
+      ...synthUsage,
+    });
+
+    const allowedUrls = new Set(store.citations.map((c) => c.url));
+    const verifiedCitations = reportRes.object.citations.filter((c) =>
+      allowedUrls.has(c.url),
+    );
+
+    const finalReport: ResearchReport = {
+      ...reportRes.object,
+      citations:
+        verifiedCitations.length > 0 ? verifiedCitations : store.citations,
+    };
+
+    await ensureNotCancelled();
+
+    emit({ type: "report", data: finalReport, mode: "live", timestamp: now() });
+    return finalReport;
+  } finally {
+    await mcpDiscovery.close();
   }
-
-  const synthFindings = compactFindingsForBudget(
-    store.findings,
-    Math.floor(CONTEXT_BUDGETS.synthesizer * 0.55),
-  );
-  const synthCtx = assembleContextBlocks(
-    [
-      {
-        id: "objective",
-        label: "Report Objective",
-        content: `Original Query: ${query}\nObjective: ${plan.objective}`,
-        priority: 100,
-        required: true,
-      },
-      {
-        id: "citations",
-        label: "Verified Citations Store (cite ONLY these IDs)",
-        content: JSON.stringify(store.citations, null, 2),
-        priority: 95,
-        required: true,
-      },
-      {
-        id: "findings",
-        label: `Distilled Findings (compacted: ${synthFindings.compactedCount}, dropped: ${synthFindings.droppedCount})`,
-        content: JSON.stringify(synthFindings.findings, null, 2),
-        priority: 90,
-        required: true,
-      },
-      ...(critiqueRes.object
-        ? [
-            {
-              id: "critique-notes",
-              label: "Critic Notes",
-              content: JSON.stringify(
-                {
-                  strengths: critiqueRes.object.strengths,
-                  gaps: critiqueRes.object.gaps,
-                },
-                null,
-                2,
-              ),
-              priority: 60,
-            },
-          ]
-        : []),
-    ],
-    CONTEXT_BUDGETS.synthesizer,
-  );
-
-  emit({
-    type: "status",
-    step: "synthesize",
-    message: `Synthesizer compiling report (${synthCtx.estimatedTokens}/${synthCtx.maxTokens} tok, ${synthCtx.utilizationPct}%)…`,
-    timestamp: now(),
-  });
-
-  const reportExec = await executeWithRoutingChain({
-    role: "synthesizer",
-    runId: options?.runId,
-    actorRole: options?.actorRole,
-    stepsUsed: nextStepCount(),
-    execute: () =>
-      synthesizerAgent.generate(synthCtx.text, {
-        structuredOutput: { schema: researchReportSchema },
-      }),
-  });
-  const reportRes = reportExec.value;
-
-  if (!reportRes.object) {
-    throw new Error("Synthesizer failed to produce a research report.");
-  }
-
-  const synthUsage = extractUsageTokens(
-    reportRes,
-    synthCtx.estimatedTokens,
-    estimateTokens(JSON.stringify(reportRes.object)),
-  );
-  options?.onUsage?.({
-    agentRole: "synthesizer",
-    model: reportExec.model,
-    ...synthUsage,
-  });
-
-  const allowedUrls = new Set(store.citations.map((c) => c.url));
-  const verifiedCitations = reportRes.object.citations.filter((c) =>
-    allowedUrls.has(c.url),
-  );
-
-  const finalReport: ResearchReport = {
-    ...reportRes.object,
-    citations:
-      verifiedCitations.length > 0 ? verifiedCitations : store.citations,
-  };
-
-  emit({ type: "report", data: finalReport, mode: "live", timestamp: now() });
-  return finalReport;
 }

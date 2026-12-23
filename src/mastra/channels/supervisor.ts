@@ -6,15 +6,18 @@
  */
 import { scrubMattermostText } from "@/mastra/integrations/mattermost-shared";
 import type { ChannelDispatcher } from "./dispatcher";
-import type {
-  ChannelAdapter,
-  ChannelConnectionStatus,
-  ChannelHealth,
+import {
+  ChannelSubmitError,
+  type ChannelAdapter,
+  type ChannelHealth,
 } from "./types";
 
 interface AdapterStats {
-  status: ChannelConnectionStatus;
-  lastError: string | null;
+  /** Lifecycle as seen by the supervisor; while running, the adapter's status wins. */
+  phase: "idle" | "starting" | "running" | "failed" | "stopped";
+  startError: string | null;
+  adapterError: string | null;
+  dispatchError: string | null;
   lastEventAt: string | null;
   processedCount: number;
   duplicateCount: number;
@@ -57,8 +60,10 @@ export class ChannelSupervisor {
     }
     this.adapters.set(adapter.connectionId, adapter);
     this.stats.set(adapter.connectionId, {
-      status: "idle",
-      lastError: null,
+      phase: "idle",
+      startError: null,
+      adapterError: null,
+      dispatchError: null,
       lastEventAt: null,
       processedCount: 0,
       duplicateCount: 0,
@@ -85,13 +90,14 @@ export class ChannelSupervisor {
     const tasks = Array.from(this.adapters.entries()).map(
       async ([connectionId, adapter]) => {
         const st = this.stats.get(connectionId)!;
-        st.status = "starting";
+        st.phase = "starting";
         try {
           await adapter.start({
             onEvent: async (event) => {
               st.lastEventAt = event.receivedAt ?? new Date().toISOString();
               try {
                 const outcome = await this.dispatcher.dispatch(event, adapter);
+                st.dispatchError = null;
                 if (outcome.status === "duplicate") {
                   st.duplicateCount += 1;
                 } else if (outcome.status === "rate_limited") {
@@ -103,25 +109,26 @@ export class ChannelSupervisor {
                 const safeErr = scrubMattermostText(
                   err instanceof Error ? err.message : String(err),
                 );
-                st.lastError = safeErr;
+                st.dispatchError = safeErr;
                 this.logger.error(
                   `[channel-supervisor] Dispatch error on ${connectionId}: ${safeErr}`,
                 );
+                // The adapter must know, or it would acknowledge a lost event.
+                if (err instanceof ChannelSubmitError) throw err;
               }
             },
             onError: (_id, err) => {
               const safeErr = scrubMattermostText(
                 err instanceof Error ? err.message : String(err),
               );
-              st.status = "degraded";
-              st.lastError = safeErr;
+              st.adapterError = safeErr;
               this.logger.warn(
                 `[channel-supervisor] Adapter error on ${connectionId}: ${safeErr}`,
               );
             },
           });
-          st.status = "healthy";
-          st.lastError = null;
+          st.phase = "running";
+          st.startError = null;
           started.push(connectionId);
           this.logger.info(
             `[channel-supervisor] Started ${adapter.platform}:${connectionId}`,
@@ -130,8 +137,8 @@ export class ChannelSupervisor {
           const safeErr = scrubMattermostText(
             err instanceof Error ? err.message : String(err),
           );
-          st.status = "error";
-          st.lastError = safeErr;
+          st.phase = "failed";
+          st.startError = safeErr;
           failed.push({ connectionId, error: safeErr });
           this.logger.error(
             `[channel-supervisor] Failed to start ${adapter.platform}:${connectionId}: ${safeErr}`,
@@ -159,7 +166,7 @@ export class ChannelSupervisor {
           );
         } finally {
           if (st) {
-            st.status = "stopped";
+            st.phase = "stopped";
           }
         }
       },
@@ -173,10 +180,20 @@ export class ChannelSupervisor {
       const base = adapter.health();
       const st = this.stats.get(connectionId);
       if (!st) return base;
+      const status =
+        st.phase === "idle" || st.phase === "running"
+          ? base.status
+          : st.phase === "failed"
+            ? "error"
+            : st.phase;
       return {
         ...base,
-        status: st.status === "idle" ? base.status : st.status,
-        lastError: st.lastError ?? base.lastError,
+        status,
+        lastError:
+          st.startError ??
+          base.lastError ??
+          (status === "healthy" ? null : st.adapterError) ??
+          st.dispatchError,
         lastEventAt: st.lastEventAt ?? base.lastEventAt,
         processedCount: st.processedCount + base.processedCount,
         duplicateCount: st.duplicateCount + base.duplicateCount,

@@ -6,6 +6,8 @@ import {
   denyNewEnvTargetUnlessAdmin,
   denyStdioUnlessAdmin,
   handleMcpServersRead,
+  summarizeMcpProvenance,
+  validateMcpRegistrationEntry,
 } from "@/mastra/mcp/control-access";
 import {
   createMcpServer,
@@ -92,6 +94,12 @@ export async function POST(request: NextRequest) {
 
   const entries =
     data.action === "import" ? Object.values(data.config.servers) : [data.server];
+  for (const entry of entries) {
+    const regError = validateMcpRegistrationEntry(entry);
+    if (regError) {
+      return NextResponse.json({ error: regError }, { status: 400 });
+    }
+  }
   const targetId = data.action === "import" ? "registry" : (data.id ?? "draft_probe");
   if (entries.some((entry) => entry.transport === "stdio")) {
     const denied = await denyStdioUnlessAdmin(auth.role, targetId);
@@ -120,7 +128,13 @@ export async function POST(request: NextRequest) {
         action: "mcp.imported",
         targetType: "mcp_server",
         targetId: "registry",
-        detail: { importedCount: result.importedCount, merge: data.merge },
+        detail: {
+          importedCount: result.importedCount,
+          merge: data.merge,
+          pinnedCount: Object.values(data.config.servers).filter(
+            (s) => Boolean(s.version || s.checksum),
+          ).length,
+        },
       });
       return NextResponse.json(result);
     } catch (err) {
@@ -138,7 +152,11 @@ export async function POST(request: NextRequest) {
       action: "mcp.created",
       targetType: "mcp_server",
       targetId: server.id,
-      detail: { platform: server.platform, transport: server.transport },
+      detail: {
+        platform: server.platform,
+        transport: server.transport,
+        ...summarizeMcpProvenance(data.server),
+      },
     });
     return NextResponse.json({ server }, { status: 201 });
   } catch (err) {

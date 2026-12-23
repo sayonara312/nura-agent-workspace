@@ -2,16 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import {
-  createResearchRun,
   deleteSchedule,
   getScheduleById,
   markScheduleTriggered,
   updateSchedule,
 } from "@/db/repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
-import { resolveAllowedMcpServers } from "@/mastra/auth/scopes";
+import { minAgentRole, resolveAllowedMcpServers } from "@/mastra/auth/scopes";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
-import { enqueueResearchJob } from "@/worker/queue";
+import { submitResearchRun } from "@/worker/submit-research-run";
 
 const patchSchema = z.object({
   enabled: z.boolean().optional(),
@@ -98,29 +97,32 @@ export async function PATCH(
         { status: 503 },
       );
     }
+    const effectiveRole = minAgentRole(existing.role, existing.createdByRole);
     const mode = "live" as const;
-    const allowedMcpServers = resolveAllowedMcpServers(existing.role);
-    const runId = await createResearchRun({
-      query: `[Schedule:${existing.name}] ${existing.query}`,
-      mode,
-      maxSubAgents: existing.maxSubAgents,
+    const { runId } = await submitResearchRun({
+      job: {
+        query: `[Schedule:${existing.name}] ${existing.query}`,
+        maxSubAgents: existing.maxSubAgents,
+        mode,
+        role: effectiveRole,
+        allowedMcpServers: resolveAllowedMcpServers(effectiveRole),
+      },
+      audit: (runId) =>
+        appendAuditLog({
+          actorRole: auth.role,
+          action: "schedule.triggered",
+          targetType: "schedule",
+          targetId: id,
+          detail: {
+            runId,
+            role: existing.role,
+            createdByRole: existing.createdByRole,
+            effectiveRole,
+          },
+        }),
     });
-    await enqueueResearchJob({
-      runId,
-      query: `[Schedule:${existing.name}] ${existing.query}`,
-      maxSubAgents: existing.maxSubAgents,
-      mode,
-      role: existing.role,
-      allowedMcpServers,
-    });
+    // Only after queueing, so a failed trigger leaves the schedule as it was.
     const schedule = await markScheduleTriggered(existing, runId, new Date());
-    await appendAuditLog({
-      actorRole: auth.role,
-      action: "schedule.triggered",
-      targetType: "schedule",
-      targetId: id,
-      detail: { runId, role: existing.role },
-    });
     return NextResponse.json({ schedule, runId });
   }
 

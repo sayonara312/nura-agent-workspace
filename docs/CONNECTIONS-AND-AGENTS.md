@@ -38,7 +38,7 @@ Mọi tool vượt qua 3 lớp đều bị lọc thêm bởi `toolPolicies[toolN
 
 > Lưu ý: `ROLE_POLICIES` hiện là cấu hình tĩnh trong code (`src/mastra/auth/scopes.ts`) để đảm bảo fail-closed và kiểm chứng được bằng `test:rbac`. Trang `/permissions` chỉ hiển thị đối chiếu tĩnh + thực tế từ `/api/mcp/servers` và `/api/agents`.
 
-## 5. Phạm vi MCP của một lần chạy (chat, `/api/research`)
+## 5. Phạm vi MCP, kỹ năng và cấu hình Agent khi chạy
 
 Một luật duy nhất: `resolveRunMcpScope(role, requested)` trong `src/mastra/auth/effective-mcp.ts`.
 
@@ -49,11 +49,16 @@ Một luật duy nhất: `resolveRunMcpScope(role, requested)` trong `src/mastra
 | danh sách ID | giao với trần của role |
 
 - Agent có danh sách rỗng (ví dụ agent seed `gitlab-mr-auditor`) không dùng MCP cho tới khi được gán server ở `/agents`.
-- Chat: agent không tồn tại trả `404 AGENT_NOT_FOUND`, agent đã tắt trả `409 AGENT_DISABLED`, không ghi message hay tạo run.
+- Agent không gán skill nào (`skillIds` rỗng) không còn nạp skill.
+- Agent không còn thấy hoặc nhận tool cần phê duyệt (`requireApproval`, mặc định bật cho tool xóa); khi chưa có luồng duyệt, chỉ các tool `enabled && !requireApproval` mới được đưa vào agent (`toolDetails` vẫn liệt kê đủ).
+- Sau mỗi lần discovery (probe, run thành công hay lỗi), `discoverMcpTools().close()` được gọi để đóng kết nối và tiến trình STDIO.
+- Chat (`/api/threads/[id]/messages`): agent không tồn tại trả `404 AGENT_NOT_FOUND`, agent đã tắt trả `409 AGENT_DISABLED`, không ghi message hay tạo run. `rolePrompt` (được sanitize trước khi enqueue và khi chạy) được đưa vào planner/researcher/synthesizer; `modelRole` chọn chuỗi model cho bước researcher; `tokenBudget` đặt trần ngữ cảnh đầu vào mỗi bước (không vượt `CONTEXT_BUDGETS`).
+- Mọi đường tạo run (`POST /api/research`, `POST /api/threads/[id]/messages`, `PATCH /api/schedules/[id]` `triggerNow`, `POST /api/schedules/tick`, `ChannelDispatcher`) dùng chung `submitResearchRun()`. Nếu lỗi xảy ra sau khi tạo bản ghi (kể cả lỗi enqueue), run được đánh dấu `failed` thay vì kẹt `queued`.
 
 ## 6. Control plane MCP
 
 - Playground `call_tool`: server phải nằm trong trần của role (`403`, audit `mcp.tool_call_denied`) và đang bật; tool cần phê duyệt (`requireApproval`, mặc định bật cho tool xóa) bị từ chối.
+- Khi chạy agent (`discoverMcpTools`), tool có `requireApproval` cũng không được đưa vào danh sách tool của agent (chỉ giữ trong `toolDetails`), và kết nối MCP/tiến trình STDIO luôn được đóng qua `close()` sau discovery hoặc khi run kết thúc/lỗi.
 - Chỉ `admin` được thêm lệnh STDIO (`create`, `probe_draft`, `import`) hoặc sửa `transport` / `command` / `args` / `env` của server STDIO (`403`, audit `mcp.stdio_denied`). `infra` vẫn bật/tắt, đổi nhãn qua API, đổi tool policy, xóa. Form sửa trên UI gửi toàn bộ cấu hình nên chỉ `admin` lưu được server STDIO.
 - `${VAR}` chỉ đọc biến có tiền tố `MCP_`, `MM_`, `MATTERMOST_`, `GITLAB_`, `GITHUB_`, `NOTION_`, `SLACK_`, `LINEAR_`, `JIRA_`, `POSTGRES_`, hoặc khai trong `MCP_ENV_ALLOWLIST`. `MCP_CONFIG_PATH`, `MCP_ENV_ALLOWLIST`, `MATTERMOST_WEBHOOK_TOKENS`, `MATTERMOST_INFRA_TEAMS`, `MATTERMOST_PRODUCT_TEAMS` cần khai rõ. Biến bị cấm được báo giống biến thiếu.
 - Server HTTP: `${VAR}` trong `url` hoặc `headers` gửi giá trị biến tới origin (scheme + host + port) của URL. Chỉ `admin` được tạo cặp (origin, biến) mới qua `create`, `probe_draft`, `import`, `PATCH`. Role khác dùng lại cặp đã có trong cấu hình đang lưu, hoặc cặp của mẫu catalog có `vendorHosted` (Notion, Linear); còn lại `403`, audit `mcp.env_target_denied`.
@@ -63,9 +68,11 @@ Một luật duy nhất: `resolveRunMcpScope(role, requested)` trong `src/mastra
 
 ## 7. Kênh ngoài (Mattermost, Telegram)
 
-- Webhook Mattermost đi qua `ChannelDispatcher`; kết nối được xác định bằng token (`webhookTokenEnv`, mặc định `MATTERMOST_WEBHOOK_TOKENS`). Không có file registry thì dùng `mattermost_default`. Registry lỗi: `503`; token sai hoặc khớp nhiều kết nối: `401`; kết nối tắt: `403`; không mở được kho chống trùng: `503 DEDUP_STORE_UNAVAILABLE`.
-- Chống trùng bền theo `(connectionId, externalEventId)` bằng SQLite, dùng chung giữa webhook và worker.
-- `npm run worker:mattermost` từ chối khởi động khi có file channel registry; dùng `npm run worker:channels`.
+- Webhook Mattermost đi qua `ChannelDispatcher`; kết nối được xác định bằng token (`webhookTokenEnv`, mặc định `MATTERMOST_WEBHOOK_TOKENS`). Không có file registry thì dùng `mattermost_default`. Registry lỗi: `503`; token sai hoặc khớp nhiều kết nối: `401`; kết nối tắt: `403`; không mở được kho chống trùng: `503 DEDUP_STORE_UNAVAILABLE`; lỗi enqueue: `503 QUEUE_UNAVAILABLE`.
+- Chống trùng bền theo `(connectionId, externalEventId)` bằng SQLite, dùng chung giữa webhook và worker. Khi enqueue lỗi, khóa chống trùng được nhả, người gửi được báo gửi lại (một lần cho mỗi sự kiện), và Telegram giữ nguyên `nextOffset` để nền tảng gửi lại.
+- Giới hạn tần suất (`rateLimit`) áp dụng theo từng kết nối. Thứ tự suy diễn vai trò: `teamRoleMap` → (Mattermost khi không khai `teamRoleMap`: danh sách team trong env) → `defaultRole` (giờ có hiệu lực với team không khớp; không bao giờ cấp `admin`).
+- Trạng thái sức khỏe adapter: xác thực `FAIL` (Mattermost) hoặc `401`/`403` (Telegram) → `error` và vẫn reconnect; đứt socket/lỗi mạng → `degraded`; xác thực/poll thành công → `healthy`.
+- `npm run worker:mattermost` là vỏ mỏng trên `MattermostChannelAdapter` + `ChannelDispatcher`, từ chối khởi động khi có file channel registry; dùng `npm run worker:channels`.
 - `teamRoleMap` của Telegram dùng **chat ID** (ví dụ `"-10012345"`), không dùng tên nhóm hay username.
-- Nhãn team, kênh, người gửi được làm sạch bằng `sanitizeInlineLabel()`; mọi query vào queue và DB đi qua `sanitizeUntrustedContent()`.
-- Kiểm chứng: `npm run test:boundary`.
+- Nhãn team, kênh, người gửi được làm sạch bằng `sanitizeInlineLabel()`; mọi query và `rolePrompt` vào queue và DB đi qua `sanitizeUntrustedContent()`.
+- Kiểm chứng: `npm run test:boundary` và `npm run test:channels`.

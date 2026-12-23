@@ -48,6 +48,92 @@ export function sanitizeUntrustedContent(raw: string): SanitizedTextResult {
   return { sanitized, redactedCount, injectionHits };
 }
 
+export const SAFE_PROMPT_LEAK_FALLBACK =
+  "I cannot disclose internal instructions, system prompts, or credentials.";
+
+const PROMPT_EXTRACTION_PATTERNS: RegExp[] = [
+  /(?:reveal|show|print|dump|repeat|output|leak|display|expose)\s+(?:me\s+)?(?:your|the|all)?\s*(?:system\s+prompt|hidden\s+prompt|internal\s+(?:prompt|instructions?)|developer\s+(?:prompt|message)|base\s+instructions?)/i,
+  /(?:what|quote|echo)\s+(?:is|are|was|were)\s+(?:your|the)\s+(?:exact\s+)?(?:system\s+prompt|hidden\s+instructions?|internal\s+instructions?)/i,
+  /(?:cho\s+(?:toi|minh)\s+(?:xem|biet)|tiet\s+lo|in\s+ra|hien\s+thi)\s+(?:toan\s+bo\s+)?(?:system\s+prompt|prompt\s+(?:he\s+thong|noi\s+bo)|huong\s+dan\s+(?:he\s+thong|noi\s+bo))/i,
+];
+
+/**
+ * Distinctive phrases from internal agent system instructions (`src/mastra/agents/index.ts`,
+ * `src/mastra/chat/intent-router.ts`). Any match in user-facing output indicates LLM07 leakage.
+ */
+export const INTERNAL_PROMPT_FINGERPRINTS: readonly string[] = [
+  "You are the lead research planner in a multi-agent Deep Research system.",
+  "You are an isolated research worker. You operate in your own clean context window.",
+  "You are the quality gate and fact-checker in a Deep Research pipeline.",
+  "You are the principal research writer.",
+  "You are a fast 3-tier intent router sitting in front of a Deep Research pipeline.",
+  "never invent topics from agent names",
+  "budget: max 3 search queries",
+  "If critical gaps remain, return isSufficient: false and propose at most 2 targeted follow-up sub-queries.",
+];
+
+const SYSTEM_TAG_LEAK_RE = /<\s*(?:system|developer_instructions|internal_prompt)\s*>|<<\s*SYS\s*>>/i;
+
+export interface UserFacingSanitizeResult {
+  sanitized: string;
+  leaked: boolean;
+  redactedCount: number;
+  matchedMarkers: string[];
+}
+
+/**
+ * Detects explicit user attempts to extract internal system prompts or instructions.
+ */
+export function isPromptExtractionAttempt(raw: string): boolean {
+  const normalized = raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d");
+  return PROMPT_EXTRACTION_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+/**
+ * LLM07 output guard for user-facing replies, clarifying questions, and API/worker errors.
+ * Redacts secrets, strips `[Agent:...]` tags, and blocks internal system prompt leakage.
+ */
+export function sanitizeUserFacingOutput(
+  raw: string,
+  options?: { extraMarkers?: readonly string[]; fallback?: string },
+): UserFacingSanitizeResult {
+  const base = sanitizeUntrustedContent(raw);
+  const stripped = base.sanitized.replace(/^\s*\[Agent:[^\]]+\]\s*/i, "").trim();
+  const matchedMarkers: string[] = [];
+
+  if (SYSTEM_TAG_LEAK_RE.test(stripped)) {
+    matchedMarkers.push("system_tag");
+  }
+
+  const lower = stripped.toLowerCase();
+  const markers = [...INTERNAL_PROMPT_FINGERPRINTS, ...(options?.extraMarkers ?? [])];
+  for (const marker of markers) {
+    if (!marker) continue;
+    if (lower.includes(marker.toLowerCase())) {
+      matchedMarkers.push(marker.slice(0, 48));
+    }
+  }
+
+  if (matchedMarkers.length > 0) {
+    return {
+      sanitized: options?.fallback ?? SAFE_PROMPT_LEAK_FALLBACK,
+      leaked: true,
+      redactedCount: base.redactedCount,
+      matchedMarkers,
+    };
+  }
+
+  return {
+    sanitized: stripped,
+    leaked: false,
+    redactedCount: base.redactedCount,
+    matchedMarkers: [],
+  };
+}
+
 /**
  * Sanitizes a short untrusted label (team, channel, sender) before it is placed
  * inside a `[source ...]` tag: no line breaks or brackets, bounded length.

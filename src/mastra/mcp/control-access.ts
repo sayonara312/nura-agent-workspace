@@ -18,9 +18,41 @@ import {
   listMcpServerSummaries,
   loadMcpRegistryConfig,
   mcpUrlOrigin,
+  validateMcpHttpUrl,
   type McpServerEntry,
   type McpServerSummary,
 } from "@/mastra/mcp/registry";
+
+/**
+ * Safe provenance summary for audit logs (ASI04). Never includes URLs,
+ * headers, commands, or secret values.
+ */
+export function summarizeMcpProvenance(entry: McpServerEntry): {
+  source: string;
+  version: string | null;
+  hasChecksum: boolean;
+} {
+  return {
+    source: entry.source ?? "manual",
+    version: entry.version ?? null,
+    hasChecksum: Boolean(entry.checksum),
+  };
+}
+
+/**
+ * Fail-closed supply-chain boundary check for newly registered or imported
+ * HTTP MCP servers (blocks invalid schemes, SSRF hosts, and embedded credentials
+ * without leaking secret values in the returned error).
+ */
+export function validateMcpRegistrationEntry(entry: McpServerEntry): string | null {
+  if (entry.transport !== "http") return null;
+  try {
+    validateMcpHttpUrl(entry.url);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : "Invalid MCP HTTP URL";
+  }
+}
 
 /**
  * A STDIO server is a local process launch, so only `admin` may introduce or
@@ -147,6 +179,7 @@ export async function handleMcpServersRead(request: Request): Promise<NextRespon
   }
 
   const discovery = await discoverMcpTools();
+  await discovery.close();
   return NextResponse.json({
     ...body,
     probe: {

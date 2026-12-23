@@ -7,12 +7,16 @@ import {
   getThreadWithMessages,
   listSkills,
 } from "@/db/platform-repository";
-import { createResearchRun } from "@/db/repository";
 import { resolveRunMcpScope } from "@/mastra/auth/effective-mcp";
 import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
+import {
+  buildCleanResearchQuery,
+  formatClarifyingMessage,
+  routeChatIntent,
+} from "@/mastra/chat/intent-router";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { selectSkillsForQuery } from "@/mastra/skills/loader";
-import { enqueueResearchJob } from "@/worker/queue";
+import { submitResearchRun } from "@/worker/submit-research-run";
 
 const messageSchema = z.object({
   content: z.string().min(2).max(2000),
@@ -26,7 +30,8 @@ const messageSchema = z.object({
  * 2. Loads recent thread history for follow-up context.
  * 3. Loads progressive-disclosure Skills matching the query.
  * 4. Intersects agent MCP scope with caller RBAC role (zero escalation).
- * 5. Enqueues an async background run and links it to an assistant message.
+ * 5. Enqueues an async background run and links it to an assistant message,
+ *    carrying the agent's role prompt, model role and token budget.
  */
 export async function POST(
   request: NextRequest,
@@ -84,6 +89,84 @@ export async function POST(
   }
 
   const role = resolveRoleFromHeaders(request.headers);
+
+  // Build compact multi-turn context from last 6 messages
+  const recentHistory = existing.messages.slice(-6);
+  const historyBlock =
+    recentHistory.length > 0
+      ? recentHistory
+          .map((m) => `${m.sender.toUpperCase()}: ${m.content.slice(0, 260)}`)
+          .join("\n")
+      : "";
+
+  const decision = await routeChatIntent({
+    content: parsed.data.content,
+    history: recentHistory.map((m) => ({
+      sender: m.sender,
+      content: m.content,
+    })),
+    agentName: agentProfile.name,
+  });
+
+  if (decision.intent === "direct_reply" || decision.intent === "clarify") {
+    const isVi =
+      /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
+        parsed.data.content,
+      ) || /\b(chao|cam on|giup|toi|minh|ban)\b/i.test(parsed.data.content);
+
+    const userMessage = await addThreadMessage({
+      threadId,
+      sender: "user",
+      content: parsed.data.content,
+    });
+    const replyContent =
+      decision.intent === "direct_reply"
+        ? (decision.directReply?.trim() ?? "")
+        : formatClarifyingMessage(decision.clarifyingQuestions, isVi);
+
+    const assistantMessage = await addThreadMessage({
+      threadId,
+      sender: "assistant",
+      content: replyContent,
+      meta: {
+        intent: decision.intent,
+        reason: decision.reason,
+        agentId: agentProfile.id,
+        agentName: agentProfile.name,
+        promptVersion: agentProfile.promptVersion,
+        skillsLoaded: [],
+        role,
+      },
+    });
+
+    await appendAuditLog({
+      actorRole: role,
+      action: "thread.message_replied",
+      targetType: "thread",
+      targetId: threadId,
+      detail: {
+        intent: decision.intent,
+        reason: decision.reason,
+        agentId: agentProfile.id,
+        runCreated: false,
+      },
+    });
+
+    return NextResponse.json(
+      {
+        threadId,
+        intent: decision.intent,
+        runId: null,
+        userMessage,
+        assistantMessage,
+        skillsLoaded: [],
+        role,
+        allowedMcpServers: [],
+      },
+      { status: 200 },
+    );
+  }
+
   const allSkills = await listSkills();
 
   const skillMatch = selectSkillsForQuery(
@@ -101,72 +184,65 @@ export async function POST(
     content: parsed.data.content,
   });
 
-  // Build compact multi-turn context from last 6 messages
-  const recentHistory = existing.messages.slice(-6);
-  const historyBlock =
-    recentHistory.length > 0
-      ? recentHistory
-          .map((m) => `${m.sender.toUpperCase()}: ${m.content.slice(0, 260)}`)
-          .join("\n")
-      : "";
-
-  const composedQueryParts: string[] = [];
-  composedQueryParts.push(
-    `[Agent:${agentProfile.name} v${agentProfile.promptVersion}]`,
-  );
-  if (skillMatch.promptBlock) {
-    composedQueryParts.push(skillMatch.promptBlock);
-  }
-  if (historyBlock) {
-    composedQueryParts.push(`Prior conversation:\n${historyBlock}`);
-  }
-  composedQueryParts.push(parsed.data.content);
+  // Clean query without `[Agent:...]` prefix so the planner never mistakes
+  // agent metadata for the research topic.
+  const composedQuery = buildCleanResearchQuery({
+    content: parsed.data.content,
+    priorHistory: historyBlock,
+    skillPromptBlock: skillMatch.promptBlock,
+    researchBrief: decision.researchBrief,
+  });
 
   const mode = "live" as const;
-  const runId = await createResearchRun({
-    query: parsed.data.content,
-    mode,
-    maxSubAgents: parsed.data.maxSubAgents,
-  });
-
-  const assistantMessage = await addThreadMessage({
-    threadId,
-    sender: "assistant",
-    content: "",
-    runId,
-    meta: {
-      agentId: agentProfile.id,
-      agentName: agentProfile.name,
-      promptVersion: agentProfile.promptVersion,
-      skillsLoaded: skillMatch.loaded.map((s) => s.id),
+  let assistantMessage: Awaited<ReturnType<typeof addThreadMessage>> | undefined;
+  const { runId } = await submitResearchRun({
+    // The run keeps what the user typed; the job gets the composed context.
+    runQuery: parsed.data.content,
+    job: {
+      query: composedQuery,
+      maxSubAgents: parsed.data.maxSubAgents,
+      mode,
       role,
+      allowedMcpServers,
+      rolePrompt: agentProfile.rolePrompt,
+      modelRole: agentProfile.modelRole,
+      tokenBudget: agentProfile.tokenBudget,
     },
-  });
-
-  await appendAuditLog({
-    actorRole: role,
-    action: "thread.message_created",
-    targetType: "thread",
-    targetId: threadId,
-    detail: {
-      runId,
-      agentId: agentProfile.id,
-      allowedServerCount: allowedMcpServers ? allowedMcpServers.length : "all",
+    onRunCreated: async (id) => {
+      assistantMessage = await addThreadMessage({
+        threadId,
+        sender: "assistant",
+        content: "",
+        runId: id,
+        meta: {
+          intent: "deep_research",
+          agentId: agentProfile.id,
+          agentName: agentProfile.name,
+          promptVersion: agentProfile.promptVersion,
+          skillsLoaded: skillMatch.loaded.map((s) => s.id),
+          role,
+        },
+      });
     },
-  });
-
-  await enqueueResearchJob({
-    runId,
-    query: composedQueryParts.join("\n\n"),
-    maxSubAgents: parsed.data.maxSubAgents,
-    mode,
-    role,
-    allowedMcpServers,
+    audit: (id) =>
+      appendAuditLog({
+        actorRole: role,
+        action: "thread.message_created",
+        targetType: "thread",
+        targetId: threadId,
+        detail: {
+          runId: id,
+          intent: "deep_research",
+          agentId: agentProfile.id,
+          allowedServerCount: allowedMcpServers ? allowedMcpServers.length : "all",
+        },
+      }),
   });
 
   return NextResponse.json(
     {
       threadId,
+      intent: "deep_research",
       runId,
       userMessage,
       assistantMessage,

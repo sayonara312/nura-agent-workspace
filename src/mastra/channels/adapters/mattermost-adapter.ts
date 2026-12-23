@@ -25,6 +25,7 @@ import type {
   ChannelConnectionStatus,
   ChannelHealth,
   ChannelReplyTarget,
+  NormalizedInboundEvent,
 } from "../types";
 
 export interface MattermostAdapterDeps {
@@ -46,7 +47,7 @@ export interface MattermostAdapterDeps {
   };
 }
 
-interface MattermostWsEnvelope {
+export interface MattermostWsEnvelope {
   event?: string;
   status?: string;
   seq_reply?: number;
@@ -187,7 +188,17 @@ export class MattermostChannelAdapter implements ChannelAdapter {
     this.botUserId = id;
     this.botUsername = username;
     this.status = "healthy";
+    this.lastError = null;
+    this.logger.info(
+      `[mattermost-adapter:${this.connectionId}] Authenticated bot identity: @${username} (${id})`,
+    );
     this.connect();
+  }
+
+  get botProfile(): { id: string; username: string } | null {
+    return this.botUserId
+      ? { id: this.botUserId, username: this.botUsername }
+      : null;
   }
 
   stop(): void {
@@ -257,9 +268,19 @@ export class MattermostChannelAdapter implements ChannelAdapter {
       const name = typeof team.name === "string" ? team.name.trim() : "";
       if (name) this.teamDomainCache.set(key, name);
       return name;
-    } catch {
+    } catch (err) {
+      this.logger.warn(
+        `[mattermost-adapter:${this.connectionId}] Failed to resolve team domain for ${key}: ${this.scrub(err)}`,
+      );
       return "";
     }
+  }
+
+  private scrub(value: unknown): string {
+    return scrubMattermostText(
+      value instanceof Error ? value.message : String(value),
+      [this.mmConfig.token],
+    );
   }
 
   private connect(): void {
@@ -284,23 +305,46 @@ export class MattermostChannelAdapter implements ChannelAdapter {
     });
 
     ws.addEventListener("error", (ev) => {
-      const msg = scrubMattermostText(
-        ev instanceof Error ? ev.message : String(ev ?? "socket error"),
-        [this.mmConfig.token],
-      );
-      this.status = "degraded";
-      this.lastError = msg;
+      if (this.stopped || this.socket !== ws) return;
+      const msg = this.scrub(ev ?? "socket error");
+      this.markDegraded(msg);
+      this.logger.warn(`[mattermost-adapter:${this.connectionId}] Socket error: ${msg}`);
       this.handlers?.onError?.(this.connectionId, new Error(msg));
     });
 
-    ws.addEventListener("close", () => {
-      if (this.socket === ws) {
-        this.socket = null;
-      }
-      if (this.stopped) return;
-      this.status = "degraded";
+    ws.addEventListener("close", (ev) => {
+      // A socket we already replaced or dropped must not schedule again.
+      if (this.stopped || this.socket !== ws) return;
+      this.socket = null;
+      const msg = `Mattermost WebSocket closed (code ${ev?.code ?? 0}).`;
+      this.markDegraded(msg);
+      this.logger.warn(`[mattermost-adapter:${this.connectionId}] ${msg}`);
       this.scheduleReconnect();
     });
+  }
+
+  /** A rejected token stays `error` until a later challenge is accepted. */
+  private markDegraded(message: string): void {
+    if (this.status === "error") return;
+    this.status = "degraded";
+    this.lastError = message;
+  }
+
+  private failAuth(reason: string): void {
+    const msg = `Mattermost WebSocket auth failed: ${this.scrub(reason)}`;
+    this.status = "error";
+    this.lastError = msg;
+    this.logger.error(`[mattermost-adapter:${this.connectionId}] ${msg}`);
+    this.handlers?.onError?.(this.connectionId, new Error(msg));
+
+    const active = this.socket;
+    this.socket = null;
+    try {
+      active?.close(4001, "auth failed");
+    } catch {
+      // Ignore a socket the server already closed.
+    }
+    this.scheduleReconnect();
   }
 
   private scheduleReconnect(): void {
@@ -311,6 +355,9 @@ export class MattermostChannelAdapter implements ChannelAdapter {
       random: this.random,
     });
     this.reconnectAttempts += 1;
+    this.logger.info(
+      `[mattermost-adapter:${this.connectionId}] Reconnecting in ${delayMs}ms (attempt ${this.reconnectAttempts})`,
+    );
     this.reconnectTimer = this.setTimeoutFn(() => {
       this.reconnectTimer = null;
       if (!this.stopped) this.connect();
@@ -318,13 +365,21 @@ export class MattermostChannelAdapter implements ChannelAdapter {
   }
 
   async handleRawFrame(rawData: unknown): Promise<void> {
-    const rawText = typeof rawData === "string" ? rawData : String(rawData ?? "");
+    const rawText =
+      typeof rawData === "string"
+        ? rawData
+        : rawData instanceof ArrayBuffer
+          ? Buffer.from(rawData).toString("utf8")
+          : String(rawData ?? "");
     if (!rawText.trim()) return;
 
     let envelope: MattermostWsEnvelope;
     try {
       envelope = JSON.parse(rawText) as MattermostWsEnvelope;
     } catch {
+      this.logger.warn(
+        `[mattermost-adapter:${this.connectionId}] Ignored malformed JSON WebSocket frame.`,
+      );
       return;
     }
 
@@ -335,6 +390,15 @@ export class MattermostChannelAdapter implements ChannelAdapter {
       return;
     }
 
+    if (envelope.seq_reply !== undefined && envelope.status === "FAIL") {
+      this.failAuth(envelope.error?.message ?? "authentication failed");
+      return;
+    }
+
+    await this.handlePostedEvent(envelope);
+  }
+
+  async handlePostedEvent(envelope: MattermostWsEnvelope): Promise<void> {
     if (envelope.event !== "posted") return;
 
     const post = parsePost(envelope.data?.post);
@@ -363,7 +427,7 @@ export class MattermostChannelAdapter implements ChannelAdapter {
       `[mattermost-adapter:${this.connectionId}] Dispatching post.id=${validPost.id}`,
     );
 
-    await this.handlers?.onEvent({
+    const inbound: NormalizedInboundEvent = {
       connectionId: this.connectionId,
       platform: "mattermost",
       externalEventId: validPost.id,
@@ -378,6 +442,14 @@ export class MattermostChannelAdapter implements ChannelAdapter {
       isMention: !isDm,
       botUsername: this.botUsername,
       receivedAt: this.lastEventAt,
-    });
+    };
+    try {
+      await this.handlers?.onEvent(inbound);
+    } catch (err) {
+      // The socket has no redelivery: the dispatcher's reply is all there is.
+      this.logger.error(
+        `[mattermost-adapter:${this.connectionId}] Dispatch failed for post.id=${validPost.id}: ${this.scrub(err)}`,
+      );
+    }
   }
 }

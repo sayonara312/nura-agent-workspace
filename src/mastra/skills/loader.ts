@@ -21,9 +21,8 @@ export function selectSkillsForQuery(
   const assignedSet = new Set(assignedSkillIds);
   const normalizedQuery = query.toLowerCase();
 
-  const eligible = enabled.filter(
-    (s) => assignedSet.size === 0 || assignedSet.has(s.id),
-  );
+  // No assigned skills means no skills, never "all of them".
+  const eligible = enabled.filter((s) => assignedSet.has(s.id));
 
   const catalog = eligible.map((s) => ({
     id: s.id,

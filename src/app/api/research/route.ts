@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
-import { createResearchRun } from "@/db/repository";
 import { resolveRunMcpScope } from "@/mastra/auth/effective-mcp";
 import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
-import { enqueueResearchJob } from "@/worker/queue";
+import { submitResearchRun } from "@/worker/submit-research-run";
 
 const requestSchema = z.object({
   query: z.string().min(3, "Query must be at least 3 characters").max(1000),
@@ -53,31 +52,26 @@ export async function POST(request: NextRequest) {
   }
 
   const mode = "live" as const;
-  const runId = await createResearchRun({
-    query: parsed.data.query,
-    mode,
-    maxSubAgents: parsed.data.maxSubAgents,
-  });
-
-  await appendAuditLog({
-    actorRole: role,
-    action: "run.created",
-    targetType: "research_run",
-    targetId: runId,
-    detail: {
-      mode,
+  const { runId, queue: enqueueInfo } = await submitResearchRun({
+    job: {
+      query: parsed.data.query,
       maxSubAgents: parsed.data.maxSubAgents,
-      allowedServerCount: allowedMcpServers ? allowedMcpServers.length : "all",
+      mode,
+      role,
+      allowedMcpServers,
     },
-  });
-
-  const enqueueInfo = await enqueueResearchJob({
-    runId,
-    query: parsed.data.query,
-    maxSubAgents: parsed.data.maxSubAgents,
-    mode,
-    role,
-    allowedMcpServers,
+    audit: (id) =>
+      appendAuditLog({
+        actorRole: role,
+        action: "run.created",
+        targetType: "research_run",
+        targetId: id,
+        detail: {
+          mode,
+          maxSubAgents: parsed.data.maxSubAgents,
+          allowedServerCount: allowedMcpServers ? allowedMcpServers.length : "all",
+        },
+      }),
   });
 
   return NextResponse.json(

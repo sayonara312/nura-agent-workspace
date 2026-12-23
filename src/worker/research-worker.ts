@@ -1,4 +1,4 @@
-import { recordUsage } from "@/db/governance-repository";
+import { isRunCancelled, recordUsage } from "@/db/governance-repository";
 import { ensureTelemetryHydrated } from "@/db/telemetry-bootstrap";
 import {
   createAgentLesson,
@@ -7,9 +7,12 @@ import {
   updateRunCheckpoint,
 } from "@/db/repository";
 import { BudgetExceededError } from "@/mastra/governance/budget";
+import type { AgentRoleKey } from "@/mastra/models/config";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
 import { estimateCostUsd } from "@/mastra/models/pricing";
-import { runDeepResearchWithEvents } from "@/mastra/workflows/deep-research";
+import { sanitizeUserFacingOutput } from "@/mastra/security/prompt-guard";
+import { RunCancelledError, runDeepResearchWithEvents } from "@/mastra/workflows/deep-research";
+import { clearLocalRun, registerLocalRun } from "./run-abort-registry";
 import type { ResearchStreamEvent } from "@/mastra/schemas/research";
 
 export interface ResearchJobPayload {
@@ -19,6 +22,10 @@ export interface ResearchJobPayload {
   mode: "live";
   role?: string;
   allowedMcpServers?: string[];
+  /** Agent profile settings; only chat runs have an agent. */
+  rolePrompt?: string;
+  modelRole?: AgentRoleKey;
+  tokenBudget?: number;
 }
 
 async function persistEvent(
@@ -176,7 +183,14 @@ export async function executeResearchJob(
       });
   };
 
+  const controller = registerLocalRun(payload.runId);
+  const checkCancelled = () => isRunCancelled(payload.runId);
+
   try {
+    if (controller.signal.aborted || (await checkCancelled())) {
+      return;
+    }
+
     await runDeepResearchWithEvents(
       payload.query,
       payload.maxSubAgents,
@@ -185,6 +199,11 @@ export async function executeResearchJob(
         allowedMcpServers: payload.allowedMcpServers,
         runId: payload.runId,
         actorRole: payload.role,
+        rolePrompt: payload.rolePrompt,
+        modelRole: payload.modelRole,
+        tokenBudget: payload.tokenBudget,
+        signal: controller.signal,
+        isCancelled: checkCancelled,
         onUsage: (u) => {
           writeChain = writeChain
             .then(() =>
@@ -204,6 +223,9 @@ export async function executeResearchJob(
       },
     );
   } catch (err) {
+    if (err instanceof RunCancelledError) {
+      return;
+    }
     if (err instanceof BudgetExceededError) {
       await logResearchStep({
         runId: payload.runId,
@@ -220,13 +242,16 @@ export async function executeResearchJob(
     }
     emit({
       type: "error",
-      message:
+      message: sanitizeUserFacingOutput(
         err instanceof Error
           ? err.message
           : "Unexpected error inside background research worker",
+        { fallback: "Research job failed due to an internal error." },
+      ).sanitized,
       timestamp: new Date().toISOString(),
     });
   } finally {
+    clearLocalRun(payload.runId, controller);
     await writeChain;
   }
 }
