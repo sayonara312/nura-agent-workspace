@@ -1060,11 +1060,11 @@
     },
     {
       id: "ASI08", group: "ASI", title: "Cascading Failures",
-      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (1 provider)",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (1 provider + HTTP stub drill)",
       evidence: "src/mastra/models/runner.ts:188-191,261,368; src/db/telemetry-repository.ts; src/mastra/schemas/research.ts:17,67; src/mastra/workflows/deep-research.ts:653",
-      testEvidence: "Unit/Mock: test:models (13/13), test:l4 (6/6), test:channels (14/14), test:mattermost (8/8). Live E2E: Google Gemini probe healthy (425ms), 3 dòng provider_circuit_breakers; 5/6 provider thiếu key nên chưa test failover live.",
-      reason: "Giữ trần L2 vì chỉ có 1/6 LLM provider được cấu hình (fallback: []), chưa kiểm chứng failover đa provider thật.",
-      nextUnlock: "Cấp thêm ít nhất 1 LLM provider dự phòng (OpenAI/Anthropic/OpenRouter) và kiểm chứng live failover khi provider chính lỗi."
+      testEvidence: "Unit/Mock: test:models (14/14, gồm HTTP stub drill custom->google cho 503 retry/backoff + 401 fail-fast + breaker open + pre-flight circuit_open warning + redaction + telemetry), test:l4 (6/6), test:channels (14/14), test:mattermost (8/8). Live E2E: Google Gemini probe healthy (425ms), 3 dòng provider_circuit_breakers; 5/6 provider thiếu key nên chưa test failover live thật.",
+      reason: "Giữ trần L2 vì trên cấu hình live mới có 1/6 LLM provider (Google Gemini); drill local HTTP stub custom->google đã chứng minh cơ chế failover đa provider hoạt động đúng.",
+      nextUnlock: "Cấp thêm ít nhất 1 LLM provider dự phòng (ANTHROPIC_API_KEY / OPENAI_API_KEY / OPENROUTER_API_KEY hoặc OLLAMA_BASE_URL) để xác nhận live failover 2/6."
     },
     {
       id: "ASI09", group: "ASI", title: "Human-Agent Trust Exploitation",
@@ -1407,7 +1407,7 @@
         "ASI05": ["oos", "OOS (không exec tùy ý)"],
         "ASI06": ["l2", "Chưa test channel memory TTL"],
         "ASI07": ["l3", "S1+S2 Zod schema → SQLite PASS"],
-        "ASI08": ["l2", "1/6 provider (chưa failover live)"],
+        "ASI08": ["l2", "HTTP stub custom→google PASS · live 1/6"],
         "ASI09": ["l3", "approvals redact + reject live"],
         "ASI10": ["l3", "eb8e1074 → cancelled live"]
       };

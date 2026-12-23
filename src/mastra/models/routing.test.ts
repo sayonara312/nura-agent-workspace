@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { getRolePolicy } from "../auth/scopes";
@@ -10,8 +11,11 @@ import {
   loadModelRoutingConfig,
   migrateLegacyRouting,
   resolveExecutionChain,
+  validateRoutingPreFlight,
   type ModelRoutingConfig,
 } from "./config";
+import { checkLiveResearchReadiness } from "./credentials";
+import { resetAllKeyPools } from "./key-pool";
 import { estimateCostDetails } from "./pricing";
 import {
   clearProbeCache,
@@ -40,6 +44,7 @@ const ENV_KEYS = [
   "OLLAMA_BASE_URL",
   "CUSTOM_LLM_BASE_URL",
   "CUSTOM_LLM_API_KEY",
+  "TAVILY_API_KEY",
   "MODEL_CONFIG_PATH",
 ] as const;
 
@@ -56,6 +61,7 @@ async function withEnvAsync<T>(
     if (val !== undefined) process.env[key] = val;
   }
   resetCircuitBreakers();
+  resetAllKeyPools();
   clearProbeCache();
   clearExecutionTelemetry();
   try {
@@ -67,6 +73,7 @@ async function withEnvAsync<T>(
       else process.env[key] = prev;
     }
     resetCircuitBreakers();
+    resetAllKeyPools();
     clearProbeCache();
     clearExecutionTelemetry();
   }
@@ -469,6 +476,174 @@ async function runTests() {
       if (prevEnvPath === undefined) delete process.env.NURA_ENV_LOCAL_PATH;
       else process.env.NURA_ENV_LOCAL_PATH = prevEnvPath;
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // 14. ASI08 local HTTP stub cross-provider failover drill (custom -> google)
+  await test("ASI08 drill: local HTTP stub custom->google fails over on 503 and 401 with telemetry & zero secret leak", async () => {
+    const customSentinel = "sk-custom-drill-secret-ALPHA";
+    const googleSentinel = "AIza-google-drill-secret-BETA";
+
+    const startStub = (
+      handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+    ) =>
+      new Promise<{ url: string; close: () => Promise<void> }>((resolve, reject) => {
+        const server = http.createServer(handler);
+        server.on("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+          const addr = server.address();
+          if (!addr || typeof addr === "string") {
+            reject(new Error("Unexpected server address"));
+            return;
+          }
+          resolve({
+            url: `http://127.0.0.1:${addr.port}`,
+            close: () =>
+              new Promise<void>((resClose, rejClose) =>
+                server.close((err) => (err ? rejClose(err) : resClose())),
+              ),
+          });
+        });
+      });
+
+    let customHits = 0;
+    let googleHits = 0;
+    let customMode: "503" | "401" = "503";
+
+    const customStub = await startStub((_req, res) => {
+      customHits += 1;
+      const code = customMode === "401" ? 401 : 503;
+      const msg =
+        customMode === "401"
+          ? `Unauthorized token ${customSentinel}`
+          : `Upstream overloaded for ${customSentinel}`;
+      res.writeHead(code, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: msg } }));
+    });
+
+    const googleStub = await startStub((_req, res) => {
+      googleHits += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, provider: "google", model: "google/gemini-3.8-flash" }));
+    });
+
+    try {
+      await withEnvAsync(
+        {
+          CUSTOM_LLM_BASE_URL: `${customStub.url}/v1`,
+          CUSTOM_LLM_API_KEY: customSentinel,
+          GOOGLE_BASE_URL: `${googleStub.url}/v1beta`,
+          GOOGLE_API_KEY: googleSentinel,
+          TAVILY_API_KEY: "tvly-drill-ready",
+        },
+        async () => {
+          const readiness = checkLiveResearchReadiness();
+          assert.equal(readiness.ready, true);
+          assert.ok(readiness.configuredLlmIds.includes("custom"));
+          assert.ok(readiness.configuredLlmIds.includes("google"));
+
+          const routing: ModelRoutingConfig = getDefaultModelRouting();
+          for (const role of ["orchestrator", "researcher", "critic", "synthesizer"] as const) {
+            routing[role].defaultTier = "standard";
+            routing[role].tiers.standard = {
+              model: "custom/default",
+              maxRetries: 2,
+              fallback: ["google/gemini-3.8-flash"],
+            };
+          }
+
+          const callHttp = async (providerId: string | null) => {
+            const base =
+              providerId === "custom"
+                ? `${customStub.url}/v1/chat/completions`
+                : `${googleStub.url}/v1beta/models/gemini-3.8-flash:generateContent`;
+            const res = await fetch(base, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ prompt: "ASI08 failover drill" }),
+            });
+            const body = await res.text();
+            if (!res.ok) {
+              const err = new Error(`HTTP ${res.status}: ${body}`);
+              (err as { statusCode?: number }).statusCode = res.status;
+              throw err;
+            }
+            return JSON.parse(body) as { ok: boolean; provider: string; model: string };
+          };
+
+          // Phase A: 503 transient failure -> retry maxRetries (2) -> open breaker -> fallback to google
+          customMode = "503";
+          customHits = 0;
+          googleHits = 0;
+          const res503 = await executeWithRoutingChain({
+            role: "orchestrator",
+            routing,
+            startTier: "standard",
+            escalate: false,
+            baseDelayMs: 5,
+            sleep: async () => {},
+            execute: async ({ providerId }) => callHttp(providerId),
+          });
+          assert.equal(customHits, 3); // 1 initial + 2 retries
+          assert.equal(googleHits, 1);
+          assert.equal(res503.providerId, "google");
+          assert.equal(res503.model, "google/gemini-3.8-flash");
+          assert.equal(res503.fallbacksUsed, 1);
+          assert.equal(getCircuitBreakerState("custom").state, "open");
+          assert.equal(getCircuitBreakerState("google").state, "closed");
+          assert.ok(!JSON.stringify(res503.history).includes(customSentinel));
+          assert.ok(!JSON.stringify(res503.history).includes(googleSentinel));
+
+          const tel503 = listExecutionTelemetry(1)[0];
+          assert.equal(tel503?.outcome, "ok");
+          assert.equal(tel503?.fallbacksUsed, 1);
+          assert.equal(tel503?.providerId, "google");
+
+          // Pre-flight must flag circuit_open warning for custom while remaining ok: true
+          const preflight = validateRoutingPreFlight(routing);
+          assert.equal(preflight.ok, true);
+          assert.ok(
+            preflight.warnings.some(
+              (w) => w.code === "circuit_open" && w.model === "custom/default",
+            ),
+          );
+
+          // Phase B: reset breaker & key pool -> 401 auth failure -> fail-fast (0 retries) -> fallback to google
+          resetCircuitBreakers();
+          resetAllKeyPools();
+          customMode = "401";
+          customHits = 0;
+          googleHits = 0;
+          const res401 = await executeWithRoutingChain({
+            role: "orchestrator",
+            routing,
+            startTier: "standard",
+            escalate: false,
+            baseDelayMs: 5,
+            sleep: async () => {},
+            execute: async ({ providerId }) => callHttp(providerId),
+          });
+          assert.equal(customHits, 1); // Fail-fast: 0 retries
+          assert.equal(googleHits, 1);
+          assert.equal(res401.providerId, "google");
+          assert.equal(res401.fallbacksUsed, 1);
+          assert.equal(getCircuitBreakerState("custom").state, "open");
+          assert.ok(!JSON.stringify(res401.history).includes(customSentinel));
+          assert.ok(!JSON.stringify(res401.history).includes(googleSentinel));
+
+          const nextChain = resolveExecutionChain("orchestrator", routing, {
+            startTier: "standard",
+            escalate: false,
+          });
+          assert.ok(
+            nextChain.skipped.some(
+              (s) => s.model === "custom/default" && s.reason === "circuit_open",
+            ),
+          );
+        },
+      );
+    } finally {
+      await Promise.all([customStub.close(), googleStub.close()]);
     }
   });
 
