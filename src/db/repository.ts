@@ -383,6 +383,7 @@ export async function createSchedule(input: {
   role?: AgentRole;
   createdByRole?: AgentRole;
   maxSubAgents?: number;
+  agentId?: string | null;
   enabled?: boolean;
 }): Promise<ResearchScheduleRow> {
   await ensureDbInitialized();
@@ -400,6 +401,7 @@ export async function createSchedule(input: {
     role,
     createdByRole: input.createdByRole ?? role,
     maxSubAgents: input.maxSubAgents ?? 3,
+    agentId: input.agentId?.trim() || null,
     enabled: input.enabled ?? true,
     lastRunAt: null,
     lastRunId: null,
@@ -457,6 +459,7 @@ export async function updateSchedule(
     timeZone?: string;
     role?: AgentRole;
     maxSubAgents?: number;
+    agentId?: string | null;
   },
 ): Promise<ResearchScheduleRow | null> {
   await ensureDbInitialized();
@@ -485,6 +488,9 @@ export async function updateSchedule(
       ...(patch.role !== undefined ? { role: patch.role } : {}),
       ...(patch.maxSubAgents !== undefined
         ? { maxSubAgents: patch.maxSubAgents }
+        : {}),
+      ...(patch.agentId !== undefined
+        ? { agentId: patch.agentId?.trim() || null }
         : {}),
       nextRunAt,
       updatedAt: new Date().toISOString(),

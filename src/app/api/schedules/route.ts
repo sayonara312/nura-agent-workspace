@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
+import { getAgentProfileById } from "@/db/platform-repository";
 import { createSchedule, listSchedules } from "@/db/repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 
@@ -11,6 +12,7 @@ const createSchema = z.object({
   timeZone: z.string().min(2).max(60).default("Asia/Ho_Chi_Minh"),
   role: z.enum(["viewer", "product", "infra", "admin"]).default("viewer"),
   maxSubAgents: z.number().int().min(1).max(5).default(3),
+  agentId: z.string().min(1).max(80).nullable().optional(),
   enabled: z.boolean().default(true),
 });
 
@@ -66,9 +68,21 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const normalizedAgentId = parsed.data.agentId?.trim() || null;
+  if (normalizedAgentId) {
+    const agent = await getAgentProfileById(normalizedAgentId);
+    if (!agent || !agent.enabled) {
+      return NextResponse.json(
+        { error: `Agent profile "${normalizedAgentId}" not found or disabled.` },
+        { status: 400 },
+      );
+    }
+  }
+
   try {
     const schedule = await createSchedule({
       ...parsed.data,
+      agentId: normalizedAgentId,
       createdByRole: auth.role,
     });
     await appendAuditLog({
@@ -79,6 +93,7 @@ export async function POST(request: NextRequest) {
       detail: {
         role: schedule.role,
         createdByRole: schedule.createdByRole,
+        agentId: schedule.agentId,
         enabled: schedule.enabled,
       },
     });

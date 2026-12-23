@@ -98,6 +98,7 @@ export function ensureDbInitialized(): Promise<void> {
           role TEXT NOT NULL,
           created_by_role TEXT NOT NULL DEFAULT 'viewer',
           max_sub_agents INTEGER NOT NULL,
+          agent_id TEXT,
           enabled INTEGER NOT NULL,
           last_run_at TEXT,
           last_run_id TEXT,
@@ -106,7 +107,7 @@ export function ensureDbInitialized(): Promise<void> {
           updated_at TEXT NOT NULL
         );
       `);
-      // Backfill `created_by_role` on pre-existing databases (fail-closed default 'viewer').
+      // Backfill `created_by_role` and `agent_id` on pre-existing databases.
       const scheduleCols = await client.execute(`PRAGMA table_info(research_schedules);`);
       const hasCreatedByRole = scheduleCols.rows.some(
         (r) => String((r as Record<string, unknown>).name) === "created_by_role",
@@ -114,6 +115,14 @@ export function ensureDbInitialized(): Promise<void> {
       if (!hasCreatedByRole) {
         await client.execute(
           `ALTER TABLE research_schedules ADD COLUMN created_by_role TEXT NOT NULL DEFAULT 'viewer';`,
+        );
+      }
+      const hasAgentId = scheduleCols.rows.some(
+        (r) => String((r as Record<string, unknown>).name) === "agent_id",
+      );
+      if (!hasAgentId) {
+        await client.execute(
+          `ALTER TABLE research_schedules ADD COLUMN agent_id TEXT;`,
         );
       }
       await client.execute(`

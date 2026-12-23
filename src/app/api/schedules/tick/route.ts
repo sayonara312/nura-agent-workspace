@@ -5,9 +5,9 @@ import {
   requireAuthorization,
   verifyBearerToken,
 } from "@/mastra/auth/api-guard";
-import { minAgentRole, resolveAllowedMcpServers } from "@/mastra/auth/scopes";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { redactSecrets } from "@/mastra/models/registry";
+import { resolveScheduleJob } from "@/mastra/schedules/resolve-job";
 import { submitResearchRun } from "@/worker/submit-research-run";
 
 /**
@@ -63,25 +63,30 @@ export async function POST(request: NextRequest) {
       );
     }
   }
-  const mode = "live" as const;
-  const triggered: Array<{ scheduleId: string; name: string; runId: string }> = [];
+  const triggered: Array<{
+    scheduleId: string;
+    name: string;
+    runId: string;
+    agentId: string | null;
+    promptVersion: number | null;
+  }> = [];
 
   const failed: Array<{ scheduleId: string; name: string }> = [];
 
   for (const schedule of due) {
     try {
-      const effectiveRole = minAgentRole(schedule.role, schedule.createdByRole);
+      const resolved = await resolveScheduleJob(schedule);
       const { runId } = await submitResearchRun({
-        job: {
-          query: `[Schedule:${schedule.name}] ${schedule.query}`,
-          maxSubAgents: schedule.maxSubAgents,
-          mode,
-          role: effectiveRole,
-          allowedMcpServers: resolveAllowedMcpServers(effectiveRole),
-        },
+        job: resolved.job,
         onRunCreated: (id) => markScheduleTriggered(schedule, id, now),
       });
-      triggered.push({ scheduleId: schedule.id, name: schedule.name, runId });
+      triggered.push({
+        scheduleId: schedule.id,
+        name: schedule.name,
+        runId,
+        agentId: resolved.agentId,
+        promptVersion: resolved.promptVersion,
+      });
     } catch (err) {
       console.error(
         `[schedule-tick] schedule ${schedule.id} failed:`,

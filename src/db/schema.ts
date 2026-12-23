@@ -101,6 +101,7 @@ export const researchSchedules = sqliteTable("research_schedules", {
     .notNull()
     .default("viewer"),
   maxSubAgents: integer("max_sub_agents").notNull(),
+  agentId: text("agent_id"),
   enabled: integer("enabled", { mode: "boolean" }).notNull(),
   lastRunAt: text("last_run_at"),
   lastRunId: text("last_run_id"),

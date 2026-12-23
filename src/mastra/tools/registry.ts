@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { AgentProfileRecord } from "@/db/platform-repository";
 import { computeEffectiveMcpAccess } from "@/mastra/auth/effective-mcp";
 import { getRolePolicy, type AgentRole } from "@/mastra/auth/scopes";
@@ -71,6 +72,24 @@ function builtinEntries(agents: AgentProfileRecord[]): UnifiedToolEntry[] {
   ];
 }
 
+const unifiedToolEntrySchema = z.object({
+  id: z.string().min(1).max(120),
+  name: z.string().min(1).max(160),
+  source: z.enum(["builtin", "mcp"]),
+  description: z.string().max(1000),
+  configured: z.boolean(),
+  enabled: z.boolean(),
+  risk: z.enum(["read", "write", "delete"]),
+  envVar: z.string().max(240).nullable(),
+  schemaSummary: z.string().max(400),
+  guardrails: z.array(z.string().max(200)).max(20),
+  allowedRoles: z.array(z.enum(["viewer", "product", "infra", "admin"])).max(8),
+  boundAgentIds: z.array(z.string().max(120)).max(100),
+  healthStatus: z.string().max(64).optional(),
+  platform: z.string().max(64).optional(),
+  transport: z.string().max(64).optional(),
+});
+
 /**
  * Single live Tool Registry combining 100% built-in tools and 100% registered MCP servers.
  * Computes RBAC role visibility and real agent bindings directly from registry & DB state.
@@ -134,5 +153,12 @@ export function buildUnifiedToolRegistry(
     };
   });
 
-  return [...builtins, ...mcpEntries];
+  return [...builtins, ...mcpEntries].map((entry) =>
+    unifiedToolEntrySchema.parse({
+      ...entry,
+      description: entry.description.slice(0, 1000),
+      schemaSummary: entry.schemaSummary.slice(0, 400),
+      envVar: entry.envVar === null ? null : entry.envVar.slice(0, 240),
+    }),
+  );
 }

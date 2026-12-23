@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
+import { getAgentProfileById } from "@/db/platform-repository";
 import {
   deleteSchedule,
   getScheduleById,
@@ -8,8 +9,8 @@ import {
   updateSchedule,
 } from "@/db/repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
-import { minAgentRole, resolveAllowedMcpServers } from "@/mastra/auth/scopes";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
+import { resolveScheduleJob } from "@/mastra/schedules/resolve-job";
 import { submitResearchRun } from "@/worker/submit-research-run";
 
 const patchSchema = z.object({
@@ -20,6 +21,7 @@ const patchSchema = z.object({
   timeZone: z.string().min(2).max(60).optional(),
   role: z.enum(["viewer", "product", "infra", "admin"]).optional(),
   maxSubAgents: z.number().int().min(1).max(5).optional(),
+  agentId: z.string().min(1).max(80).nullable().optional(),
   triggerNow: z.boolean().optional(),
 });
 
@@ -97,16 +99,22 @@ export async function PATCH(
         { status: 503 },
       );
     }
-    const effectiveRole = minAgentRole(existing.role, existing.createdByRole);
-    const mode = "live" as const;
+    let resolved: Awaited<ReturnType<typeof resolveScheduleJob>>;
+    try {
+      resolved = await resolveScheduleJob(existing);
+    } catch (err) {
+      return NextResponse.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed to resolve bound agent profile.",
+        },
+        { status: 400 },
+      );
+    }
     const { runId } = await submitResearchRun({
-      job: {
-        query: `[Schedule:${existing.name}] ${existing.query}`,
-        maxSubAgents: existing.maxSubAgents,
-        mode,
-        role: effectiveRole,
-        allowedMcpServers: resolveAllowedMcpServers(effectiveRole),
-      },
+      job: resolved.job,
       audit: (runId) =>
         appendAuditLog({
           actorRole: auth.role,
@@ -117,13 +125,28 @@ export async function PATCH(
             runId,
             role: existing.role,
             createdByRole: existing.createdByRole,
-            effectiveRole,
+            effectiveRole: resolved.effectiveRole,
+            agentId: resolved.agentId,
+            promptVersion: resolved.promptVersion,
           },
         }),
     });
     // Only after queueing, so a failed trigger leaves the schedule as it was.
     const schedule = await markScheduleTriggered(existing, runId, new Date());
     return NextResponse.json({ schedule, runId });
+  }
+
+  if (parsed.data.agentId !== undefined) {
+    const normalizedAgentId = parsed.data.agentId?.trim() || null;
+    if (normalizedAgentId) {
+      const agent = await getAgentProfileById(normalizedAgentId);
+      if (!agent || !agent.enabled) {
+        return NextResponse.json(
+          { error: `Agent profile "${normalizedAgentId}" not found or disabled.` },
+          { status: 400 },
+        );
+      }
+    }
   }
 
   try {
@@ -136,7 +159,11 @@ export async function PATCH(
       action: "schedule.updated",
       targetType: "schedule",
       targetId: id,
-      detail: { fields: Object.keys(parsed.data), role: schedule.role },
+      detail: {
+        fields: Object.keys(parsed.data),
+        role: schedule.role,
+        agentId: schedule.agentId,
+      },
     });
     return NextResponse.json({ schedule });
   } catch (err) {
