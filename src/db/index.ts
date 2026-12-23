@@ -261,6 +261,23 @@ export function ensureDbInitialized(): Promise<void> {
         CREATE INDEX IF NOT EXISTS idx_channel_inbound_events_expires_at
         ON channel_inbound_events (expires_at_ms);
       `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS prompt_versions (
+          id TEXT PRIMARY KEY NOT NULL,
+          agent_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          role_prompt TEXT NOT NULL,
+          created_by_role TEXT NOT NULL,
+          change_note TEXT,
+          gate_status TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (agent_id) REFERENCES agent_profiles(id) ON DELETE CASCADE
+        );
+      `);
+      await client.execute(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_versions_agent_version
+        ON prompt_versions (agent_id, version);
+      `);
 
       const now = new Date().toISOString();
       const seedAgents = [
@@ -321,7 +338,21 @@ export function ensureDbInitialized(): Promise<void> {
             now,
           ],
         });
+        await client.execute({
+          sql: `INSERT OR IGNORE INTO prompt_versions
+            (id, agent_id, version, role_prompt, created_by_role, change_note, gate_status, created_at)
+            VALUES (?, ?, 1, ?, 'system', 'Initial seeded prompt', 'seed', ?)`,
+          args: [`${a.id}:v1`, a.id, a.rolePrompt, now],
+        });
       }
+
+      // Backfill immutable v1 snapshot for any pre-existing agent_profiles row missing history.
+      await client.execute(`
+        INSERT OR IGNORE INTO prompt_versions
+          (id, agent_id, version, role_prompt, created_by_role, change_note, gate_status, created_at)
+        SELECT id || ':v' || prompt_version, id, prompt_version, role_prompt, 'system', 'Backfilled current prompt', 'seed', updated_at
+        FROM agent_profiles;
+      `);
 
       const seedSkills = [
         {

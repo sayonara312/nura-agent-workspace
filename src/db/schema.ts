@@ -285,6 +285,25 @@ export const channelInboundEvents = sqliteTable(
   ],
 );
 
+/**
+ * 17) prompt_versions: Immutable append-only version history for agent system prompts.
+ * Supports diffing, publish-gate auditing, and 1-click rollback without deleting history.
+ */
+export const promptVersions = sqliteTable("prompt_versions", {
+  id: text("id").primaryKey(),
+  agentId: text("agent_id")
+    .notNull()
+    .references(() => agentProfiles.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  rolePrompt: text("role_prompt").notNull(),
+  createdByRole: text("created_by_role").notNull(),
+  changeNote: text("change_note"),
+  gateStatus: text("gate_status")
+    .$type<"seed" | "passed" | "rollback">()
+    .notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;
@@ -301,3 +320,4 @@ export type RuntimeTelemetryRow = typeof runtimeTelemetry.$inferSelect;
 export type ProviderCircuitBreakerRow = typeof providerCircuitBreakers.$inferSelect;
 export type ProviderProbeSnapshotRow = typeof providerProbeSnapshots.$inferSelect;
 export type ChannelInboundEventRow = typeof channelInboundEvents.$inferSelect;
+export type PromptVersionRow = typeof promptVersions.$inferSelect;

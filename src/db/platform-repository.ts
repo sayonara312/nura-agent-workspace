@@ -5,13 +5,26 @@ import { db, ensureDbInitialized } from "./index";
 import {
   agentProfiles,
   messages,
+  promptVersions,
   skills,
   threads,
   type AgentProfileRow,
   type MessageRow,
+  type PromptVersionRow,
   type SkillRow,
   type ThreadRow,
 } from "./schema";
+
+export interface PromptVersionRecord {
+  id: string;
+  agentId: string;
+  version: number;
+  rolePrompt: string;
+  createdByRole: string;
+  changeNote: string | null;
+  gateStatus: PromptVersionRow["gateStatus"];
+  createdAt: string;
+}
 
 export interface AgentProfileRecord {
   id: string;
@@ -174,6 +187,19 @@ export async function createAgentProfile(input: {
     updatedAt: now,
   };
   await db.insert(agentProfiles).values(row);
+  await db
+    .insert(promptVersions)
+    .values({
+      id: `${id}:v1`,
+      agentId: id,
+      version: 1,
+      rolePrompt: row.rolePrompt,
+      createdByRole: "admin",
+      changeNote: "Initial prompt",
+      gateStatus: "seed",
+      createdAt: now,
+    })
+    .onConflictDoNothing();
   return toAgentRecord(row);
 }
 
@@ -197,6 +223,10 @@ export async function updateAgentProfile(
   const promptChanged =
     patch.rolePrompt !== undefined &&
     patch.rolePrompt.trim() !== existing.rolePrompt;
+  const nextVersion = promptChanged
+    ? existing.promptVersion + 1
+    : existing.promptVersion;
+  const now = new Date().toISOString();
 
   const [updated] = await db
     .update(agentProfiles)
@@ -219,15 +249,125 @@ export async function updateAgentProfile(
         ? { skillIdsJson: JSON.stringify(patch.skillIds) }
         : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-      promptVersion: promptChanged
-        ? existing.promptVersion + 1
-        : existing.promptVersion,
-      updatedAt: new Date().toISOString(),
+      promptVersion: nextVersion,
+      updatedAt: now,
     })
     .where(eq(agentProfiles.id, id))
     .returning();
 
+  if (updated && promptChanged) {
+    await db
+      .insert(promptVersions)
+      .values({
+        id: `${id}:v${nextVersion}`,
+        agentId: id,
+        version: nextVersion,
+        rolePrompt: updated.rolePrompt,
+        createdByRole: "system",
+        changeNote: "Updated via agent profile",
+        gateStatus: "passed",
+        createdAt: now,
+      })
+      .onConflictDoNothing();
+  }
+
   return updated ? toAgentRecord(updated) : null;
+}
+
+// === Immutable Prompt Versions ===
+
+export async function listPromptVersions(
+  agentId: string,
+): Promise<PromptVersionRecord[]> {
+  await ensureDbInitialized();
+  const rows = await db
+    .select()
+    .from(promptVersions)
+    .where(eq(promptVersions.agentId, agentId))
+    .orderBy(desc(promptVersions.version));
+  return rows.map((row) => ({
+    id: row.id,
+    agentId: row.agentId,
+    version: row.version,
+    rolePrompt: row.rolePrompt,
+    createdByRole: row.createdByRole,
+    changeNote: row.changeNote,
+    gateStatus: row.gateStatus,
+    createdAt: row.createdAt,
+  }));
+}
+
+export async function publishPromptVersion(input: {
+  agentId: string;
+  rolePrompt: string;
+  createdByRole: string;
+  changeNote?: string | null;
+  gateStatus?: PromptVersionRow["gateStatus"];
+}): Promise<{ agent: AgentProfileRecord; version: PromptVersionRecord } | null> {
+  await ensureDbInitialized();
+  const existing = await getAgentProfileById(input.agentId);
+  if (!existing) return null;
+
+  const trimmed = input.rolePrompt.trim();
+  const now = new Date().toISOString();
+  const nextVersion = existing.promptVersion + 1;
+  const gateStatus = input.gateStatus ?? "passed";
+
+  const versionRow: PromptVersionRow = {
+    id: `${existing.id}:v${nextVersion}`,
+    agentId: existing.id,
+    version: nextVersion,
+    rolePrompt: trimmed,
+    createdByRole: input.createdByRole,
+    changeNote: input.changeNote?.trim() || null,
+    gateStatus,
+    createdAt: now,
+  };
+
+  await db.insert(promptVersions).values(versionRow);
+  const [updated] = await db
+    .update(agentProfiles)
+    .set({
+      rolePrompt: trimmed,
+      promptVersion: nextVersion,
+      updatedAt: now,
+    })
+    .where(eq(agentProfiles.id, existing.id))
+    .returning();
+
+  if (!updated) return null;
+  return {
+    agent: toAgentRecord(updated),
+    version: {
+      id: versionRow.id,
+      agentId: versionRow.agentId,
+      version: versionRow.version,
+      rolePrompt: versionRow.rolePrompt,
+      createdByRole: versionRow.createdByRole,
+      changeNote: versionRow.changeNote,
+      gateStatus: versionRow.gateStatus,
+      createdAt: versionRow.createdAt,
+    },
+  };
+}
+
+export async function rollbackPromptVersion(input: {
+  agentId: string;
+  targetVersion: number;
+  createdByRole: string;
+}): Promise<{ agent: AgentProfileRecord; version: PromptVersionRecord } | null> {
+  await ensureDbInitialized();
+  const history = await listPromptVersions(input.agentId);
+  const target = history.find((h) => h.version === input.targetVersion);
+  if (!target) return null;
+
+  return publishPromptVersion({
+    agentId: input.agentId,
+    rolePrompt: target.rolePrompt,
+    createdByRole: input.createdByRole,
+    changeNote: `Rollback to v${input.targetVersion}`,
+    gateStatus: "rollback",
+  });
 }
 
 export async function deleteAgentProfile(id: string): Promise<boolean> {

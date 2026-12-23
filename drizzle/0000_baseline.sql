@@ -184,3 +184,17 @@ CREATE TABLE `usage_ledger` (
 	`estimated_cost_usd` text NOT NULL,
 	`created_at` text NOT NULL
 );
+--> statement-breakpoint
+CREATE TABLE `prompt_versions` (
+	`id` text PRIMARY KEY NOT NULL,
+	`agent_id` text NOT NULL,
+	`version` integer NOT NULL,
+	`role_prompt` text NOT NULL,
+	`created_by_role` text NOT NULL,
+	`change_note` text,
+	`gate_status` text NOT NULL,
+	`created_at` text NOT NULL,
+	FOREIGN KEY (`agent_id`) REFERENCES `agent_profiles`(`id`) ON UPDATE no action ON DELETE cascade
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `idx_prompt_versions_agent_version` ON `prompt_versions` (`agent_id`,`version`);

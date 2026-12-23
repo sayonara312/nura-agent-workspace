@@ -159,6 +159,24 @@ const API_RBAC_MATRIX: MatrixEntry[] = [
     note: "canApproveLessons",
   },
   {
+    route: "/api/prompts/[agentId]/publish",
+    method: "POST",
+    allowedRoles: ["admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "prompt.publish_denied",
+    auditActionOnAllow: "prompt.published",
+    note: "canManageModels (admin only); gated by runPromptPublishGate",
+  },
+  {
+    route: "/api/prompts/[agentId]/rollback",
+    method: "POST",
+    allowedRoles: ["admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "prompt.rollback_denied",
+    auditActionOnAllow: "prompt.rolled_back",
+    note: "canManageModels (admin only); appends immutable rollback snapshot",
+  },
+  {
     route: "/api/lessons/[id]",
     method: "DELETE",
     allowedRoles: ["infra", "admin"],
@@ -452,7 +470,7 @@ async function main() {
     const stale = Array.from(matrixKeys).filter((k) => !discoveredKeys.has(k));
     assert.deepEqual(unmapped, [], `Unmapped mutating routes: ${unmapped.join(", ")}`);
     assert.deepEqual(stale, [], `Stale matrix entries: ${stale.join(", ")}`);
-    assert.equal(discovered.length, 34, `Expected 34 mutating endpoints, found ${discovered.length}`);
+    assert.equal(discovered.length, 36, `Expected 36 mutating endpoints, found ${discovered.length}`);
   });
 
   await check("every mutating route file references code-level auth/audit guard", async () => {

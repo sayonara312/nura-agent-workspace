@@ -7,11 +7,14 @@ import type { McpServerSummary } from "@/app/connections/types";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
 import { computeEffectiveMcpAccess } from "@/mastra/auth/effective-mcp";
+import { selectSkillsForQuery } from "@/mastra/skills/loader";
 import {
   AgentDrawer,
   type AgentProfile,
   type SkillSummary,
 } from "./components/agent-drawer";
+import { PromptsPanel } from "./components/prompts-panel";
+import { ToolsPanel } from "./components/tools-panel";
 
 const BLOCK_REASON_LABELS: Record<string, string> = {
   unknown_server: "không tồn tại",
@@ -22,11 +25,13 @@ const BLOCK_REASON_LABELS: Record<string, string> = {
 
 export default function AgentsPage() {
   const { t, intlLocale } = useI18n();
-  const [tab, setTab] = useState<"agents" | "skills">("agents");
+  const [tab, setTab] = useState<"agents" | "prompts" | "skills" | "tools">("agents");
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [servers, setServers] = useState<McpServerSummary[]>([]);
   const [showAddSkill, setShowAddSkill] = useState(false);
+  const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
+  const [skillPreviewQuery, setSkillPreviewQuery] = useState("");
   const [drawer, setDrawer] = useState<{
     mode: "create" | "edit";
     agent?: AgentProfile | null;
@@ -92,8 +97,10 @@ export default function AgentsPage() {
       .split(",")
       .map((tag) => tag.trim())
       .filter(Boolean);
-    const res = await fetch("/api/skills", {
-      method: "POST",
+    const url = editingSkillId ? `/api/skills/${editingSkillId}` : "/api/skills";
+    const method = editingSkillId ? "PATCH" : "POST";
+    const res = await fetch(url, {
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: skillName,
@@ -107,9 +114,19 @@ export default function AgentsPage() {
       setSkillDesc("");
       setSkillTags("");
       setSkillBody("");
+      setEditingSkillId(null);
       setShowAddSkill(false);
       await loadAll();
     }
+  }
+
+  function startEditSkill(s: SkillSummary) {
+    setEditingSkillId(s.id);
+    setSkillName(s.name);
+    setSkillDesc(s.description);
+    setSkillTags(s.tags.join(", "));
+    setSkillBody(s.instructions);
+    setShowAddSkill(true);
   }
 
   async function toggleAgent(a: AgentProfile) {
@@ -148,33 +165,49 @@ export default function AgentsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-xl font-semibold tracking-tight text-ink">
-              {tab === "agents" ? t.agents.titleAgents : t.agents.titleSkills}
+              {tab === "agents"
+                ? t.agents.titleAgents
+                : tab === "prompts"
+                  ? "Prompts (versioning & gate)"
+                  : tab === "tools"
+                    ? "Tools Registry (Built-in & MCP)"
+                    : t.agents.titleSkills}
             </h1>
             <p className="mt-0.5 text-xs text-ink-faint">
-              Gán trực tiếp kết nối MCP thật từ <code className="font-mono">/connections</code> và theo dõi quyền hiệu lực của từng Agent.
+              Trung tâm quản lý thống nhất Agents · Prompts · Skills · Tools từ DB/registry thật.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (tab === "agents") setDrawer({ mode: "create", agent: null });
-              else setShowAddSkill((v) => !v);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {tab === "agents" ? t.agents.newAgent : t.agents.newSkill}
-          </button>
+          {(tab === "agents" || tab === "skills") && (
+            <button
+              type="button"
+              onClick={() => {
+                if (tab === "agents") setDrawer({ mode: "create", agent: null });
+                else {
+                  setEditingSkillId(null);
+                  setSkillName("");
+                  setSkillDesc("");
+                  setSkillTags("");
+                  setSkillBody("");
+                  setShowAddSkill((v) => !v);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {tab === "agents" ? t.agents.newAgent : t.agents.newSkill}
+            </button>
+          )}
         </div>
 
-        <div className="mt-5 inline-flex rounded-md border border-line bg-surface p-0.5">
-          {(["agents", "skills"] as const).map((tabKey) => (
+        <div className="mt-5 inline-flex flex-wrap rounded-md border border-line bg-surface p-0.5">
+          {(["agents", "prompts", "skills", "tools"] as const).map((tabKey) => (
             <button
               key={tabKey}
               type="button"
               onClick={() => {
                 setTab(tabKey);
                 setShowAddSkill(false);
+                setEditingSkillId(null);
               }}
               className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
                 tab === tabKey
@@ -182,10 +215,22 @@ export default function AgentsPage() {
                   : "text-ink-faint hover:text-ink"
               }`}
             >
-              {tabKey === "agents" ? t.agents.tabAgents : t.agents.tabSkills}
+              {tabKey === "agents"
+                ? t.agents.tabAgents
+                : tabKey === "prompts"
+                  ? "Prompts"
+                  : tabKey === "skills"
+                    ? t.agents.tabSkills
+                    : "Tools"}
             </button>
           ))}
         </div>
+
+        {tab === "prompts" && (
+          <PromptsPanel agents={agents} onChanged={loadAll} />
+        )}
+
+        {tab === "tools" && <ToolsPanel />}
 
         {showAddSkill && tab === "skills" && (
           <form
@@ -217,17 +262,71 @@ export default function AgentsPage() {
               placeholder={t.agents.skillBodyPlaceholder}
               className="resize-none rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-2"
             />
-            <div className="flex justify-end sm:col-span-2">
-              <button
-                type="submit"
-                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
-              >
-                {t.agents.createSkill}
-              </button>
+            <div className="flex items-center justify-between gap-2 sm:col-span-2">
+              <span className="font-mono text-[11px] tabular-nums text-ink-faint">
+                Ước tính: ~{Math.ceil(skillBody.trim().length / 4)} tokens / 1250 max (5000 chars)
+              </span>
+              <div className="flex items-center gap-2">
+                {editingSkillId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingSkillId(null);
+                      setShowAddSkill(false);
+                    }}
+                    className="rounded-md border border-line bg-surface px-3 py-1.5 text-xs text-ink-muted hover:text-ink"
+                  >
+                    Hủy
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
+                >
+                  {editingSkillId ? "Lưu skill" : t.agents.createSkill}
+                </button>
+              </div>
             </div>
           </form>
         )}
 
+        {tab === "skills" && (
+          <div className="mt-4 rounded-lg border border-line bg-surface p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-ink">
+                Preview context inject:
+              </span>
+              <input
+                value={skillPreviewQuery}
+                onChange={(e) => setSkillPreviewQuery(e.target.value)}
+                placeholder="Nhập câu hỏi test (vd: review gitlab mr)..."
+                className="min-w-0 flex-1 rounded-md border border-line bg-surface-subtle px-2.5 py-1.5 text-xs text-ink focus:outline-none"
+              />
+            </div>
+            {skillPreviewQuery.trim() && (() => {
+              const matched = selectSkillsForQuery(
+                skillPreviewQuery,
+                skills.map((s) => ({
+                  ...s,
+                  createdAt: "",
+                  updatedAt: "",
+                })),
+                skills.map((s) => s.id),
+              );
+              return matched.promptBlock ? (
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded border border-line bg-surface-subtle p-2.5 font-mono text-[11px] text-ink">
+                  {matched.promptBlock}
+                </pre>
+              ) : (
+                <p className="mt-2 text-xs text-ink-faint">
+                  Không có skill nào khớp từ khóa (0 token inject).
+                </p>
+              );
+            })()}
+          </div>
+        )}
+
+        {(tab === "agents" || tab === "skills") && (
         <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-surface">
           {tab === "agents" ? (
             <table className="w-full min-w-[760px] text-left text-sm">
@@ -390,6 +489,17 @@ export default function AgentsPage() {
                     </td>
                     <td className="px-5 py-3.5">
                       <div className="flex items-center justify-end gap-2">
+                        <span className="font-mono text-[10px] tabular-nums text-ink-faint">
+                          ~{Math.ceil(s.instructions.length / 4)} tok
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => startEditSkill(s)}
+                          aria-label={`Sửa ${s.name}`}
+                          className="rounded p-1.5 text-ink-faint hover:bg-surface-sidebar hover:text-ink"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           role="switch"
@@ -421,6 +531,7 @@ export default function AgentsPage() {
             </table>
           )}
         </div>
+        )}
       </div>
 
       {drawer && (
