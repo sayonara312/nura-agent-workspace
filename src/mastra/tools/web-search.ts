@@ -39,9 +39,87 @@ const searchResultItemSchema = z.object({
   publishedDate: z.string().max(MAX_PUBLISHED_DATE_CHARS).optional(),
 });
 
+const NEWS_SECTION_SEGMENTS = new Set([
+  "ai",
+  "tech",
+  "technology",
+  "business",
+  "world",
+  "news",
+  "latest",
+  "breaking",
+  "category",
+  "categories",
+  "section",
+  "sections",
+  "tag",
+  "tags",
+  "topic",
+  "topics",
+  "tin-tuc",
+  "thoi-su",
+  "the-gioi",
+  "kinh-doanh",
+  "kinh-te",
+  "tai-chinh",
+  "quoc-te",
+  "khoa-hoc",
+  "cong-nghe",
+  "khoa-hoc-cong-nghe",
+  "xa-hoi",
+  "chinh-tri",
+  "phap-luat",
+  "suc-khoe",
+  "the-thao",
+  "giai-tri",
+  "doi-song",
+]);
+
+/**
+ * Flags homepage and shallow news category/section listing URLs that cannot
+ * permanently back a specific dated claim (e.g. `https://bnews.vn/`,
+ * `https://vnexpress.net/kinh-doanh/quoc-te`, `https://www.24h.com.vn/ai-c55e7573.html`).
+ * Conservative by design so real article/docs/paper URLs pass untouched.
+ */
+export function isShallowOrHomepageUrl(raw: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return false;
+  }
+  const path = parsed.pathname.replace(/\/+$/, "");
+  // Root homepage (e.g. https://bnews.vn or https://vietnamnet.vn/)
+  if (!path) return true;
+  // Category listing pattern used by Vietnamese portals (e.g. /ai-c55e7573.html, /kinh-doanh-c161.html)
+  if (/\/[a-z0-9-]+-c\d+[a-z0-9]*\.html?$/i.test(path)) return true;
+  // Bare section/category paths without query parameters or article IDs/dates
+  const segments = path.split("/").filter(Boolean).map((s) => s.toLowerCase());
+  if (
+    segments.length >= 1 &&
+    segments.length <= 2 &&
+    !parsed.search &&
+    segments.every((seg) => NEWS_SECTION_SEGMENTS.has(seg))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export const webSearchInputSchema = z.object({
   query: z.string().min(2).max(MAX_QUERY_CHARS).describe("Focused search query"),
   maxResults: z.number().int().min(1).max(8).default(5),
+  topic: z
+    .enum(["general", "news"])
+    .optional()
+    .describe("Use 'news' for breaking/daily news queries to return dated article URLs."),
+  days: z
+    .number()
+    .int()
+    .min(1)
+    .max(365)
+    .optional()
+    .describe("Limit Tavily news results to the last N days (e.g. 1 for last 24h)."),
 });
 
 export const webSearchOutputSchema = z.object({
@@ -66,10 +144,10 @@ export const webScrapeOutputSchema = z.object({
 export const webSearchTool = createTool({
   id: "web-search",
   description:
-    "Search the public web for up-to-date facts, benchmarks, documentation, and primary sources. Returns concise snippets and URLs.",
+    "Search the public web for up-to-date facts, benchmarks, documentation, and primary sources. For daily/recent news, set topic='news' and days=1 to get dated article URLs (homepage/category URLs are filtered out in news mode).",
   inputSchema: webSearchInputSchema,
   outputSchema: webSearchOutputSchema,
-  execute: async ({ query, maxResults }, { abortSignal }) => {
+  execute: async ({ query, maxResults, topic, days }, { abortSignal }) => {
     const apiKey = process.env.TAVILY_API_KEY;
     if (!apiKey) {
       return {
@@ -80,16 +158,25 @@ export const webSearchTool = createTool({
       };
     }
 
+    const effectiveTopic = topic ?? "general";
+    const tavilyPayload: Record<string, unknown> = {
+      api_key: apiKey,
+      query,
+      max_results: maxResults,
+      search_depth: "advanced",
+      include_answer: false,
+      topic: effectiveTopic,
+    };
+    if (effectiveTopic === "news") {
+      tavilyPayload.days = days ?? 1;
+    } else if (typeof days === "number") {
+      tavilyPayload.days = days;
+    }
+
     const res = await fetch("https://api.tavily.com/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        api_key: apiKey,
-        query,
-        max_results: maxResults,
-        search_depth: "advanced",
-        include_answer: false,
-      }),
+      body: JSON.stringify(tavilyPayload),
       signal: abortSignal,
     });
 
@@ -107,9 +194,14 @@ export const webSearchTool = createTool({
     };
 
     const safeResults: Array<z.infer<typeof searchResultItemSchema>> = [];
+    let droppedShallow = 0;
     for (const item of (data.results ?? []).slice(0, maxResults)) {
       const urlCheck = httpUrlSchema.safeParse(item.url ?? "");
       if (!urlCheck.success) continue;
+      if (effectiveTopic === "news" && isShallowOrHomepageUrl(urlCheck.data)) {
+        droppedShallow += 1;
+        continue;
+      }
       safeResults.push({
         title: sanitizeAndBound(item.title ?? urlCheck.data, MAX_TITLE_CHARS),
         url: urlCheck.data,
@@ -124,6 +216,11 @@ export const webSearchTool = createTool({
       query: sanitizeAndBound(query, MAX_QUERY_CHARS),
       provider: "tavily" as const,
       results: safeResults,
+      ...(droppedShallow > 0
+        ? {
+            note: `Filtered out ${droppedShallow} homepage/category URL(s) in news mode.`,
+          }
+        : {}),
     };
   },
 });

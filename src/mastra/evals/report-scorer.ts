@@ -1,5 +1,6 @@
 import { loadPolicyConfig, type QualityPolicyConfig } from "@/mastra/governance/policy";
 import type { ResearchReport } from "@/mastra/schemas/research";
+import { isShallowOrHomepageUrl } from "@/mastra/tools/web-search";
 
 export type EvalStatus = "pass" | "warn" | "fail";
 
@@ -27,6 +28,7 @@ export interface ReportEvalResult {
   uncitedSections: string[];
   invalidUrls: string[];
   duplicateUrls: string[];
+  shallowUrls: string[];
 }
 
 // Matches single or grouped citations: [C1], [c1], [C1, C2], [C1; C2]
@@ -158,11 +160,15 @@ export function evaluateReport(
   const seenUrls = new Set<string>();
   const duplicateUrls: string[] = [];
   const invalidUrls: string[] = [];
+  const shallowUrls: string[] = [];
   const badUrlIndices = new Set<number>();
 
   report.citations.forEach((c, idx) => {
     if (!isValidHttpUrl(c.url)) {
       invalidUrls.push(c.url);
+      badUrlIndices.add(idx);
+    } else if (isShallowOrHomepageUrl(c.url)) {
+      shallowUrls.push(c.url);
       badUrlIndices.add(idx);
     }
     const normalizedUrl = normalizeUrlForDedup(c.url);
@@ -286,8 +292,16 @@ export function evaluateReport(
       status: statusFromScore(urlHygieneScore, quality),
       detail:
         badUrlCount === 0
-          ? "Tất cả URL hợp lệ và không trùng lặp."
-          : `${invalidUrls.length} URL lỗi, ${duplicateUrls.length} URL trùng.`,
+          ? "Tất cả URL hợp lệ, sâu và không trùng lặp."
+          : [
+              invalidUrls.length > 0 ? `${invalidUrls.length} URL lỗi` : "",
+              duplicateUrls.length > 0 ? `${duplicateUrls.length} URL trùng` : "",
+              shallowUrls.length > 0
+                ? `${shallowUrls.length} URL trang chủ/chuyên mục`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(", ") + ".",
     },
     {
       id: "structure_completeness",
@@ -315,6 +329,11 @@ export function evaluateReport(
     verdict = "warn";
   }
 
+  // Quality gate: reports dominated by invalid, duplicate, or homepage/category URLs cannot PASS.
+  if (verdict === "pass" && urlHygieneScore < 50) {
+    verdict = "warn";
+  }
+
   return {
     overallScore,
     verdict,
@@ -325,5 +344,6 @@ export function evaluateReport(
     uncitedSections,
     invalidUrls,
     duplicateUrls,
+    shallowUrls,
   };
 }
