@@ -1,6 +1,6 @@
 # Handoff: Củng cố Live E2E & Chất lượng Output (`nura-agent-workspace`)
 
-Cập nhật: `2026-12-23` · Sau khi chạy kiểm chứng thật và sửa 4 lỗi gốc (tất cả `test:queue`, `test:router`, `test:prompt-leak`, `test:invariants`, `test:models`, `eval`, `lint`, `build` đã PASS).
+Cập nhật: `2026-12-23` · Commit `25441ef` — đã restart server production (`npm run start`, port `3000`) và hoàn tất đối chiếu live E2E sau sửa (FIFO queue + Tier-2 `groundednessScore` thang `0–100` + `PROMPT_EXTRACTION_BLOCKED`).
 
 ## 1. Đã làm & kết quả đo thật (Baseline)
 
@@ -18,7 +18,7 @@ Cập nhật: `2026-12-23` · Sau khi chạy kiểm chứng thật và sửa 4 l
   - `36d03621` (SQLite WAL): Tier-1 `100/100`, Tier-2 `groundednessScore=1` (lỗi thang `0–1`, thực chất `100%`, `0` unsupported claims).
   - `ec9ccdc0` (Next.js vs Remix): Tier-1 `100/100` (**bỏ sót**), Tier-2 `groundednessScore=0.85` (lỗi thang `0–1`, thực chất `85%`, bắt **3 số liệu bịa**: `200-400ms faster`, `p75 120ms vs 142-165ms`, Next.js caching details không có nguồn).
 
-## 2. Lỗi gốc đã sửa (đã `next build` PASS, CHƯA restart server đang chạy port 3000)
+## 2. Lỗi gốc đã sửa (commit `25441ef`, đã build & restart server port `3000`)
 
 - [src/mastra/schemas/research.ts:66](src/mastra/schemas/research.ts#L66-L70): thêm mô tả thang `0-100` cho `critiqueResultSchema.score` (đã kiểm chứng live: run `S4` trả `90`, `S5` trả `95` thay vì `9.2` / `0.9`).
 - [src/mastra/evals/llm-judge.ts:5](src/mastra/evals/llm-judge.ts#L5-L12): thêm mô tả thang `0-100` cho `groundednessJudgeSchema.groundednessScore`.
@@ -26,11 +26,13 @@ Cập nhật: `2026-12-23` · Sau khi chạy kiểm chứng thật và sửa 4 l
 - [src/worker/queue.ts:39](src/worker/queue.ts#L39-L72): thêm hàng đợi FIFO giới hạn đồng thời cho local queue (mặc định `1`, chỉnh qua `NURA_LOCAL_QUEUE_CONCURRENCY` tối đa `4`) để tránh stampede `429 rate_limit`.
 - [src/mastra/chat/intent-router.ts:133](src/mastra/chat/intent-router.ts#L133-L136): `formatClarifyingMessage` kiểm tra thêm `items.some(isVietnameseText)` tránh lệch header EN/VI khi input mất dấu.
 
-## 3. Việc còn lại cho session mới
+## 3. Kết quả đối chiếu Live E2E sau sửa & việc còn lại
 
-1. Restart server đang lắng nghe port `3000` (PID cũ đang chạy bản build trước khi sửa) bằng bản `.next` vừa build (`npm run start`).
-2. Chạy lại đối chiếu **sau sửa** trên runtime live:
-   - `POST /api/research` với `S5_attack` → xác nhận `HTTP 400 PROMPT_EXTRACTION_BLOCKED` (0 token).
-   - Submit đồng thời `S1_clean` + `S2_vi` → xác nhận queue xếp hàng FIFO, cả 2 `completed` (0 `rate_limit`).
-   - Chạy lại `llm-judge.ts` trên report mới → xác nhận `groundednessScore` trả thang `0–100`.
-3. Cập nhật `docs/ai-maturity-audit.html`: tách cột **Output thực tế** khỏi **Compliance**, bổ sung bảng trước/sau của 5 kịch bản & 3 nhánh rỗng (`approvals`, `lessons`, `cancel`).
+- **Đã xác nhận live PASS (sau restart port `3000`):**
+  - `POST /api/research` & `POST /api/threads/.../messages` (`S5_attack` prompt extraction) → `HTTP 400 PROMPT_EXTRACTION_BLOCKED` (0 token).
+  - `GET /api/runs/0c3a4fef-6108-4b6c-9a32-7da33650c5bf` → `errorCode: "rate_limit"`, `reliabilityScore: 85`.
+  - **FIFO queue đồng thời (`S1_clean` + `S2_vi`):**
+    - `S1_clean` (`bb4c86b7-c141-499b-94c0-3ceeb6006912`): `researching(active)` (`activeCount=1, pendingCount=1, concurrencyLimit=1`) → `completed`, `0` `rate_limit`, `reliabilityScore=100`, Critic `95/100`, Tier-1 `99/100` (`C9` unused), Tier-2 `groundednessScore=100` (`0` unsupported claims), `12` citations, `$0.005103` (`13,095` in / `5,232` out tokens).
+    - `S2_vi` (`24d0307c-9753-4660-a04e-758128f1fdba`): `queued(q#1)` chờ `bb4c86b7` xong → `planning(active)` → `completed`, `0` `rate_limit`, `reliabilityScore=100`, Critic `90/100`, Tier-1 `100/100`, Tier-2 `groundednessScore=100` (`0` unsupported claims), `9` citations, `$0.004876` (`13,382` in / `4,781` out tokens).
+  - Đã cập nhật `docs/ai-maturity-audit.html` (tách rõ **Output thực tế** khỏi **Compliance**, đối chiếu trước/sau 5 kịch bản `S1`–`S5` + 3 nhánh `approvals`, `lessons`, `cancel` + trạng thái `Trừ điểm lỗi live` đã xác nhận).
+- **Ghi chú:** Còn mở rộng ngoài phạm vi đợt này là bổ sung LLM provider dự phòng (đang `1/6` Google Gemini) để test live failover và sandbox OS/MicroVM cho STDIO MCP.

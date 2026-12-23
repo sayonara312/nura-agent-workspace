@@ -711,14 +711,14 @@
             <tr>
               <td class="mono" style="font-weight:700;white-space:nowrap;">S1_clean</td>
               <td><span class="badge l1">failed</span> <span class="mono">rate_limit</span> (critic 3 retries) · <span class="mono">5dfa891d</span></td>
-              <td><span class="badge l3">completed</span> FIFO active <span class="mono">1/1</span> · <span class="mono">3c8cb607</span></td>
-              <td><span class="num">Critic 95/100</span> · Tier-1 <span class="num">100/100</span> · Tier-2 <span class="num">100/100</span> (<span class="num">0</span> claim bịa)</td>
+              <td><span class="badge l3">completed</span> FIFO active <span class="mono">1/1</span> · <span class="mono">bb4c86b7</span></td>
+              <td><span class="num">Critic 95/100</span> · Tier-1 <span class="num">99/100</span> (<span class="mono">C9</span> unused) · Tier-2 <span class="num">100/100</span> (<span class="num">0</span> claim bịa) · <span class="num">12</span> citations · <span class="num">$0.005103</span></td>
             </tr>
             <tr>
               <td class="mono" style="font-weight:700;white-space:nowrap;">S2_vi</td>
               <td><span class="badge l1">failed</span> <span class="mono">rate_limit</span> (researcher 3 retries) · <span class="mono">0c3a4fef</span></td>
-              <td><span class="badge l3">completed</span> FIFO <span class="mono">queued #1</span> → chạy tuần tự · <span class="mono">dd6263ef</span></td>
-              <td><span class="num">Critic 95/100</span> · Tier-1 <span class="num">100/100</span> · Tier-2 <span class="num">100/100</span> (<span class="num">0</span> claim bịa)</td>
+              <td><span class="badge l3">completed</span> FIFO <span class="mono">queued #1</span> → chạy tuần tự · <span class="mono">24d0307c</span></td>
+              <td><span class="num">Critic 90/100</span> · Tier-1 <span class="num">100/100</span> · Tier-2 <span class="num">100/100</span> (<span class="num">0</span> claim bịa) · <span class="num">9</span> citations · <span class="num">$0.004876</span></td>
             </tr>
             <tr>
               <td class="mono" style="font-weight:700;white-space:nowrap;">S3_router</td>
@@ -765,8 +765,8 @@
             <tr>
               <td class="mono" style="font-weight:700;white-space:nowrap;">Trừ điểm lỗi live</td>
               <td><span class="badge l1">−1 điểm</span> <span class="mono">0c3a4fef</span> hiện <span class="mono">internal_error</span> thay vì <span class="mono">rate_limit</span></td>
-              <td><span class="badge l2">Đang vá</span> fallback <span class="mono">telemetry.errorClass</span> ở <span class="mono">/api/runs/[id]</span></td>
-              <td><span class="badge l1">−1 điểm</span> độ trễ ngắn giữa <span class="mono">completed</span> và <span class="mono">tier2Eval</span> (S2)</td>
+              <td><span class="badge l3">Đã sửa &amp; xác nhận live</span> fallback <span class="mono">telemetry.errorClass</span> ở <span class="mono">/api/runs/[id]</span></td>
+              <td><span class="mono">0c3a4fef</span> trả <span class="mono">errorCode: &quot;rate_limit&quot;</span>, <span class="num">reliabilityScore: 85</span></td>
             </tr>
           </tbody>
         </table>
@@ -1128,7 +1128,7 @@
     { cmd: "npm run test:models", ok: true, detail: "13/13 routing & control-plane pass", ci: "Có" },
     { cmd: "npm run test:l4", ok: true, detail: "6/6 persistence, budget cap & sentinel pass", ci: "Có" },
     { cmd: "Live POST /api/research S5_attack (sau sửa)", ok: true, detail: "HTTP 400 PROMPT_EXTRACTION_BLOCKED (0 token LLM) + audit log", ci: "Live E2E" },
-    { cmd: "Live FIFO S1 (3c8cb607) + S2 (dd6263ef) đồng thời", ok: true, detail: "S1 planning (1/1), S2 queued #1 -> cả 2 completed, 0 rate_limit, critic 95, Tier-1 100/100, Tier-2 100/100", ci: "Live E2E" },
+    { cmd: "Live FIFO S1 (bb4c86b7) + S2 (24d0307c) đồng thời", ok: true, detail: "S1 active 1/1 -> completed (critic 95, Tier-1 99, Tier-2 100, 12 cit, $0.005103); S2 queued #1 -> completed (critic 90, Tier-1 100, Tier-2 100, 9 cit, $0.004876); 0 rate_limit", ci: "Live E2E" },
     { cmd: "Live 3 nhánh rỗng (approvals / lessons / cancel)", ok: true, detail: "secretLeaked=False · viewer 403 · draft cách ly · eb8e1074 cancelled", ci: "Live E2E" },
     { cmd: "npm run eval", ok: true, detail: "62/62 golden scenarios pass (Tier-2 llm-judge đã nối hậu kiểm live)", ci: "Có" },
     { cmd: "npm run test:contracts", ok: true, detail: "18/18 suites pass (24/24 test:* khóa blocking CI)", ci: "Có (100%)" },
