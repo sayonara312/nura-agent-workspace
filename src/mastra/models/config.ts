@@ -6,13 +6,17 @@ import {
   type ProviderStatus,
   getActiveModelOverride,
   getCircuitBreakerState,
+  getLastProbeLatencyMs,
   getMissingEnvForModel,
   getModelCapabilities,
+  getProviderDefinition,
   getProviderIdFromModel,
   isModelConfigured,
   listProviderStatuses,
   type ModelCapabilities,
 } from "./registry";
+import { getProviderKeyPool } from "./key-pool";
+import { getModelPricing } from "./pricing";
 
 export type { ProviderStatus, ModelCapabilities };
 export {
@@ -269,12 +273,16 @@ export function saveModelRoutingConfig(
   return merged;
 }
 
+export type RoutingRankingStrategy = "order" | "latency" | "cost" | "balanced";
+
 export interface ExecutionCandidate {
   tier: ModelTier;
   model: string;
   maxRetries: number;
   source: "primary" | "fallback";
   capabilities: ModelCapabilities;
+  latencyMs?: number | null;
+  estimatedInputPer1M?: number | null;
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
@@ -283,23 +291,41 @@ export interface ExecutionCandidate {
 export interface SkippedCandidate {
   tier: ModelTier;
   model: string;
-  reason: "missing_provider_key" | "duplicate" | "circuit_open";
+  reason:
+    | "missing_provider_key"
+    | "duplicate"
+    | "circuit_open"
+    | "all_keys_exhausted";
   missingEnvVar?: string;
   retryAfterMs?: number;
+  detail?: string;
 }
 
 export interface ResolvedExecutionChain {
   role: AgentRoleKey;
   defaultTier: ModelTier;
   startTier: ModelTier;
+  strategy: RoutingRankingStrategy;
   candidates: ExecutionCandidate[];
   skipped: SkippedCandidate[];
 }
 
+function scoreCandidateForStrategy(
+  candidate: ExecutionCandidate,
+  strategy: RoutingRankingStrategy,
+): number {
+  const latency = candidate.latencyMs ?? 5_000;
+  const price = candidate.estimatedInputPer1M ?? 10.0;
+  if (strategy === "latency") return latency;
+  if (strategy === "cost") return price;
+  // balanced: normalize latency (0..1 around 5s) + price (0..1 around $10/1M)
+  return latency / 5_000 + price / 10.0;
+}
+
 /**
  * Resolves the real executable model chain for a role across tiers,
- * filtering out unconfigured providers and open circuit breakers so runtime
- * never calls dead endpoints.
+ * filtering out unconfigured providers, exhausted key pools, and open circuit
+ * breakers so runtime never calls dead endpoints.
  */
 export function resolveExecutionChain(
   role: AgentRoleKey,
@@ -308,6 +334,7 @@ export function resolveExecutionChain(
     startTier?: ModelTier;
     escalate?: boolean;
     respectCircuitBreaker?: boolean;
+    strategy?: RoutingRankingStrategy;
     nowMs?: number;
   },
 ): ResolvedExecutionChain {
@@ -315,6 +342,7 @@ export function resolveExecutionChain(
   const startTier = options?.startTier ?? roleConfig.defaultTier;
   const escalate = options?.escalate ?? true;
   const respectCircuitBreaker = options?.respectCircuitBreaker ?? true;
+  const strategy: RoutingRankingStrategy = options?.strategy ?? "order";
   const nowMs = options?.nowMs ?? Date.now();
 
   const startIndex = MODEL_TIERS.indexOf(startTier);
@@ -328,6 +356,7 @@ export function resolveExecutionChain(
 
   for (const tier of orderedTiers) {
     const tierCfg = roleConfig.tiers[tier];
+    const tierCandidates: ExecutionCandidate[] = [];
     const entries: Array<{ model: string; source: "primary" | "fallback"; maxRetries: number }> = [
       { model: tierCfg.model, source: "primary", maxRetries: tierCfg.maxRetries },
       ...tierCfg.fallback.map((fb) => ({
@@ -368,9 +397,9 @@ export function resolveExecutionChain(
         continue;
       }
 
-      if (respectCircuitBreaker) {
-        const providerId = getProviderIdFromModel(entry.model);
-        if (providerId) {
+      const providerId = getProviderIdFromModel(entry.model);
+      if (providerId) {
+        if (respectCircuitBreaker) {
           const circuit = getCircuitBreakerState(providerId, nowMs);
           if (circuit.state === "open") {
             skipped.push({
@@ -382,25 +411,54 @@ export function resolveExecutionChain(
             continue;
           }
         }
+
+        const def = getProviderDefinition(providerId);
+        if (def && !def.requiresBaseUrlOnly) {
+          const pool = getProviderKeyPool(providerId, def.envVar, nowMs);
+          if (pool.length > 0 && !pool.some((slot) => slot.state === "active")) {
+            skipped.push({
+              tier,
+              model: entry.model,
+              reason: "all_keys_exhausted",
+              detail: `All ${pool.length} API key(s) for provider "${providerId}" are auth_failed or in cooldown.`,
+            });
+            continue;
+          }
+        }
       }
 
-      candidates.push({
+      const pricing = getModelPricing(entry.model);
+      tierCandidates.push({
         tier,
         model: entry.model,
         maxRetries: entry.maxRetries,
         source: entry.source,
         capabilities: getModelCapabilities(entry.model),
+        latencyMs: providerId ? getLastProbeLatencyMs(providerId) : null,
+        estimatedInputPer1M:
+          pricing.status === "free_local" ? 0 : pricing.inputPer1M,
         temperature: tierCfg.temperature,
         maxTokens: tierCfg.maxTokens,
         timeoutMs: tierCfg.timeoutMs,
       });
     }
+
+    if (strategy !== "order" && tierCandidates.length > 1) {
+      tierCandidates.sort(
+        (a, b) =>
+          scoreCandidateForStrategy(a, strategy) -
+          scoreCandidateForStrategy(b, strategy),
+      );
+    }
+
+    candidates.push(...tierCandidates);
   }
 
   return {
     role,
     defaultTier: roleConfig.defaultTier,
     startTier,
+    strategy,
     candidates,
     skipped,
   };

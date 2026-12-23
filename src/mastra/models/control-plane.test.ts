@@ -11,6 +11,7 @@ const tempDbPath = path.join(tempDir, "cp.db");
 const tempEnvPath = path.join(tempDir, ".env.local");
 const tempVaultPath = path.join(tempDir, "secrets.vault.json");
 const tempModelCfgPath = path.join(tempDir, "models.config.json");
+const tempProviderCfgPath = path.join(tempDir, "providers.config.json");
 const VALID_MASTER_KEY_HEX = crypto.randomBytes(32).toString("hex");
 const VALID_MASTER_KEY_B64 = crypto.randomBytes(32).toString("base64");
 
@@ -18,6 +19,7 @@ process.env.DATABASE_URL = `file:${tempDbPath.replace(/\\/g, "/")}`;
 process.env.NURA_ENV_LOCAL_PATH = tempEnvPath;
 process.env.NURA_VAULT_PATH = tempVaultPath;
 process.env.MODEL_CONFIG_PATH = tempModelCfgPath;
+process.env.PROVIDER_CONFIG_PATH = tempProviderCfgPath;
 delete process.env.SECRET_STORE_MODE;
 delete process.env.NURA_VAULT_MASTER_KEY;
 delete process.env.OPENAI_API_KEY;
@@ -685,6 +687,257 @@ async function runTests() {
       assert.equal(okReport.warnings.length, 0);
     } finally {
       delete process.env.GOOGLE_API_KEY;
+    }
+  });
+
+  // 16. Multi-custom dynamic providers (litellm + vllm) + RBAC
+  await test("supports 2+ independent dynamic custom OpenAI-compatible providers with admin RBAC", async () => {
+    const { registerCustomProvider, removeCustomProvider } = await import("./extensions");
+    const { getModelCapabilities, listProviderStatuses } = await import("./registry");
+    const { resolveExecutionChain } = await import("./config");
+
+    // Viewer denied registering a custom provider
+    const deniedReq = new NextRequest("http://localhost/api/models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-nura-role": "viewer" },
+      body: JSON.stringify({
+        action: "register_provider",
+        provider: {
+          id: "litellm",
+          label: "LiteLLM Gateway",
+          defaultBaseUrl: "https://litellm.example.com/v1",
+        },
+      }),
+    });
+    const deniedRes = await modelsRoute.POST(deniedReq);
+    assert.equal(deniedRes.status, 403);
+
+    // Register two independent custom providers
+    registerCustomProvider({
+      id: "litellm",
+      label: "LiteLLM Gateway",
+      defaultBaseUrl: "https://litellm.example.com/v1",
+      allowLocal: false,
+      suggestedModels: ["litellm/gpt-4o-mini"],
+    });
+    registerCustomProvider({
+      id: "vllm",
+      label: "Local vLLM",
+      defaultBaseUrl: "http://127.0.0.1:8001/v1",
+      allowLocal: true,
+      suggestedModels: ["vllm/qwen3-32b"],
+    });
+
+    try {
+      const statuses = listProviderStatuses();
+      const litellm = statuses.find((s) => s.id === "litellm");
+      const vllm = statuses.find((s) => s.id === "vllm");
+      assert.ok(litellm && vllm);
+      assert.equal(litellm.dynamicCustom, true);
+      assert.equal(vllm.dynamicCustom, true);
+      assert.equal(litellm.configured, true);
+      assert.equal(vllm.configured, true);
+
+      const routing = getDefaultModelRouting();
+      routing.researcher.tiers.fast.model = "litellm/gpt-4o-mini";
+      routing.researcher.tiers.fast.fallback = ["vllm/qwen3-32b"];
+      const chain = resolveExecutionChain("researcher", routing, {
+        startTier: "fast",
+        escalate: false,
+      });
+      assert.deepEqual(
+        chain.candidates.map((c) => c.model),
+        ["litellm/gpt-4o-mini", "vllm/qwen3-32b"],
+      );
+      assert.equal(getModelCapabilities("litellm/gpt-4o-mini").source, "unknown");
+    } finally {
+      removeCustomProvider("litellm");
+      removeCustomProvider("vllm");
+    }
+  });
+
+  // 17. Key pool failover (401 & 429) without tripping provider circuit breaker
+  await test("key pool isolates failing key on 401/429 and succeeds via second key without opening breaker", async () => {
+    const { resetAllKeyPools, listPublicKeyPoolStatuses } = await import("./key-pool");
+    const { executeWithRoutingChain } = await import("./runner");
+    const { resolveExecutionChain } = await import("./config");
+
+    resetCircuitBreakers();
+    resetAllKeyPools();
+    const badKey = "sk-ant-bad-pool-key-1111111";
+    const goodKey = "sk-ant-good-pool-key-2222222";
+    process.env.ANTHROPIC_API_KEY = `${badKey},${goodKey}`;
+
+    try {
+      const routing = getDefaultModelRouting();
+      routing.critic.defaultTier = "standard";
+      routing.critic.tiers.standard.model = "anthropic/claude-sonnet-5-5";
+      routing.critic.tiers.standard.fallback = [];
+
+      const usedKeys: string[] = [];
+      const res = await executeWithRoutingChain({
+        role: "critic",
+        routing,
+        startTier: "standard",
+        escalate: false,
+        baseDelayMs: 0,
+        sleep: async () => {},
+        execute: async ({ apiKey }) => {
+          if (apiKey) usedKeys.push(apiKey);
+          if (apiKey === badKey) {
+            const err = new Error("401 Unauthorized");
+            (err as { statusCode?: number }).statusCode = 401;
+            throw err;
+          }
+          return "rotated-ok";
+        },
+      });
+
+      assert.equal(res.value, "rotated-ok");
+      assert.deepEqual(usedKeys, [badKey, goodKey]);
+      assert.equal(getCircuitBreakerState("anthropic").state, "closed");
+
+      const poolStatuses = listPublicKeyPoolStatuses("anthropic", "ANTHROPIC_API_KEY");
+      assert.equal(poolStatuses.length, 2);
+      assert.equal(poolStatuses[0].state, "auth_failed");
+      assert.equal(poolStatuses[1].state, "active");
+      assert.ok(!JSON.stringify(poolStatuses).includes(badKey));
+      assert.ok(!JSON.stringify(poolStatuses).includes(goodKey));
+
+      // Now simulate 429 on goodKey -> both keys unusable => skipped as all_keys_exhausted
+      const { recordPoolKeyFailure } = await import("./key-pool");
+      recordPoolKeyFailure("anthropic", poolStatuses[1].keyHash, "rate_limit");
+      const exhaustedChain = resolveExecutionChain("critic", routing, {
+        startTier: "standard",
+        escalate: false,
+      });
+      assert.equal(exhaustedChain.candidates.length, 0);
+      assert.equal(exhaustedChain.skipped[0]?.reason, "all_keys_exhausted");
+    } finally {
+      delete process.env.ANTHROPIC_API_KEY;
+      resetCircuitBreakers();
+      resetAllKeyPools();
+    }
+  });
+
+  // 18. SSRF guard blocks cloud metadata & disallowed local targets before fetch
+  await test("SSRF guard blocks metadata IPs and disallowed local targets before fetch", async () => {
+    const blockedUrls = [
+      "http://169.254.169.254/latest/meta-data",
+      "http://metadata.google.internal/computeMetadata/v1/",
+      "http://[fd00:ec2::254]/latest/meta-data",
+      "http://127.0.0.1:8080/v1",
+    ];
+    for (const url of blockedUrls) {
+      const probe = await probeWithOverrides({
+        providerId: "openai",
+        apiKey: "sk-ssrf-test-key",
+        baseUrl: url,
+        fetchImpl: async () => {
+          throw new Error(`fetch must not be called for ${url}`);
+        },
+      });
+      assert.equal(probe.errorClass, "invalid_url", `Expected blocked for ${url}`);
+    }
+
+    assert.throws(() =>
+      upsertProviderEnvVars("openai", {
+        baseUrl: "http://169.254.169.254/latest/meta-data",
+      }),
+    );
+  });
+
+  // 19. Single-flight probe dedup during half_open prevents probe storm
+  await test("5 concurrent half_open probeProvider calls issue strictly 1 real HTTP request", async () => {
+    const { probeProvider } = await import("./registry");
+    resetCircuitBreakers();
+    clearProbeCache();
+    process.env.OPENAI_API_KEY = "sk-singleflight-test-key";
+
+    try {
+      // Open circuit breaker and advance past cooldown into half_open
+      recordProviderFailure("openai", "server", { nowMs: 1_000, failureThreshold: 1 });
+      const afterCooldown = 1_000 + 120_000;
+      assert.equal(getCircuitBreakerState("openai", afterCooldown).state, "half_open");
+
+      let fetchCalls = 0;
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          probeProvider("openai", {
+            force: true,
+            nowMs: afterCooldown,
+            fetchImpl: async () => {
+              fetchCalls += 1;
+              await new Promise((r) => setTimeout(r, 25));
+              return new Response(JSON.stringify({ data: [{ id: "gpt-6.2-sol" }] }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              });
+            },
+          }),
+        ),
+      );
+
+      assert.equal(fetchCalls, 1, `Expected 1 single-flight fetch, got ${fetchCalls}`);
+      assert.ok(results.every((r) => r.status === "healthy"));
+      assert.equal(getCircuitBreakerState("openai", afterCooldown).state, "closed");
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      resetCircuitBreakers();
+      clearProbeCache();
+    }
+  });
+
+  // 20. Metadata overrides + cost ranking strategy
+  await test("capability/pricing overrides eliminate unknown metadata and cost ranking reorders tier", async () => {
+    const { upsertCapabilityOverride, upsertPricingOverride } = await import("./extensions");
+    const { getModelCapabilities } = await import("./registry");
+    const { estimateCostDetails } = await import("./pricing");
+    const { resolveExecutionChain } = await import("./config");
+
+    upsertCapabilityOverride("custom/cheap-model", {
+      structuredOutput: true,
+      toolCalling: true,
+      contextWindow: 128_000,
+    });
+    upsertPricingOverride("custom/cheap-model", {
+      inputPer1M: 0.05,
+      outputPer1M: 0.2,
+    });
+
+    const caps = getModelCapabilities("custom/cheap-model");
+    assert.equal(caps.source, "override");
+    assert.equal(caps.structuredOutput, true);
+    assert.equal(caps.toolCalling, true);
+
+    const cost = estimateCostDetails("custom/cheap-model", 1_000_000, 0);
+    assert.equal(cost.status, "known");
+    assert.equal(cost.source, "override");
+    assert.equal(cost.costUsd, 0.05);
+
+    process.env.OPENAI_API_KEY = "sk-rank-openai";
+    process.env.CUSTOM_LLM_BASE_URL = "http://127.0.0.1:8000/v1";
+    try {
+      const routing = getDefaultModelRouting();
+      routing.researcher.tiers.standard.model = "openai/gpt-6.2-sol";
+      routing.researcher.tiers.standard.fallback = ["custom/cheap-model"];
+
+      const ordered = resolveExecutionChain("researcher", routing, {
+        startTier: "standard",
+        escalate: false,
+        strategy: "order",
+      });
+      assert.equal(ordered.candidates[0]?.model, "openai/gpt-6.2-sol");
+
+      const byCost = resolveExecutionChain("researcher", routing, {
+        startTier: "standard",
+        escalate: false,
+        strategy: "cost",
+      });
+      assert.equal(byCost.candidates[0]?.model, "custom/cheap-model");
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      delete process.env.CUSTOM_LLM_BASE_URL;
     }
   });
 

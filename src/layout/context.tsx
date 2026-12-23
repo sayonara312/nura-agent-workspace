@@ -38,6 +38,7 @@ function syncShellSnapshot(config: LayoutConfig) {
     const styleMeta = THEME_STYLE_PRESET_MAP.get(config.styleId);
     const pattern = styleMeta?.axes.pattern ?? "none";
     const motion = styleMeta?.axes.motion ?? "crisp";
+    const morph = styleMeta?.axes.morph ?? "default";
     localStorage.setItem(
       LAYOUT_STORAGE_KEY,
       JSON.stringify({
@@ -46,6 +47,7 @@ function syncShellSnapshot(config: LayoutConfig) {
         styleId: config.styleId,
         surfacePattern: pattern,
         motion,
+        morph,
         themeTokensCss,
       }),
     );

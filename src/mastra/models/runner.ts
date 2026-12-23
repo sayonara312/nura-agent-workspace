@@ -2,14 +2,22 @@ import {
   type AgentRoleKey,
   type ModelRoutingConfig,
   type ModelTier,
+  type RoutingRankingStrategy,
   type SkippedCandidate,
   loadModelRoutingConfig,
   resolveExecutionChain,
 } from "./config";
 import {
+  getAvailablePoolKeys,
+  recordPoolKeyFailure,
+  recordPoolKeySuccess,
+  type PoolKeySlot,
+} from "./key-pool";
+import {
   type ProviderErrorClass,
   type ProviderId,
   getActiveModelOverride,
+  getProviderDefinition,
   getProviderIdFromModel,
   recordProviderFailure,
   recordProviderSuccess,
@@ -43,6 +51,7 @@ export interface AttemptRecord {
   providerId: ProviderId | null;
   source: "primary" | "fallback";
   attempt: number;
+  keyHint?: string;
   ok: boolean;
   latencyMs: number;
   errorClass: ProviderErrorClass | null;
@@ -214,6 +223,7 @@ export interface ExecuteWithRoutingOptions<T> {
   startTier?: ModelTier;
   escalate?: boolean;
   respectCircuitBreaker?: boolean;
+  strategy?: RoutingRankingStrategy;
   baseDelayMs?: number;
   sleep?: (ms: number) => Promise<void>;
   nowMs?: () => number;
@@ -230,6 +240,9 @@ export interface ExecuteWithRoutingOptions<T> {
     tier: ModelTier;
     attempt: number;
     source: "primary" | "fallback";
+    apiKey?: string;
+    keyHint?: string;
+    keyPoolIndex?: number;
     temperature?: number;
     maxTokens?: number;
     timeoutMs?: number;
@@ -253,6 +266,7 @@ export async function executeWithRoutingChain<T>(
     startTier: options.startTier,
     escalate: options.escalate ?? true,
     respectCircuitBreaker: options.respectCircuitBreaker ?? true,
+    strategy: options.strategy,
   });
 
   const nowFn = options.nowMs ?? (() => Date.now());
@@ -325,6 +339,20 @@ export async function executeWithRoutingChain<T>(
   for (let candIdx = 0; candIdx < resolved.candidates.length; candIdx += 1) {
     const candidate = resolved.candidates[candIdx];
     const providerId = getProviderIdFromModel(candidate.model);
+    const providerDef = providerId ? getProviderDefinition(providerId) : null;
+    const poolKeys: Array<PoolKeySlot | null> =
+      providerId && providerDef && !providerDef.requiresBaseUrlOnly
+        ? (() => {
+            const avail = getAvailablePoolKeys(
+              providerId,
+              providerDef.envVar,
+              nowFn(),
+            );
+            return avail.length > 0 ? avail : [null];
+          })()
+        : [null];
+
+    const hasMultipleKeys = poolKeys.length > 1;
     const maxAttempts =
       1 +
       Math.max(
@@ -334,147 +362,198 @@ export async function executeWithRoutingChain<T>(
     const effectiveTimeoutMs =
       candidate.timeoutMs ?? activePolicy.resilience.timeoutMs;
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      totalAttempts += 1;
-      const attemptStart = nowFn();
+    let escalatedCandidate = false;
+    let succeeded = false;
 
-      try {
-        const value = await runWithActiveModel(
-          options.role,
-          candidate.model,
-          candidate.tier,
-          () =>
-            options.execute({
-              model: candidate.model,
-              providerId,
-              tier: candidate.tier,
-              attempt,
-              source: candidate.source,
-              temperature: candidate.temperature,
-              maxTokens: candidate.maxTokens,
-              timeoutMs: effectiveTimeoutMs,
-            }),
-        );
+    for (let keyIdx = 0; keyIdx < poolKeys.length && !succeeded; keyIdx += 1) {
+      const keySlot = poolKeys[keyIdx];
+      const hasMoreKeys = keyIdx < poolKeys.length - 1;
 
-        const attemptLatency = Math.max(0, nowFn() - attemptStart);
-        const totalLatency = Math.max(0, nowFn() - startedAt);
-        if (providerId) recordProviderSuccess(providerId);
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        totalAttempts += 1;
+        const attemptStart = nowFn();
 
-        if (options.evaluateQuality) {
-          const qualityCheck = options.evaluateQuality(value);
-          const escalation = decideTierEscalation({
-            currentTier: candidate.tier,
-            score: qualityCheck.score,
-            validationFailed: qualityCheck.validationFailed,
-            budgetSnapshot: liveBudgetSnapshot,
-            policy: activePolicy,
-          });
-          if (escalation.shouldEscalate && escalation.nextTier) {
-            const tierRank: Record<ModelTier, number> = {
-              fast: 0,
-              standard: 1,
-              deep: 2,
-            };
-            const curRank = tierRank[candidate.tier];
-            const maxRank = tierRank[activePolicy.escalation.maxEscalationTier];
-            const nextIdx = resolved.candidates.findIndex(
-              (c, i) =>
-                i > candIdx &&
-                tierRank[c.tier] > curRank &&
-                tierRank[c.tier] <= maxRank,
-            );
-            if (nextIdx > candIdx) {
-              const targetTier = resolved.candidates[nextIdx].tier;
-              history.push({
-                tier: candidate.tier,
+        try {
+          const value = await runWithActiveModel(
+            options.role,
+            candidate.model,
+            candidate.tier,
+            () =>
+              options.execute({
                 model: candidate.model,
                 providerId,
-                source: candidate.source,
+                tier: candidate.tier,
                 attempt,
-                ok: false,
-                latencyMs: attemptLatency,
-                errorClass: null,
-                errorMessage: `Auto-escalated ${candidate.tier} -> ${targetTier} (${escalation.reason}, score=${qualityCheck.score})`,
-              });
-              candIdx = nextIdx - 1;
-              break;
+                source: candidate.source,
+                ...(keySlot
+                  ? {
+                      apiKey: keySlot.rawKey,
+                      keyHint: keySlot.hint,
+                      keyPoolIndex: keySlot.index,
+                    }
+                  : {}),
+                temperature: candidate.temperature,
+                maxTokens: candidate.maxTokens,
+                timeoutMs: effectiveTimeoutMs,
+              }),
+          );
+
+          const attemptLatency = Math.max(0, nowFn() - attemptStart);
+          const totalLatency = Math.max(0, nowFn() - startedAt);
+          if (providerId) {
+            if (keySlot) recordPoolKeySuccess(providerId, keySlot.keyHash);
+            recordProviderSuccess(providerId);
+          }
+
+          if (options.evaluateQuality) {
+            const qualityCheck = options.evaluateQuality(value);
+            const escalation = decideTierEscalation({
+              currentTier: candidate.tier,
+              score: qualityCheck.score,
+              validationFailed: qualityCheck.validationFailed,
+              budgetSnapshot: liveBudgetSnapshot,
+              policy: activePolicy,
+            });
+            if (escalation.shouldEscalate && escalation.nextTier) {
+              const tierRank: Record<ModelTier, number> = {
+                fast: 0,
+                standard: 1,
+                deep: 2,
+              };
+              const curRank = tierRank[candidate.tier];
+              const maxRank = tierRank[activePolicy.escalation.maxEscalationTier];
+              const nextIdx = resolved.candidates.findIndex(
+                (c, i) =>
+                  i > candIdx &&
+                  tierRank[c.tier] > curRank &&
+                  tierRank[c.tier] <= maxRank,
+              );
+              if (nextIdx > candIdx) {
+                const targetTier = resolved.candidates[nextIdx].tier;
+                history.push({
+                  tier: candidate.tier,
+                  model: candidate.model,
+                  providerId,
+                  source: candidate.source,
+                  attempt,
+                  ...(keySlot ? { keyHint: keySlot.hint } : {}),
+                  ok: false,
+                  latencyMs: attemptLatency,
+                  errorClass: null,
+                  errorMessage: `Auto-escalated ${candidate.tier} -> ${targetTier} (${escalation.reason}, score=${qualityCheck.score})`,
+                });
+                candIdx = nextIdx - 1;
+                escalatedCandidate = true;
+                break;
+              }
             }
           }
-        }
 
-        history.push({
-          tier: candidate.tier,
-          model: candidate.model,
-          providerId,
-          source: candidate.source,
-          attempt,
-          ok: true,
-          latencyMs: attemptLatency,
-          errorClass: null,
-          errorMessage: null,
-        });
-
-        pushTelemetry({
-          id: `tel_${nowFn()}_${Math.random().toString(36).slice(2, 7)}`,
-          runId: options.runId ?? null,
-          role: options.role,
-          model: candidate.model,
-          providerId,
-          startTier: resolved.startTier,
-          finalTier: candidate.tier,
-          attempts: totalAttempts,
-          fallbacksUsed: candIdx,
-          latencyMs: totalLatency,
-          outcome: "ok",
-          errorClass: null,
-          skippedCount: resolved.skipped.length,
-          timestamp: new Date(nowFn()).toISOString(),
-        });
-
-        return {
-          value,
-          role: options.role,
-          model: candidate.model,
-          providerId,
-          tier: candidate.tier,
-          attempts: totalAttempts,
-          fallbacksUsed: candIdx,
-          latencyMs: totalLatency,
-          skipped: resolved.skipped,
-          history,
-        };
-      } catch (err) {
-        const classified = classifyProviderError(err);
-        const attemptLatency = Math.max(0, nowFn() - attemptStart);
-
-        history.push({
-          tier: candidate.tier,
-          model: candidate.model,
-          providerId,
-          source: candidate.source,
-          attempt,
-          ok: false,
-          latencyMs: attemptLatency,
-          errorClass: classified.errorClass,
-          errorMessage: classified.message,
-        });
-
-        if (providerId) {
-          recordProviderFailure(providerId, classified.errorClass, {
-            nowMs: nowFn(),
-            failureThreshold: activePolicy.resilience.failureThreshold,
+          history.push({
+            tier: candidate.tier,
+            model: candidate.model,
+            providerId,
+            source: candidate.source,
+            attempt,
+            ...(keySlot ? { keyHint: keySlot.hint } : {}),
+            ok: true,
+            latencyMs: attemptLatency,
+            errorClass: null,
+            errorMessage: null,
           });
-        }
 
-        // Auth or non-retryable request errors fail fast to the next candidate.
-        if (!classified.retryable || attempt >= maxAttempts) {
-          break;
-        }
+          pushTelemetry({
+            id: `tel_${nowFn()}_${Math.random().toString(36).slice(2, 7)}`,
+            runId: options.runId ?? null,
+            role: options.role,
+            model: candidate.model,
+            providerId,
+            startTier: resolved.startTier,
+            finalTier: candidate.tier,
+            attempts: totalAttempts,
+            fallbacksUsed: candIdx,
+            latencyMs: totalLatency,
+            outcome: "ok",
+            errorClass: null,
+            skippedCount: resolved.skipped.length,
+            timestamp: new Date(nowFn()).toISOString(),
+          });
 
-        const backoff = baseDelayMs * 2 ** (attempt - 1);
-        if (backoff > 0) {
-          await sleepFn(backoff);
+          succeeded = true;
+          return {
+            value,
+            role: options.role,
+            model: candidate.model,
+            providerId,
+            tier: candidate.tier,
+            attempts: totalAttempts,
+            fallbacksUsed: candIdx,
+            latencyMs: totalLatency,
+            skipped: resolved.skipped,
+            history,
+          };
+        } catch (err) {
+          const classified = classifyProviderError(err);
+          const attemptLatency = Math.max(0, nowFn() - attemptStart);
+
+          history.push({
+            tier: candidate.tier,
+            model: candidate.model,
+            providerId,
+            source: candidate.source,
+            attempt,
+            ...(keySlot ? { keyHint: keySlot.hint } : {}),
+            ok: false,
+            latencyMs: attemptLatency,
+            errorClass: classified.errorClass,
+            errorMessage: classified.message,
+          });
+
+          // Key-scoped isolation: when multiple keys are configured in a pool,
+          // isolate only the failing key on 401/429 and rotate to the next key
+          // without tripping the provider-level circuit breaker.
+          if (providerId && keySlot) {
+            recordPoolKeyFailure(providerId, keySlot.keyHash, classified.errorClass, {
+              nowMs: nowFn(),
+            });
+          }
+
+          const shouldRotateKey =
+            hasMultipleKeys &&
+            hasMoreKeys &&
+            (classified.errorClass === "auth" ||
+              classified.errorClass === "rate_limit");
+
+          if (shouldRotateKey) {
+            break;
+          }
+
+          if (providerId) {
+            // Do not open provider circuit breaker solely for a single key's
+            // auth failure while other healthy keys remain in the pool.
+            const otherKeysRemain = hasMultipleKeys && hasMoreKeys;
+            if (!(otherKeysRemain && classified.errorClass === "auth")) {
+              recordProviderFailure(providerId, classified.errorClass, {
+                nowMs: nowFn(),
+                failureThreshold: activePolicy.resilience.failureThreshold,
+              });
+            }
+          }
+
+          // Auth or non-retryable request errors fail fast to the next candidate.
+          if (!classified.retryable || attempt >= maxAttempts) {
+            break;
+          }
+
+          const backoff = baseDelayMs * 2 ** (attempt - 1);
+          if (backoff > 0) {
+            await sleepFn(backoff);
+          }
         }
+      }
+
+      if (escalatedCandidate) {
+        break;
       }
     }
   }

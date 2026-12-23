@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -48,6 +49,21 @@ type StatusFilter = "all" | "customized" | "missing" | "default";
 type Notice = {
   tone: "ok" | "error";
   text: string;
+};
+
+type AiTranslateApiResponse = {
+  targetLocale: string;
+  model: string | null;
+  durationMs: number;
+  requestedCount: number;
+  retriedCount?: number;
+  skippedCustomizedCount: number;
+  suggestions: Record<string, string | string[]>;
+  failedKeys: Array<{ key: string; reason: string }>;
+  batchErrors: string[];
+  version?: number;
+  error?: string;
+  code?: string;
 };
 
 function valueToInputText(value: string | string[] | undefined): string {
@@ -123,6 +139,17 @@ export default function LanguagesPage() {
   const [importing, setImporting] = useState(false);
 
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+
+  // AI Translation suggestions state
+  const [aiTranslating, setAiTranslating] = useState(false);
+  const [aiTranslatingKey, setAiTranslatingKey] = useState<string | null>(null);
+  const [aiPreview, setAiPreview] = useState<AiTranslateApiResponse | null>(
+    null,
+  );
+  const [aiSelectedKeys, setAiSelectedKeys] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [aiApplying, setAiApplying] = useState(false);
 
   const allLocales = useMemo(() => data?.locales ?? [], [data]);
   const enabledLocales = useMemo(
@@ -540,6 +567,142 @@ export default function LanguagesPage() {
     }
   };
 
+  const handleAiTranslateMissing = async () => {
+    if (!data) return;
+    setAiTranslating(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/i18n/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetLocale: effectiveTargetCode,
+          sourceLocale: "both",
+          mode: "missing",
+          namespace: namespaceFilter !== "all" ? namespaceFilter : undefined,
+        }),
+      });
+      const payload = (await res.json()) as AiTranslateApiResponse;
+      if (!res.ok) {
+        if (res.status === 403) {
+          setNotice({ tone: "error", text: t.languages.noticeForbidden });
+        } else if (payload.code === "no_provider_configured") {
+          setNotice({ tone: "error", text: t.languages.aiNoProvider });
+        } else {
+          setNotice({
+            tone: "error",
+            text: payload.error ?? t.languages.aiError,
+          });
+        }
+        return;
+      }
+
+      const suggestedKeys = Object.keys(payload.suggestions);
+      if (
+        suggestedKeys.length === 0 &&
+        payload.failedKeys.length === 0 &&
+        payload.requestedCount === 0
+      ) {
+        setAiPreview(null);
+        setNotice({ tone: "ok", text: t.languages.aiNoMissing });
+        return;
+      }
+
+      const initialSelection: Record<string, boolean> = {};
+      for (const k of suggestedKeys) {
+        initialSelection[k] = true;
+      }
+      setAiSelectedKeys(initialSelection);
+      setAiPreview(payload);
+    } catch {
+      setNotice({ tone: "error", text: t.languages.aiError });
+    } finally {
+      setAiTranslating(false);
+    }
+  };
+
+  const handleAiTranslateRow = async (entry: CatalogEntry) => {
+    if (!data) return;
+    const rowKey = `${effectiveTargetCode}:${entry.key}`;
+    setAiTranslatingKey(rowKey);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/i18n/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetLocale: effectiveTargetCode,
+          sourceLocale: "both",
+          mode: "keys",
+          keys: [entry.key],
+          overwriteCustomized: true,
+        }),
+      });
+      const payload = (await res.json()) as AiTranslateApiResponse;
+      if (!res.ok) {
+        if (res.status === 403) {
+          setNotice({ tone: "error", text: t.languages.noticeForbidden });
+        } else if (payload.code === "no_provider_configured") {
+          setNotice({ tone: "error", text: t.languages.aiNoProvider });
+        } else {
+          setNotice({
+            tone: "error",
+            text: payload.error ?? t.languages.aiError,
+          });
+        }
+        return;
+      }
+
+      const suggested = payload.suggestions[entry.key];
+      if (suggested !== undefined) {
+        setDraftText(entry, effectiveTargetCode, valueToInputText(suggested));
+      } else {
+        const failReason = payload.failedKeys[0]?.reason ?? t.languages.aiError;
+        setNotice({ tone: "error", text: `${entry.key}: ${failReason}` });
+      }
+    } catch {
+      setNotice({ tone: "error", text: t.languages.aiError });
+    } finally {
+      setAiTranslatingKey(null);
+    }
+  };
+
+  const handleApplyAiPreview = async () => {
+    if (!data || !aiPreview) return;
+    const entriesToApply: Record<string, string | string[]> = {};
+    for (const [key, value] of Object.entries(aiPreview.suggestions)) {
+      if (aiSelectedKeys[key]) {
+        entriesToApply[key] = value;
+      }
+    }
+    if (Object.keys(entriesToApply).length === 0) return;
+
+    setAiApplying(true);
+    try {
+      const res = await fetch("/api/i18n", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "bulk_import",
+          locale: aiPreview.targetLocale,
+          entries: entriesToApply,
+          replaceExisting: false,
+          expectedVersion: data.version,
+        }),
+      });
+      const ok = await handleMutationResponse(res, t.languages.aiAppliedNotice);
+      if (ok) {
+        setAiPreview(null);
+        setAiSelectedKeys({});
+        setDrafts({});
+      }
+    } catch {
+      setNotice({ tone: "error", text: t.languages.noticeError });
+    } finally {
+      setAiApplying(false);
+    }
+  };
+
   const filteredEntries = useMemo(() => {
     if (!data) return [];
     const q = search.trim().toLowerCase();
@@ -641,6 +804,19 @@ export default function LanguagesPage() {
               ))}
             </div>
 
+            <button
+              type="button"
+              onClick={() => void handleAiTranslateMissing()}
+              disabled={!data || aiTranslating}
+              className="inline-flex items-center gap-1.5 rounded-md border border-accent-border bg-accent-soft px-2.5 py-1.5 text-xs font-medium text-accent hover:opacity-90 disabled:opacity-50"
+            >
+              <Sparkles
+                className={`h-3.5 w-3.5 ${aiTranslating ? "animate-pulse" : ""}`}
+              />
+              {aiTranslating
+                ? t.languages.aiTranslating
+                : t.languages.aiTranslateMissing}
+            </button>
             <button
               type="button"
               onClick={() => handleExport(effectiveTargetCode)}
@@ -819,6 +995,149 @@ export default function LanguagesPage() {
             >
               OK
             </button>
+          </div>
+        )}
+
+        {/* AI Translation Preview Panel */}
+        {aiPreview && (
+          <div className="mt-4 space-y-3 rounded-lg border border-accent-border bg-surface-subtle p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="flex items-center gap-1.5 text-sm font-medium text-ink">
+                  <Sparkles className="h-4 w-4 text-accent" />
+                  {t.languages.aiPreviewTitle} ({aiPreview.targetLocale.toUpperCase()})
+                </h2>
+                <p className="mt-0.5 text-[11px] tabular-nums text-ink-subtle">
+                  {t.languages.aiPreviewSummary}:{" "}
+                  <span className="font-medium text-ink">
+                    {Object.keys(aiPreview.suggestions).length}
+                  </span>
+                  {" · "}
+                  {t.languages.aiPreviewFailed}:{" "}
+                  <span className="font-medium text-ink">
+                    {aiPreview.failedKeys.length}
+                  </span>
+                  {(aiPreview.retriedCount ?? 0) > 0 && (
+                    <>
+                      {" · "}
+                      retry:{" "}
+                      <span className="font-medium text-ink">
+                        {aiPreview.retriedCount}
+                      </span>
+                    </>
+                  )}
+                  {aiPreview.skippedCustomizedCount > 0 && (
+                    <>
+                      {" · "}
+                      {t.languages.aiPreviewSkipped}:{" "}
+                      <span className="font-medium text-ink">
+                        {aiPreview.skippedCustomizedCount}
+                      </span>
+                    </>
+                  )}
+                  {aiPreview.model && (
+                    <>
+                      {" · "}
+                      <span className="font-mono">{aiPreview.model}</span>
+                    </>
+                  )}
+                  {" · "}
+                  <span className="font-mono">
+                    {(aiPreview.durationMs / 1000).toFixed(1)}s
+                  </span>
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiPreview(null);
+                    setAiSelectedKeys({});
+                  }}
+                  className="rounded-md border border-line bg-surface px-3 py-1.5 text-xs text-ink-muted hover:text-ink"
+                >
+                  {t.languages.aiDiscard}
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    aiApplying ||
+                    Object.values(aiSelectedKeys).filter(Boolean).length === 0
+                  }
+                  onClick={() => void handleApplyAiPreview()}
+                  className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                >
+                  {aiApplying
+                    ? t.languages.aiApplying
+                    : `${t.languages.aiApplySelected} (${Object.values(aiSelectedKeys).filter(Boolean).length})`}
+                </button>
+              </div>
+            </div>
+
+            {Object.keys(aiPreview.suggestions).length > 0 && (
+              <div className="max-h-72 overflow-y-auto rounded-md border border-line bg-surface">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 border-b border-line bg-surface-subtle text-[10px] font-medium uppercase tracking-wider text-ink-faint">
+                    <tr>
+                      <th className="w-8 px-3 py-2" />
+                      <th className="px-3 py-2">{t.languages.colKey}</th>
+                      <th className="px-3 py-2">{t.languages.aiCurrentLabel}</th>
+                      <th className="px-3 py-2">{t.languages.aiSuggestedLabel}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line-subtle">
+                    {Object.entries(aiPreview.suggestions).map(([key, val]) => {
+                      const entry = data?.entries.find((e) => e.key === key);
+                      const currentVal = entry
+                        ? valueToInputText(
+                            getStoredValue(entry, aiPreview.targetLocale),
+                          )
+                        : "";
+                      return (
+                        <tr key={key} className="align-top">
+                          <td className="px-3 py-2">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(aiSelectedKeys[key])}
+                              onChange={(e) =>
+                                setAiSelectedKeys((prev) => ({
+                                  ...prev,
+                                  [key]: e.target.checked,
+                                }))
+                              }
+                            />
+                          </td>
+                          <td className="px-3 py-2 font-mono text-[11px] text-ink">
+                            {key}
+                          </td>
+                          <td className="px-3 py-2 text-ink-faint">
+                            {currentVal || "—"}
+                          </td>
+                          <td className="px-3 py-2 text-ink">
+                            {valueToInputText(val)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {aiPreview.failedKeys.length > 0 && (
+              <div className="rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-[11px] text-danger-text">
+                <div className="font-medium">
+                  {t.languages.aiPreviewFailed} ({aiPreview.failedKeys.length})
+                </div>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 font-mono">
+                  {aiPreview.failedKeys.slice(0, 10).map((f) => (
+                    <li key={f.key}>
+                      {f.key}: {f.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
 
@@ -1304,6 +1623,26 @@ export default function LanguagesPage() {
                                 }`}
                               />
                             )}
+                            <button
+                              type="button"
+                              disabled={
+                                aiTranslatingKey ===
+                                  `${effectiveTargetCode}:${entry.key}` ||
+                                aiTranslating
+                              }
+                              onClick={() => void handleAiTranslateRow(entry)}
+                              className="inline-flex h-7 shrink-0 items-center rounded border border-line px-1.5 text-ink-faint hover:border-accent-border hover:bg-accent-soft hover:text-accent disabled:opacity-50"
+                              title={t.languages.aiTranslateRow}
+                            >
+                              <Sparkles
+                                className={`h-3 w-3 ${
+                                  aiTranslatingKey ===
+                                  `${effectiveTargetCode}:${entry.key}`
+                                    ? "animate-pulse"
+                                    : ""
+                                }`}
+                              />
+                            </button>
                             {targetDirty && (
                               <button
                                 type="button"

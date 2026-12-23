@@ -21,6 +21,7 @@ export const NAV_ITEM_IDS = [
   "lessons",
   "languages",
   "layout",
+  "database",
 ] as const;
 
 export type NavItemId = (typeof NAV_ITEM_IDS)[number];
@@ -36,7 +37,8 @@ export type NavIconName =
   | "activity"
   | "book-open"
   | "languages"
-  | "layout-grid";
+  | "layout-grid"
+  | "database";
 
 export interface NavRegistryEntry {
   id: NavItemId;
@@ -142,6 +144,13 @@ export const NAV_REGISTRY: readonly NavRegistryEntry[] = [
     icon: "layout-grid",
     defaultGroup: "system",
     lockedVisible: true,
+    defaultRoles: ["infra", "admin"],
+  },
+  {
+    id: "database",
+    href: "/database",
+    icon: "database",
+    defaultGroup: "system",
     defaultRoles: ["infra", "admin"],
   },
 ];

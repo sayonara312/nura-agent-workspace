@@ -14,16 +14,26 @@ import {
 } from "@/mastra/models/config";
 import {
   getCredentialDefinition,
-  listCredentialDefinitions,
   listCredentialStatuses,
   probeCredentialWithOverrides,
   type ExternalCredentialId,
 } from "@/mastra/models/credentials";
 import { upsertProviderEnvVars } from "@/mastra/models/env-store";
+import {
+  capabilityOverrideSchema,
+  customProviderConfigSchema,
+  loadProviderExtensionsConfig,
+  pricingOverrideSchema,
+  registerCustomProvider,
+  removeCustomProvider,
+  upsertCapabilityOverride,
+  upsertPricingOverride,
+} from "@/mastra/models/extensions";
+import { resetProviderKeyPool } from "@/mastra/models/key-pool";
 import { listPricingTable } from "@/mastra/models/pricing";
 import {
   clearProbeCache,
-  listProviderDefinitions,
+  getProviderDefinition,
   probeAllProviders,
   probeProvider,
   redactSecrets,
@@ -33,16 +43,11 @@ import {
 import { listExecutionTelemetry } from "@/mastra/models/runner";
 import { resolveSecretStoreMode } from "@/mastra/models/secret-vault";
 
-const providerIdEnum = z.enum(
-  listProviderDefinitions().map((p) => p.id) as [ProviderId, ...ProviderId[]],
-);
-
-const credentialIdEnum = z.enum(
-  listCredentialDefinitions().map((c) => c.id) as [
-    ExternalCredentialId,
-    ...ExternalCredentialId[],
-  ],
-);
+const dynamicIdSchema = z
+  .string()
+  .min(2)
+  .max(40)
+  .regex(/^[a-z0-9][a-z0-9_-]*$/, "Invalid provider/credential ID format");
 
 const postActionSchema = z.discriminatedUnion("action", [
   z.object({
@@ -51,36 +56,58 @@ const postActionSchema = z.discriminatedUnion("action", [
   }),
   z.object({
     action: z.literal("probe"),
-    providerId: providerIdEnum.optional(),
+    providerId: dynamicIdSchema.optional(),
     force: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("test_connection"),
-    providerId: credentialIdEnum,
+    providerId: dynamicIdSchema,
     apiKey: z.string().max(400).nullable().optional(),
     baseUrl: z.string().max(400).nullable().optional(),
     timeoutMs: z.number().int().min(500).max(15_000).optional(),
   }),
   z.object({
     action: z.literal("reset_breaker"),
-    providerId: providerIdEnum,
+    providerId: dynamicIdSchema,
+  }),
+  z.object({
+    action: z.literal("reset_key_pool"),
+    providerId: dynamicIdSchema,
   }),
   z.object({
     action: z.literal("configure_provider"),
-    providerId: credentialIdEnum,
+    providerId: dynamicIdSchema,
     apiKey: z.string().max(400).nullable().optional(),
     baseUrl: z.string().max(400).nullable().optional(),
     probeAfterSave: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal("register_provider"),
+    provider: customProviderConfigSchema,
+  }),
+  z.object({
+    action: z.literal("remove_provider"),
+    providerId: dynamicIdSchema,
+  }),
+  z.object({
+    action: z.literal("upsert_metadata_override"),
+    model: z.string().min(2).max(120),
+    capabilities: capabilityOverrideSchema.optional(),
+    pricing: pricingOverrideSchema.optional(),
   }),
 ]);
 
 function buildControlPlaneSnapshot() {
   const { source, routing } = loadModelRoutingConfig();
+  const extensions = loadProviderExtensionsConfig();
   return {
     source,
     secretStoreMode: resolveSecretStoreMode(),
     providers: listProviderStatuses(),
     credentials: listCredentialStatuses(),
+    customProviders: extensions.customProviders,
+    capabilityOverrides: extensions.capabilityOverrides,
+    pricingOverrides: extensions.pricingOverrides,
     pricing: listPricingTable(),
     routing,
     routingValidation: validateRoutingPreFlight(routing),
@@ -142,9 +169,16 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  // Live probes, breaker resets, dry-run tests with draft keys, and credential writes are admin-only.
+  // Live probes, breaker resets, key pool resets, dynamic provider registration,
+  // metadata overrides, dry-run tests with draft keys, and credential writes are admin-only.
   const actorRole = resolveRoleFromHeaders(request.headers);
   if (!getRolePolicy(actorRole).canManageModels) {
+    const targetId =
+      parsed.data.action === "register_provider"
+        ? parsed.data.provider.id
+        : parsed.data.action === "upsert_metadata_override"
+          ? parsed.data.model
+          : parsed.data.providerId ?? "all";
     const auditAction =
       parsed.data.action === "configure_provider"
         ? "models.provider_config_denied"
@@ -152,7 +186,15 @@ export async function POST(request: NextRequest) {
           ? "models.test_connection_denied"
           : parsed.data.action === "reset_breaker"
             ? "models.breaker_reset_denied"
-            : "models.probe_denied";
+            : parsed.data.action === "reset_key_pool"
+              ? "models.key_pool_reset_denied"
+              : parsed.data.action === "register_provider"
+                ? "models.provider_register_denied"
+                : parsed.data.action === "remove_provider"
+                  ? "models.provider_remove_denied"
+                  : parsed.data.action === "upsert_metadata_override"
+                    ? "models.metadata_override_denied"
+                    : "models.probe_denied";
     const errorMessage =
       parsed.data.action === "configure_provider"
         ? "Forbidden: only admin can configure provider API keys."
@@ -160,18 +202,130 @@ export async function POST(request: NextRequest) {
           ? "Forbidden: only admin can test provider connections."
           : parsed.data.action === "reset_breaker"
             ? "Forbidden: only admin can reset provider circuit breakers."
-            : "Forbidden: only admin can trigger live provider probes.";
+            : parsed.data.action === "reset_key_pool"
+              ? "Forbidden: only admin can reset provider key pools."
+              : parsed.data.action === "register_provider"
+                ? "Forbidden: only admin can register custom providers."
+                : parsed.data.action === "remove_provider"
+                  ? "Forbidden: only admin can remove custom providers."
+                  : parsed.data.action === "upsert_metadata_override"
+                    ? "Forbidden: only admin can modify model metadata overrides."
+                    : "Forbidden: only admin can trigger live provider probes.";
     await appendAuditLog({
       actorRole,
       action: auditAction,
       targetType: "provider",
-      targetId: parsed.data.providerId ?? "all",
+      targetId,
       detail: { reason: "insufficient_role" },
     });
     return NextResponse.json({ error: errorMessage }, { status: 403 });
   }
 
+  if (parsed.data.action === "register_provider") {
+    try {
+      const { provider } = registerCustomProvider(parsed.data.provider);
+      clearProbeCache();
+      await appendAuditLog({
+        actorRole,
+        action: "models.provider_registered",
+        targetType: "provider",
+        targetId: provider.id,
+        detail: {
+          label: provider.label,
+          allowLocal: provider.allowLocal,
+          envVar: provider.envVar,
+          baseUrlEnvVar: provider.baseUrlEnvVar,
+        },
+      });
+      return NextResponse.json(buildControlPlaneSnapshot());
+    } catch (err) {
+      return NextResponse.json(
+        { error: redactSecrets(err instanceof Error ? err.message : String(err)) },
+        { status: 400 },
+      );
+    }
+  }
+
+  if (parsed.data.action === "remove_provider") {
+    try {
+      const { removed } = removeCustomProvider(parsed.data.providerId);
+      resetCircuitBreaker(parsed.data.providerId);
+      resetProviderKeyPool(parsed.data.providerId);
+      clearProbeCache();
+      await appendAuditLog({
+        actorRole,
+        action: "models.provider_removed",
+        targetType: "provider",
+        targetId: parsed.data.providerId,
+        detail: { removed },
+      });
+      return NextResponse.json(buildControlPlaneSnapshot());
+    } catch (err) {
+      return NextResponse.json(
+        { error: redactSecrets(err instanceof Error ? err.message : String(err)) },
+        { status: 400 },
+      );
+    }
+  }
+
+  if (parsed.data.action === "upsert_metadata_override") {
+    try {
+      if (!parsed.data.capabilities && !parsed.data.pricing) {
+        return NextResponse.json(
+          { error: "Provide at least one of capabilities or pricing override." },
+          { status: 400 },
+        );
+      }
+      if (parsed.data.capabilities) {
+        upsertCapabilityOverride(parsed.data.model, parsed.data.capabilities);
+      }
+      if (parsed.data.pricing) {
+        upsertPricingOverride(parsed.data.model, parsed.data.pricing);
+      }
+      await appendAuditLog({
+        actorRole,
+        action: "models.metadata_override_updated",
+        targetType: "model_metadata",
+        targetId: parsed.data.model,
+        detail: {
+          updatedCapabilities: Boolean(parsed.data.capabilities),
+          updatedPricing: Boolean(parsed.data.pricing),
+        },
+      });
+      return NextResponse.json(buildControlPlaneSnapshot());
+    } catch (err) {
+      return NextResponse.json(
+        { error: redactSecrets(err instanceof Error ? err.message : String(err)) },
+        { status: 400 },
+      );
+    }
+  }
+
+  if (parsed.data.action === "reset_key_pool") {
+    if (!getProviderDefinition(parsed.data.providerId)) {
+      return NextResponse.json(
+        { error: `Unknown provider: ${parsed.data.providerId}` },
+        { status: 404 },
+      );
+    }
+    resetProviderKeyPool(parsed.data.providerId);
+    await appendAuditLog({
+      actorRole,
+      action: "models.key_pool_reset",
+      targetType: "provider",
+      targetId: parsed.data.providerId,
+      detail: { state: "active" },
+    });
+    return NextResponse.json(buildControlPlaneSnapshot());
+  }
+
   if (parsed.data.action === "reset_breaker") {
+    if (!getProviderDefinition(parsed.data.providerId)) {
+      return NextResponse.json(
+        { error: `Unknown provider: ${parsed.data.providerId}` },
+        { status: 404 },
+      );
+    }
     resetCircuitBreaker(parsed.data.providerId);
     clearProbeCache();
     await appendAuditLog({
@@ -185,8 +339,14 @@ export async function POST(request: NextRequest) {
   }
 
   if (parsed.data.action === "test_connection") {
+    if (!getCredentialDefinition(parsed.data.providerId)) {
+      return NextResponse.json(
+        { error: `Unknown credential: ${parsed.data.providerId}` },
+        { status: 404 },
+      );
+    }
     const probe = await probeCredentialWithOverrides({
-      credentialId: parsed.data.providerId,
+      credentialId: parsed.data.providerId as ExternalCredentialId,
       apiKey: parsed.data.apiKey,
       baseUrl: parsed.data.baseUrl,
       timeoutMs: parsed.data.timeoutMs,
@@ -208,12 +368,21 @@ export async function POST(request: NextRequest) {
   }
 
   if (parsed.data.action === "configure_provider") {
+    if (!getCredentialDefinition(parsed.data.providerId)) {
+      return NextResponse.json(
+        { error: `Unknown credential: ${parsed.data.providerId}` },
+        { status: 404 },
+      );
+    }
     const extraSecrets = parsed.data.apiKey?.trim() ? [parsed.data.apiKey.trim()] : undefined;
     try {
-      const result = upsertProviderEnvVars(parsed.data.providerId, {
-        apiKey: parsed.data.apiKey,
-        baseUrl: parsed.data.baseUrl,
-      });
+      const result = upsertProviderEnvVars(
+        parsed.data.providerId as ExternalCredentialId,
+        {
+          apiKey: parsed.data.apiKey,
+          baseUrl: parsed.data.baseUrl,
+        },
+      );
       clearProbeCache();
 
       await appendAuditLog({
@@ -230,8 +399,9 @@ export async function POST(request: NextRequest) {
 
       const credDef = getCredentialDefinition(parsed.data.providerId);
       if (credDef?.category === "llm") {
-        // Rotating or clearing an API key resets any stale open circuit breaker.
+        // Rotating or clearing an API key resets any stale open circuit breaker and key pool.
         resetCircuitBreaker(parsed.data.providerId as ProviderId);
+        resetProviderKeyPool(parsed.data.providerId as ProviderId);
         if (parsed.data.probeAfterSave !== false) {
           await probeProvider(parsed.data.providerId as ProviderId, { force: true });
         }
@@ -249,6 +419,12 @@ export async function POST(request: NextRequest) {
   }
 
   if (parsed.data.providerId) {
+    if (!getProviderDefinition(parsed.data.providerId)) {
+      return NextResponse.json(
+        { error: `Unknown provider: ${parsed.data.providerId}` },
+        { status: 404 },
+      );
+    }
     await probeProvider(parsed.data.providerId, { force: parsed.data.force ?? true });
   } else {
     await probeAllProviders({ force: parsed.data.force ?? true });

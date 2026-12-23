@@ -304,3 +304,228 @@ html[data-motion="crisp"] .nura-card-flat:hover {
 .animate-subtle-pulse {
   animation: subtlePulse 1.8s ease-in-out infinite;
 }
+
+/* ======================================================
+   WOTD COMPONENT MORPHING PRIMITIVES
+   Scoped to [data-morph="..."] so both global <html>
+   and local gallery preview cards morph identically.
+   ====================================================== */
+
+/* 01. Neo-Swiss Editorial */
+[data-morph="neo-swiss"] .nura-card,
+[data-morph="neo-swiss"] .nura-card-flat {
+  border-radius: 0;
+  border-width: 1px 0 1px 0;
+  border-top-color: var(--ink);
+  border-bottom-color: var(--line);
+  background-color: transparent;
+  box-shadow: none;
+}
+[data-morph="neo-swiss"] .nura-btn-primary {
+  border-radius: 999px;
+  background-color: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
+}
+[data-morph="neo-swiss"] .nura-btn-primary:hover {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  transform: translateX(2px);
+}
+[data-morph="neo-swiss"] .nura-btn-outline {
+  border-radius: 0;
+  border-width: 0 0 1.5px 0;
+  border-color: var(--ink);
+  background-color: transparent;
+  padding-inline: 2px;
+}
+
+/* 02. Spatial Glass Bento */
+[data-morph="spatial-glass"] .nura-card,
+[data-morph="spatial-glass"] .nura-card-flat {
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--line-strong) 55%, rgba(255, 255, 255, 0.7));
+  background-color: color-mix(in srgb, var(--surface-subtle) 68%, transparent);
+  backdrop-filter: blur(16px) saturate(155%);
+  -webkit-backdrop-filter: blur(16px) saturate(155%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 18px 38px -18px rgba(15, 23, 42, 0.25);
+}
+[data-morph="spatial-glass"] .nura-btn-primary {
+  border-radius: 14px;
+  background-image: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 65%, #06b6d4));
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 10px 22px -10px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+[data-morph="spatial-glass"] .nura-btn-outline {
+  border-radius: 14px;
+  background-color: color-mix(in srgb, var(--surface) 45%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+/* 03. Kinetic Dark Studio */
+[data-morph="kinetic-studio"] .nura-card,
+[data-morph="kinetic-studio"] .nura-card-flat {
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(var(--surface-subtle), var(--surface-subtle)) padding-box,
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 55%, transparent), var(--line) 48%, color-mix(in srgb, var(--accent) 30%, #6366f1)) border-box;
+}
+[data-morph="kinetic-studio"] .nura-card-flat:hover {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent), 0 14px 32px -16px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+[data-morph="kinetic-studio"] .nura-btn-primary {
+  border-radius: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+[data-morph="kinetic-studio"] .nura-btn-outline {
+  border-radius: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background-color: transparent;
+}
+
+/* 04. Tactile Hardware */
+[data-morph="tactile-hardware"] .nura-card,
+[data-morph="tactile-hardware"] .nura-card-flat {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.08),
+    0 5px 0 color-mix(in srgb, var(--line-strong) 80%, #000000);
+}
+[data-morph="tactile-hardware"] .nura-btn-primary,
+[data-morph="tactile-hardware"] .nura-btn-outline {
+  border-radius: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 4px 0 color-mix(in srgb, var(--line-strong) 85%, #000000);
+}
+[data-morph="tactile-hardware"] .nura-btn-primary:active,
+[data-morph="tactile-hardware"] .nura-btn-outline:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--line-strong) 85%, #000000);
+}
+
+/* 05. Poster Brutalism */
+[data-morph="poster-brutal"] .nura-card,
+[data-morph="poster-brutal"] .nura-card-flat {
+  border-radius: 0;
+  border: 3px solid var(--line-strong);
+  box-shadow: 6px 6px 0 var(--line-strong);
+}
+[data-morph="poster-brutal"] .nura-btn-primary,
+[data-morph="poster-brutal"] .nura-btn-outline {
+  border-radius: 0;
+  border: 2.5px solid var(--line-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 800;
+  box-shadow: 4px 4px 0 var(--line-strong);
+}
+[data-morph="poster-brutal"] .nura-btn-primary:hover,
+[data-morph="poster-brutal"] .nura-btn-outline:hover {
+  background-color: var(--ink);
+  color: var(--surface);
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 var(--accent);
+}
+
+/* 06. Luxury Atelier */
+[data-morph="luxury-atelier"] .nura-card,
+[data-morph="luxury-atelier"] .nura-card-flat {
+  border-radius: 0;
+  border: 1px solid var(--line);
+  outline: 1px solid var(--line);
+  outline-offset: -5px;
+  box-shadow: none;
+}
+[data-morph="luxury-atelier"] .nura-btn-primary,
+[data-morph="luxury-atelier"] .nura-btn-outline {
+  border-radius: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 11px;
+}
+
+/* 07. Organic Clay 3D */
+[data-morph="organic-clay"] .nura-card,
+[data-morph="organic-clay"] .nura-card-flat {
+  border-radius: 26px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, rgba(255, 255, 255, 0.7));
+  box-shadow:
+    inset 5px 5px 12px rgba(255, 255, 255, 0.45),
+    inset -5px -5px 12px color-mix(in srgb, var(--accent) 12%, transparent),
+    0 16px 32px -16px rgba(45, 30, 95, 0.28);
+}
+[data-morph="organic-clay"] .nura-btn-primary,
+[data-morph="organic-clay"] .nura-btn-outline {
+  border-radius: 999px;
+  border-width: 0;
+  box-shadow:
+    inset 0 3px 6px rgba(255, 255, 255, 0.35),
+    0 8px 18px -8px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+[data-morph="organic-clay"] .nura-btn-primary:active,
+[data-morph="organic-clay"] .nura-btn-outline:active {
+  transform: scale(0.96);
+}
+
+/* 08. Cyber Telemetry HUD */
+[data-morph="cyber-hud"] .nura-card,
+[data-morph="cyber-hud"] .nura-card-flat {
+  border-radius: 0;
+  border: 1px solid var(--line);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+  box-shadow: inset 0 0 22px color-mix(in srgb, var(--accent) 8%, transparent);
+}
+[data-morph="cyber-hud"] .nura-btn-primary,
+[data-morph="cyber-hud"] .nura-btn-outline {
+  border-radius: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  clip-path: polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px);
+}
+
+/* 09. Wabi-Sabi Paper */
+[data-morph="wabi-sabi"] .nura-card,
+[data-morph="wabi-sabi"] .nura-card-flat {
+  border: 1px dotted var(--line-strong);
+  border-radius: 4px 18px 4px 18px;
+  box-shadow: 0 6px 20px -14px rgba(44, 42, 37, 0.25);
+}
+[data-morph="wabi-sabi"] .nura-btn-primary {
+  border-radius: 3px;
+  letter-spacing: 0.06em;
+}
+[data-morph="wabi-sabi"] .nura-btn-outline {
+  border-radius: 3px;
+  border-style: dashed;
+}
+
+/* 10. Chrome Y2K */
+[data-morph="chrome-y2k"] .nura-card,
+[data-morph="chrome-y2k"] .nura-card-flat {
+  border-radius: 24px;
+  border: 2px solid var(--line);
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.65),
+    inset 0 -3px 8px rgba(15, 23, 42, 0.14),
+    0 12px 26px -12px rgba(15, 23, 42, 0.28);
+}
+[data-morph="chrome-y2k"] .nura-btn-primary,
+[data-morph="chrome-y2k"] .nura-btn-outline {
+  border-radius: 999px;
+  text-transform: uppercase;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.65);
+}

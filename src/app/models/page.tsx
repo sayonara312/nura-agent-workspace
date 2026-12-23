@@ -259,11 +259,11 @@ export default function ModelsPage() {
   }
 
   const tabs: Array<{ key: ModelsPageTab; label: string }> = [
-    { key: "providers", label: "Providers & Keys" },
-    { key: "routing", label: "Routing (3-tier)" },
-    { key: "thresholds", label: "Thresholds & Quality" },
-    { key: "pricing", label: "Pricing" },
-    { key: "telemetry", label: "Telemetry" },
+    { key: "providers", label: t.models.tabProviders },
+    { key: "routing", label: t.models.tabRouting },
+    { key: "thresholds", label: t.models.tabThresholds },
+    { key: "pricing", label: t.models.tabPricing },
+    { key: "telemetry", label: t.models.tabTelemetry },
   ];
 
   return (
@@ -398,6 +398,10 @@ export default function ModelsPage() {
               customModelOption: t.models.customModelOption, addFallbackPlaceholder: t.models.addFallbackPlaceholder,
               dryRunTitle: t.models.dryRunTitle, dryRunNoCandidates: t.models.dryRunNoCandidates,
               dryRunSkipped: t.models.dryRunSkipped, unsavedBadge: t.models.unsavedBadge,
+              presetGoogleOnly: t.models.presetGoogleOnly, presetFlashLiteAll: t.models.presetFlashLiteAll,
+              preFlightTitle: t.models.preFlightTitle, preFlightSlots: t.models.preFlightSlots,
+              preFlightErrors: t.models.preFlightErrors, preFlightWarnings: t.models.preFlightWarnings,
+              noKeyTag: t.models.noKeyTag,
             }}
             onRoutingChange={setRouting}
           />

@@ -12,6 +12,7 @@ import {
   resolveAllowedMcpServers,
   resolveRoleFromHeaders,
 } from "@/mastra/auth/scopes";
+import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { selectSkillsForQuery } from "@/mastra/skills/loader";
 import { enqueueResearchJob } from "@/worker/queue";
 
@@ -20,14 +21,6 @@ const messageSchema = z.object({
   agentProfileId: z.string().optional(),
   maxSubAgents: z.number().int().min(1).max(5).default(3),
 });
-
-function hasLiveKeys(): boolean {
-  const hasLlm =
-    Boolean(process.env.OPENAI_API_KEY) ||
-    Boolean(process.env.ANTHROPIC_API_KEY) ||
-    Boolean(process.env.GOOGLE_API_KEY);
-  return hasLlm && Boolean(process.env.TAVILY_API_KEY);
-}
 
 /**
  * Multi-turn thread message endpoint:
@@ -59,6 +52,18 @@ export async function POST(
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? "Invalid message" },
       { status: 400 },
+    );
+  }
+
+  const readiness = checkLiveResearchReadiness();
+  if (!readiness.ready) {
+    return NextResponse.json(
+      {
+        error: readiness.message,
+        code: "LIVE_KEYS_MISSING",
+        missing: readiness.missing,
+      },
+      { status: 503 },
     );
   }
 
@@ -112,7 +117,7 @@ export async function POST(
   }
   composedQueryParts.push(parsed.data.content);
 
-  const mode = hasLiveKeys() ? "live" : "demo";
+  const mode = "live" as const;
   const runId = await createResearchRun({
     query: parsed.data.content,
     mode,

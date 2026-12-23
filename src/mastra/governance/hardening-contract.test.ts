@@ -34,6 +34,9 @@ const API_GET_POLICY_MATRIX: Record<string, "public_read" | "redacted_governance
   "/api/agents": "public_read",
   "/api/approvals": "redacted_governance_read",
   "/api/audit": "redacted_governance_read",
+  "/api/database": "secret_stripped_read",
+  "/api/database/export": "secret_stripped_read",
+  "/api/database/tables/[table]": "secret_stripped_read",
   "/api/health": "public_read",
   "/api/i18n": "public_read",
   "/api/layout": "public_read",
@@ -200,7 +203,7 @@ async function main() {
     assert.equal(Number(citCount.rows[0]?.cnt ?? 0), 1, "Duplicate research_citations row detected on retry");
   });
 
-  await check("zero-secret sweep across all 15 SQLite tables finds 0 leaked sentinels", async () => {
+  await check("zero-secret sweep across all 16 SQLite tables finds 0 leaked sentinels", async () => {
     await appendAuditLog({
       actorRole: "infra",
       action: "hardening.secret_sweep",
@@ -226,7 +229,7 @@ async function main() {
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;`,
     );
     const tableNames = tablesRes.rows.map((r) => String(r.name));
-    assert.equal(tableNames.length, 15, `Expected 15 SQLite tables, got ${tableNames.length}`);
+    assert.equal(tableNames.length, 16, `Expected 16 SQLite tables, got ${tableNames.length}`);
 
     for (const table of tableNames) {
       const rows = await client.execute(`SELECT * FROM "${table}";`);

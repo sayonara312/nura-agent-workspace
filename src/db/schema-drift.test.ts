@@ -20,7 +20,7 @@ interface PragmaColumnRow {
   pk: number;
 }
 
-const EXPECTED_TABLE_COUNT = 15;
+const EXPECTED_TABLE_COUNT = 16;
 
 async function main() {
   const schema = await import("@/db/schema");
@@ -48,7 +48,7 @@ async function main() {
     }
   }
 
-  process.stdout.write("\n=== Nura DB Schema Drift Contract Tests (15/15 Tables) ===\n");
+  process.stdout.write(`\n=== Nura DB Schema Drift Contract Tests (${EXPECTED_TABLE_COUNT}/${EXPECTED_TABLE_COUNT} Tables) ===\n`);
 
   await check(`schema exports exactly ${EXPECTED_TABLE_COUNT} Drizzle tables`, async () => {
     assert.equal(
@@ -97,6 +97,9 @@ async function main() {
       }
 
       const schemaCols = new Map(tableCfg.columns.map((c) => [c.name, c]));
+      const compositePkCols = new Set(
+        tableCfg.primaryKeys.flatMap((pk) => pk.columns.map((c) => c.name)),
+      );
 
       const missingCols = Array.from(schemaCols.keys()).filter((c) => !dbCols.has(c));
       const extraCols = Array.from(dbCols.keys()).filter((c) => !schemaCols.has(c));
@@ -127,7 +130,7 @@ async function main() {
           `${tableName}.${colName} NOT NULL drift: DDL=${dbCol.notnull} vs schema=${expectedNotNull}`,
         );
 
-        const expectedPk = col.primary ? 1 : 0;
+        const expectedPk = col.primary || compositePkCols.has(colName) ? 1 : 0;
         assert.equal(
           dbCol.pk > 0 ? 1 : 0,
           expectedPk,

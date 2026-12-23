@@ -7,8 +7,8 @@ import {
   BUILT_IN_LOCALE_CODES,
   buildMessageCatalog,
   findLocaleMeta,
-  getMissingPlaceholders,
   i18nOverrideFileSchema,
+  validateOverrideEntryValue,
   type I18nOverrideFile,
   type I18nOverridesByLocale,
   type LocaleMeta,
@@ -65,35 +65,11 @@ function normalizeOverrideEntry(
     throw new I18nValidationError(`Unknown translation key: "${key}"`);
   }
 
-  if (entry.kind === "array") {
-    if (!Array.isArray(value)) {
-      throw new I18nValidationError(`Key "${key}" expects a list of strings.`);
-    }
-    const cleaned = value.map((item) => item.trim()).filter(Boolean);
-    if (cleaned.length === 0) {
-      throw new I18nValidationError(`Key "${key}" must contain at least one item.`);
-    }
-    return cleaned;
+  const checked = validateOverrideEntryValue(entry, value);
+  if (!checked.ok) {
+    throw new I18nValidationError(checked.reason);
   }
-
-  if (typeof value !== "string") {
-    throw new I18nValidationError(`Key "${key}" expects a string value.`);
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    throw new I18nValidationError(`Key "${key}" cannot be empty.`);
-  }
-
-  if (entry.kind === "template") {
-    const missing = getMissingPlaceholders(key, trimmed);
-    if (missing.length > 0) {
-      throw new I18nValidationError(
-        `Template "${key}" is missing required placeholder(s): ${missing.map((m) => `{${m}}`).join(", ")}`,
-      );
-    }
-  }
-
-  return trimmed;
+  return checked.value;
 }
 
 export function loadI18nOverrides(): I18nOverrideFile {

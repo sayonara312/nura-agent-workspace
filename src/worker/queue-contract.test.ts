@@ -10,7 +10,7 @@ const TEST_PAYLOAD: ResearchJobPayload = {
   runId: "run_queue_contract_001",
   query: "Verify queue adapter contracts across local/inngest/trigger modes",
   maxSubAgents: 2,
-  mode: "demo",
+  mode: "live",
   role: "viewer",
 };
 

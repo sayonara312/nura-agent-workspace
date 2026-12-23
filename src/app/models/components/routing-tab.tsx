@@ -47,6 +47,13 @@ type RoutingTabProps = {
     dryRunNoCandidates: string;
     dryRunSkipped: string;
     unsavedBadge: string;
+    presetGoogleOnly: string;
+    presetFlashLiteAll: string;
+    preFlightTitle: string;
+    preFlightSlots: string;
+    preFlightErrors: string;
+    preFlightWarnings: string;
+    noKeyTag: string;
   };
   onRoutingChange: (next: Routing) => void;
 };
@@ -180,7 +187,7 @@ export function RoutingTab({
       const suffix = g.hasLive
         ? `${items.length} ${labels.liveGroupSuffix}`
         : labels.suggestedGroupSuffix;
-      const statusTag = g.configured ? "" : " · no key";
+      const statusTag = g.configured ? "" : ` · ${labels.noKeyTag}`;
       return (
         <optgroup key={g.id} label={`${g.label} (${suffix}${statusTag})`}>
           {items.map((m) => (
@@ -236,7 +243,7 @@ export function RoutingTab({
               }
               className="rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface-sidebar"
             >
-              Preset: Google Only
+              {labels.presetGoogleOnly}
             </button>
             <button
               type="button"
@@ -248,7 +255,7 @@ export function RoutingTab({
               }
               className="rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:bg-surface-sidebar hover:text-ink"
             >
-              Preset: Flash Lite All
+              {labels.presetFlashLiteAll}
             </button>
           </div>
         )}
@@ -263,9 +270,9 @@ export function RoutingTab({
           }`}
         >
           <p className="font-semibold">
-            Pre-Flight Check ({routingValidation.checkedSlots} slots):{" "}
-            {routingValidation.errors.length} error(s), {routingValidation.warnings.length}{" "}
-            warning(s)
+            {labels.preFlightTitle} ({routingValidation.checkedSlots} {labels.preFlightSlots}):{" "}
+            {routingValidation.errors.length} {labels.preFlightErrors},{" "}
+            {routingValidation.warnings.length} {labels.preFlightWarnings}
           </p>
           <ul className="mt-1 list-disc space-y-0.5 pl-4 font-mono text-[10px]">
             {routingValidation.errors.slice(0, 4).map((issue, idx) => (

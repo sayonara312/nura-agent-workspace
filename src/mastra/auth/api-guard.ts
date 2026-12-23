@@ -11,7 +11,8 @@ export type RolePermissionFlag =
   | "canManageMcp"
   | "canApproveLessons"
   | "canManageModels"
-  | "canDecideApprovals";
+  | "canDecideApprovals"
+  | "canManageDatabase";
 
 export interface AuthorizeOptions {
   permission?: RolePermissionFlag;

@@ -1,49 +1,36 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Pencil, Plus, Trash2 } from "lucide-react";
+import { PlatformLogo } from "@/app/connections/components/platform-logo";
+import type { McpServerSummary } from "@/app/connections/types";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
+import { computeEffectiveMcpAccess } from "@/mastra/auth/effective-mcp";
+import {
+  AgentDrawer,
+  type AgentProfile,
+  type SkillSummary,
+} from "./components/agent-drawer";
 
-type AgentProfile = {
-  id: string;
-  name: string;
-  description: string;
-  rolePrompt: string;
-  modelRole: "orchestrator" | "researcher" | "critic" | "synthesizer";
-  tokenBudget: number;
-  allowedMcpServers: string[];
-  skillIds: string[];
-  promptVersion: number;
-  enabled: boolean;
-  isSystem: boolean;
-};
-
-type Skill = {
-  id: string;
-  name: string;
-  description: string;
-  instructions: string;
-  tags: string[];
-  version: number;
-  enabled: boolean;
+const BLOCK_REASON_LABELS: Record<string, string> = {
+  unknown_server: "không tồn tại",
+  disabled: "đang tắt",
+  missing_env: "thiếu env",
+  blocked_by_role: "vượt quyền role",
 };
 
 export default function AgentsPage() {
   const { t, intlLocale } = useI18n();
   const [tab, setTab] = useState<"agents" | "skills">("agents");
   const [agents, setAgents] = useState<AgentProfile[]>([]);
-  const [skills, setSkills] = useState<Skill[]>([]);
-  const [showAdd, setShowAdd] = useState(false);
-
-  // Agent form
-  const [agentName, setAgentName] = useState("");
-  const [agentDesc, setAgentDesc] = useState("");
-  const [agentPrompt, setAgentPrompt] = useState("");
-  const [agentModelRole, setAgentModelRole] =
-    useState<AgentProfile["modelRole"]>("researcher");
-  const [agentBudget, setAgentBudget] = useState(6000);
-  const [agentServers, setAgentServers] = useState("");
+  const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [servers, setServers] = useState<McpServerSummary[]>([]);
+  const [showAddSkill, setShowAddSkill] = useState(false);
+  const [drawer, setDrawer] = useState<{
+    mode: "create" | "edit";
+    agent?: AgentProfile | null;
+  } | null>(null);
 
   // Skill form
   const [skillName, setSkillName] = useState("");
@@ -52,26 +39,32 @@ export default function AgentsPage() {
   const [skillBody, setSkillBody] = useState("");
 
   const loadAll = useCallback(async () => {
-    const [aRes, sRes] = await Promise.all([
+    const [aRes, sRes, mRes] = await Promise.all([
       fetch("/api/agents", { cache: "no-store" }),
       fetch("/api/skills", { cache: "no-store" }),
+      fetch("/api/mcp/servers", { cache: "no-store" }),
     ]);
     if (aRes.ok) {
       const data = (await aRes.json()) as { agents: AgentProfile[] };
       setAgents(data.agents);
     }
     if (sRes.ok) {
-      const data = (await sRes.json()) as { skills: Skill[] };
+      const data = (await sRes.json()) as { skills: SkillSummary[] };
       setSkills(data.skills);
+    }
+    if (mRes.ok) {
+      const data = (await mRes.json()) as { servers: McpServerSummary[] };
+      setServers(data.servers);
     }
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [aRes, sRes] = await Promise.all([
+      const [aRes, sRes, mRes] = await Promise.all([
         fetch("/api/agents", { cache: "no-store" }),
         fetch("/api/skills", { cache: "no-store" }),
+        fetch("/api/mcp/servers", { cache: "no-store" }),
       ]);
       if (cancelled) return;
       if (aRes.ok) {
@@ -79,8 +72,12 @@ export default function AgentsPage() {
         if (!cancelled) setAgents(data.agents);
       }
       if (sRes.ok) {
-        const data = (await sRes.json()) as { skills: Skill[] };
+        const data = (await sRes.json()) as { skills: SkillSummary[] };
         if (!cancelled) setSkills(data.skills);
+      }
+      if (mRes.ok) {
+        const data = (await mRes.json()) as { servers: McpServerSummary[] };
+        if (!cancelled) setServers(data.servers);
       }
     })();
     return () => {
@@ -88,41 +85,12 @@ export default function AgentsPage() {
     };
   }, []);
 
-  async function handleCreateAgent(e: React.FormEvent) {
-    e.preventDefault();
-    if (!agentName.trim() || !agentPrompt.trim()) return;
-    const servers = agentServers
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const res = await fetch("/api/agents", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: agentName,
-        description: agentDesc.trim() || agentName,
-        rolePrompt: agentPrompt,
-        modelRole: agentModelRole,
-        tokenBudget: agentBudget,
-        allowedMcpServers: servers,
-      }),
-    });
-    if (res.ok) {
-      setAgentName("");
-      setAgentDesc("");
-      setAgentPrompt("");
-      setAgentServers("");
-      setShowAdd(false);
-      await loadAll();
-    }
-  }
-
   async function handleCreateSkill(e: React.FormEvent) {
     e.preventDefault();
     if (!skillName.trim() || !skillBody.trim()) return;
     const tags = skillTags
       .split(",")
-      .map((t) => t.trim())
+      .map((tag) => tag.trim())
       .filter(Boolean);
     const res = await fetch("/api/skills", {
       method: "POST",
@@ -139,7 +107,7 @@ export default function AgentsPage() {
       setSkillDesc("");
       setSkillTags("");
       setSkillBody("");
-      setShowAdd(false);
+      setShowAddSkill(false);
       await loadAll();
     }
   }
@@ -153,7 +121,7 @@ export default function AgentsPage() {
     await loadAll();
   }
 
-  async function toggleSkill(s: Skill) {
+  async function toggleSkill(s: SkillSummary) {
     await fetch(`/api/skills/${s.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -172,16 +140,26 @@ export default function AgentsPage() {
     await loadAll();
   }
 
+  const serverById = new Map(servers.map((s) => [s.id, s]));
+
   return (
     <WorkspaceShell>
-      <div className="mx-auto max-w-5xl px-8 py-8">
-        <div className="flex items-center justify-between">
-          <h1 className="text-xl font-semibold tracking-tight text-ink">
-            {tab === "agents" ? t.agents.titleAgents : t.agents.titleSkills}
-          </h1>
+      <div className="mx-auto max-w-6xl px-[max(16px,env(safe-area-inset-left,0px))] py-8 sm:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold tracking-tight text-ink">
+              {tab === "agents" ? t.agents.titleAgents : t.agents.titleSkills}
+            </h1>
+            <p className="mt-0.5 text-xs text-ink-faint">
+              Gán trực tiếp kết nối MCP thật từ <code className="font-mono">/connections</code> và theo dõi quyền hiệu lực của từng Agent.
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => setShowAdd((v) => !v)}
+            onClick={() => {
+              if (tab === "agents") setDrawer({ mode: "create", agent: null });
+              else setShowAddSkill((v) => !v);
+            }}
             className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -196,7 +174,7 @@ export default function AgentsPage() {
               type="button"
               onClick={() => {
                 setTab(tabKey);
-                setShowAdd(false);
+                setShowAddSkill(false);
               }}
               className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
                 tab === tabKey
@@ -209,67 +187,7 @@ export default function AgentsPage() {
           ))}
         </div>
 
-        {showAdd && tab === "agents" && (
-          <form
-            onSubmit={handleCreateAgent}
-            className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-line bg-surface-subtle p-4 sm:grid-cols-3"
-          >
-            <input
-              value={agentName}
-              onChange={(e) => setAgentName(e.target.value)}
-              placeholder={t.agents.agentNamePlaceholder}
-              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none"
-            />
-            <select
-              value={agentModelRole}
-              onChange={(e) =>
-                setAgentModelRole(e.target.value as AgentProfile["modelRole"])
-              }
-              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none"
-            >
-              <option value="orchestrator">orchestrator</option>
-              <option value="researcher">researcher</option>
-              <option value="critic">critic</option>
-              <option value="synthesizer">synthesizer</option>
-            </select>
-            <input
-              type="number"
-              value={agentBudget}
-              onChange={(e) => setAgentBudget(Number(e.target.value))}
-              placeholder={t.agents.tokenBudgetPlaceholder}
-              className="rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs focus:outline-none"
-            />
-            <input
-              value={agentDesc}
-              onChange={(e) => setAgentDesc(e.target.value)}
-              placeholder={t.agents.agentDescPlaceholder}
-              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-2"
-            />
-            <input
-              value={agentServers}
-              onChange={(e) => setAgentServers(e.target.value)}
-              placeholder={t.agents.mcpServersPlaceholder}
-              className="rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs focus:outline-none"
-            />
-            <textarea
-              rows={2}
-              value={agentPrompt}
-              onChange={(e) => setAgentPrompt(e.target.value)}
-              placeholder={t.agents.rolePromptPlaceholder}
-              className="resize-none rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-3"
-            />
-            <div className="sm:col-span-3 flex justify-end">
-              <button
-                type="submit"
-                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
-              >
-                {t.agents.createAgent}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {showAdd && tab === "skills" && (
+        {showAddSkill && tab === "skills" && (
           <form
             onSubmit={handleCreateSkill}
             className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-line bg-surface-subtle p-4 sm:grid-cols-2"
@@ -299,7 +217,7 @@ export default function AgentsPage() {
               placeholder={t.agents.skillBodyPlaceholder}
               className="resize-none rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-2"
             />
-            <div className="sm:col-span-2 flex justify-end">
+            <div className="flex justify-end sm:col-span-2">
               <button
                 type="submit"
                 className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
@@ -310,71 +228,134 @@ export default function AgentsPage() {
           </form>
         )}
 
-        <div className="mt-4 overflow-hidden rounded-lg border border-line bg-surface">
+        <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-surface">
           {tab === "agents" ? (
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[760px] text-left text-sm">
               <thead>
                 <tr className="border-b border-line text-[11px] font-medium uppercase tracking-wider text-ink-faint">
                   <th className="px-5 py-3">{t.agents.colAgent}</th>
-                  <th className="px-5 py-3">{t.agents.colRole}</th>
-                  <th className="px-5 py-3">{t.agents.colBudget}</th>
-                  <th className="px-5 py-3">{t.agents.colPrompt}</th>
+                  <th className="px-4 py-3">{t.agents.colRole}</th>
+                  <th className="px-4 py-3">Kết nối MCP hiệu lực (admin)</th>
+                  <th className="px-4 py-3">{t.agents.colBudget}</th>
+                  <th className="px-4 py-3">{t.agents.colPrompt}</th>
                   <th className="px-5 py-3 text-right">{t.common.enabled}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line-subtle">
-                {agents.map((a) => (
-                  <tr key={a.id} className="hover:bg-surface-subtle">
-                    <td className="px-5 py-3.5">
-                      <div className="font-medium text-ink">{a.name}</div>
-                      <div className="font-mono text-[11px] text-ink-faint">
-                        {a.id}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-ink-muted">
-                      {a.modelRole}
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-ink-muted">
-                      {a.tokenBudget.toLocaleString(intlLocale)} tok
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-ink-faint">
-                      v{a.promptVersion}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={a.enabled}
-                          onClick={() => toggleAgent(a)}
-                          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                            a.enabled ? "bg-accent" : "bg-switch-off"
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                              a.enabled ? "translate-x-4.5" : "translate-x-1"
-                            }`}
-                          />
-                        </button>
-                        {!a.isSystem && (
+                {agents.map((a) => {
+                  const access = computeEffectiveMcpAccess({
+                    requestedServers: a.allowedMcpServers,
+                    registeredServers: servers,
+                    role: "admin",
+                  });
+
+                  return (
+                    <tr key={a.id} className="hover:bg-surface-subtle">
+                      <td className="px-5 py-3.5">
+                        <div className="font-medium text-ink">{a.name}</div>
+                        <div className="font-mono text-[11px] text-ink-faint">
+                          {a.id}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs text-ink-muted">
+                        {a.modelRole}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {a.allowedMcpServers.length === 0 ? (
+                          <span className="text-xs text-ink-faint">Chỉ Web search</span>
+                        ) : (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {access.effectiveServerIds.map((sid) => {
+                                const srv = serverById.get(sid);
+                                return (
+                                  <span
+                                    key={sid}
+                                    className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-subtle px-2 py-0.5 text-[11px] text-ink"
+                                  >
+                                    {srv && (
+                                      <PlatformLogo
+                                        platform={srv.platform}
+                                        size="sm"
+                                      />
+                                    )}
+                                    <span className="font-mono">{sid}</span>
+                                  </span>
+                                );
+                              })}
+                              {access.effectiveServerIds.length === 0 &&
+                                access.blocked.length === 0 && (
+                                  <span className="text-xs text-ink-faint">
+                                    0 kết nối sẵn sàng
+                                  </span>
+                                )}
+                            </div>
+                            {access.blocked.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {access.blocked.map((b) => (
+                                  <span
+                                    key={`${b.id}-${b.reason}`}
+                                    className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-800 dark:text-amber-300"
+                                  >
+                                    <AlertTriangle className="h-2.5 w-2.5" />
+                                    {b.id}: {BLOCK_REASON_LABELS[b.reason] ?? b.reason}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs tabular-nums text-ink-muted">
+                        {a.tokenBudget.toLocaleString(intlLocale)} tok
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs tabular-nums text-ink-faint">
+                        v{a.promptVersion}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center justify-end gap-2">
                           <button
                             type="button"
-                            onClick={() => removeAgent(a.id)}
-                            className="rounded p-1 text-ink-placeholder hover:text-danger-hover"
-                            title={t.agents.deleteAgent}
+                            onClick={() => setDrawer({ mode: "edit", agent: a })}
+                            aria-label={`Sửa ${a.name}`}
+                            className="rounded p-1.5 text-ink-faint hover:bg-surface-sidebar hover:text-ink"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Pencil className="h-3.5 w-3.5" />
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={a.enabled}
+                            onClick={() => toggleAgent(a)}
+                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                              a.enabled ? "bg-accent" : "bg-switch-off"
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                                a.enabled ? "translate-x-4.5" : "translate-x-1"
+                              }`}
+                            />
+                          </button>
+                          {!a.isSystem && (
+                            <button
+                              type="button"
+                              onClick={() => removeAgent(a.id)}
+                              className="rounded p-1 text-ink-placeholder hover:text-danger-hover"
+                              title={t.agents.deleteAgent}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           ) : (
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[600px] text-left text-sm">
               <thead>
                 <tr className="border-b border-line text-[11px] font-medium uppercase tracking-wider text-ink-faint">
                   <th className="px-5 py-3">{t.agents.colSkill}</th>
@@ -404,7 +385,7 @@ export default function AgentsPage() {
                         ))}
                       </div>
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-ink-faint">
+                    <td className="px-5 py-3.5 font-mono text-xs tabular-nums text-ink-faint">
                       v{s.version}
                     </td>
                     <td className="px-5 py-3.5">
@@ -441,6 +422,20 @@ export default function AgentsPage() {
           )}
         </div>
       </div>
+
+      {drawer && (
+        <AgentDrawer
+          mode={drawer.mode}
+          initialAgent={drawer.agent}
+          servers={servers}
+          skills={skills}
+          onClose={() => setDrawer(null)}
+          onSaved={async () => {
+            setDrawer(null);
+            await loadAll();
+          }}
+        />
+      )}
     </WorkspaceShell>
   );
 }

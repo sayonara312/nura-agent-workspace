@@ -6,6 +6,7 @@ import {
   Bot,
   CalendarClock,
   Cpu,
+  Database,
   FileCheck2,
   Languages,
   LayoutGrid,
@@ -27,6 +28,7 @@ const ICON_MAP: Record<NavIconName, typeof MessageSquare> = {
   "book-open": BookOpen,
   languages: Languages,
   "layout-grid": LayoutGrid,
+  database: Database,
 };
 
 export function NavIcon({

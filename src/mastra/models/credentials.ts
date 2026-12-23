@@ -190,7 +190,7 @@ export function listCredentialStatuses(): CredentialStatus[] {
       ? process.env[def.baseUrlEnvVar]?.trim()
       : undefined;
     const configured = def.requiresBaseUrlOnly
-      ? Boolean(rawBaseUrl || def.defaultBaseUrl)
+      ? Boolean(rawBaseUrl)
       : Boolean(rawKey);
     const targetVar =
       def.requiresBaseUrlOnly && def.baseUrlEnvVar ? def.baseUrlEnvVar : def.envVar;
@@ -433,4 +433,65 @@ export async function probeCredentialWithOverrides(options: {
   } finally {
     clearTimeout(timer);
   }
+}
+
+export interface LiveResearchReadiness {
+  ready: boolean;
+  hasLlm: boolean;
+  hasSearch: boolean;
+  missing: Array<"llm_provider" | "tavily">;
+  configuredLlmIds: string[];
+  message: string;
+}
+
+/**
+ * Single source of truth for whether live research can run.
+ * Reads from the unified credential registry (vault + .env.local + OS env)
+ * and fails closed unless at least one LLM credential is explicitly configured
+ * AND Tavily search is configured.
+ *
+ * NOTE: Providers with `requiresBaseUrlOnly` (e.g. Ollama) only count as
+ * configured when the user explicitly set their base URL env var — default
+ * localhost URLs must not silently pass readiness checks.
+ */
+export function checkLiveResearchReadiness(): LiveResearchReadiness {
+  const credentials = listCredentialStatuses();
+  const configuredLlmIds = credentials
+    .filter((c) => {
+      if (c.category !== "llm") return false;
+      if (c.requiresBaseUrlOnly) {
+        return c.baseUrlConfigured && c.origin !== "unset";
+      }
+      return c.configured && c.origin !== "unset";
+    })
+    .map((c) => c.id);
+
+  const hasLlm = configuredLlmIds.length > 0;
+  const hasSearch = credentials.some(
+    (c) => c.id === "tavily" && c.configured && c.origin !== "unset",
+  );
+
+  const missing: Array<"llm_provider" | "tavily"> = [];
+  if (!hasLlm) missing.push("llm_provider");
+  if (!hasSearch) missing.push("tavily");
+
+  const parts: string[] = [];
+  if (!hasLlm) {
+    parts.push("at least one LLM provider API key (OPENAI/ANTHROPIC/GOOGLE/OPENROUTER/custom base URL)");
+  }
+  if (!hasSearch) {
+    parts.push("TAVILY_API_KEY");
+  }
+
+  return {
+    ready: hasLlm && hasSearch,
+    hasLlm,
+    hasSearch,
+    missing,
+    configuredLlmIds,
+    message:
+      parts.length === 0
+        ? "Live research credentials are configured."
+        : `Live research is unavailable because required credentials are missing: ${parts.join(" and ")}.`,
+  };
 }

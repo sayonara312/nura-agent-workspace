@@ -36,7 +36,7 @@ const themeInitScript = `try{var t=localStorage.getItem(${JSON.stringify(
 
 const layoutInitScript = `try{var l=JSON.parse(localStorage.getItem(${JSON.stringify(
   LAYOUT_STORAGE_KEY,
-)})||"null");if(l&&l.shellMode){document.documentElement.setAttribute("data-shell-mode",l.shellMode)}if(l&&l.navDensity){document.documentElement.setAttribute("data-nav-density",l.navDensity)}if(l&&typeof l.styleId==="string"){document.documentElement.setAttribute("data-ui-style",l.styleId)}if(l&&typeof l.surfacePattern==="string"){document.documentElement.setAttribute("data-surface-pattern",l.surfacePattern)}if(l&&typeof l.motion==="string"){document.documentElement.setAttribute("data-motion",l.motion)}if(l&&typeof l.themeTokensCss==="string"&&l.themeTokensCss.length>0&&l.themeTokensCss.length<8192){var s=document.createElement("style");s.id=${JSON.stringify(
+)})||"null");if(l&&l.shellMode){document.documentElement.setAttribute("data-shell-mode",l.shellMode)}if(l&&l.navDensity){document.documentElement.setAttribute("data-nav-density",l.navDensity)}if(l&&typeof l.styleId==="string"){document.documentElement.setAttribute("data-ui-style",l.styleId)}if(l&&typeof l.surfacePattern==="string"){document.documentElement.setAttribute("data-surface-pattern",l.surfacePattern)}if(l&&typeof l.motion==="string"){document.documentElement.setAttribute("data-motion",l.motion)}if(l&&typeof l.morph==="string"){document.documentElement.setAttribute("data-morph",l.morph)}if(l&&typeof l.themeTokensCss==="string"&&l.themeTokensCss.length>0&&l.themeTokensCss.length<8192){var s=document.createElement("style");s.id=${JSON.stringify(
   THEME_TOKENS_STYLE_ID,
 )};s.textContent=l.themeTokensCss;document.head.appendChild(s)}}catch(e){}`;
 

@@ -1,13 +1,28 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DEFAULT_POLICY, loadPolicyConfig } from "@/mastra/governance/policy";
+import {
+  deriveCustomEnvVars,
+  findCapabilityOverride,
+  loadProviderExtensionsConfig,
+  type CustomProviderConfig,
+} from "./extensions";
+import {
+  getPrimaryActiveKey,
+  listPublicKeyPoolStatuses,
+  parseRawKeyPool,
+  type PublicPoolKeyStatus,
+} from "./key-pool";
+import { validateProviderBaseUrl } from "./ssrf-guard";
 
-export type ProviderId =
+export type BuiltinProviderId =
   | "openai"
   | "anthropic"
   | "google"
   | "openrouter"
   | "ollama"
   | "custom";
+
+export type ProviderId = BuiltinProviderId | (string & {});
 
 export type ProviderAuthStyle =
   | "bearer"
@@ -33,7 +48,7 @@ export type ProviderErrorClass =
 
 export type CircuitState = "closed" | "open" | "half_open";
 
-export type MetadataSource = "live" | "static" | "unknown";
+export type MetadataSource = "override" | "live" | "static" | "unknown";
 
 export interface ModelCapabilities {
   structuredOutput: boolean | null;
@@ -55,7 +70,9 @@ export interface ProviderDefinition {
   discoveryPath: string;
   authStyle: ProviderAuthStyle;
   local?: boolean;
+  allowLocal?: boolean;
   customCompatible?: boolean;
+  dynamicCustom?: boolean;
   requiresBaseUrlOnly?: boolean;
   suggestedModels: string[];
 }
@@ -92,11 +109,14 @@ export interface ProviderStatus {
   baseUrlSource: "env" | "default" | "unset";
   configured: boolean;
   local?: boolean;
+  allowLocal?: boolean;
   customCompatible?: boolean;
+  dynamicCustom?: boolean;
   requiresBaseUrlOnly?: boolean;
   suggestedModels: string[];
   discoveredModels: string[];
   discoverySource: "live" | "static" | "unavailable";
+  keyPool?: PublicPoolKeyStatus[];
   probe: ProviderProbeResult;
   circuit: CircuitBreakerSnapshot;
 }
@@ -168,6 +188,7 @@ export const PROVIDER_DEFINITIONS: readonly ProviderDefinition[] = [
     discoveryPath: "/api/tags",
     authStyle: "none",
     local: true,
+    allowLocal: true,
     requiresBaseUrlOnly: true,
     suggestedModels: ["ollama/qwen3:32b", "ollama/llama3.3:70b"],
   },
@@ -180,14 +201,45 @@ export const PROVIDER_DEFINITIONS: readonly ProviderDefinition[] = [
     probePath: "/models",
     discoveryPath: "/models",
     authStyle: "bearer",
+    allowLocal: true,
     customCompatible: true,
     suggestedModels: ["custom/default"],
   },
 ] as const;
 
-const PROVIDER_MAP = new Map<ProviderId, ProviderDefinition>(
-  PROVIDER_DEFINITIONS.map((def) => [def.id, def]),
-);
+function customConfigToDefinition(cfg: CustomProviderConfig): ProviderDefinition {
+  const derived = deriveCustomEnvVars(cfg.id);
+  return {
+    id: cfg.id,
+    label: cfg.label,
+    envVar: cfg.envVar ?? derived.envVar,
+    baseUrlEnvVar: cfg.baseUrlEnvVar ?? derived.baseUrlEnvVar,
+    defaultBaseUrl: cfg.defaultBaseUrl,
+    probePath: cfg.probePath,
+    discoveryPath: cfg.discoveryPath,
+    authStyle: cfg.authStyle,
+    local: cfg.allowLocal || undefined,
+    allowLocal: cfg.allowLocal,
+    customCompatible: true,
+    dynamicCustom: true,
+    requiresBaseUrlOnly: cfg.requiresBaseUrlOnly || undefined,
+    suggestedModels:
+      cfg.suggestedModels.length > 0 ? cfg.suggestedModels : [`${cfg.id}/default`],
+  };
+}
+
+function getAllProviderDefinitionsMap(): Map<ProviderId, ProviderDefinition> {
+  const map = new Map<ProviderId, ProviderDefinition>(
+    PROVIDER_DEFINITIONS.map((def) => [def.id, def]),
+  );
+  const ext = loadProviderExtensionsConfig();
+  for (const customCfg of ext.customProviders) {
+    if (!map.has(customCfg.id)) {
+      map.set(customCfg.id, customConfigToDefinition(customCfg));
+    }
+  }
+  return map;
+}
 
 const STATIC_CAPABILITIES: Array<{
   prefix: string;
@@ -290,6 +342,10 @@ const probeCache = new Map<
   { result: ProviderProbeResult; expiresAtMs: number }
 >();
 
+const inFlightProbes = new Map<ProviderId, Promise<ProviderProbeResult>>();
+
+const liveCapabilityCache = new Map<string, ModelCapabilities>();
+
 const circuitBreakers = new Map<ProviderId, MutableCircuitBreaker>();
 
 type ControlPlanePersistenceHooks = {
@@ -342,23 +398,24 @@ export function hasEnvValue(envVar: string): boolean {
 }
 
 export function getProviderDefinition(id: ProviderId): ProviderDefinition | null {
-  return PROVIDER_MAP.get(id) ?? null;
+  return getAllProviderDefinitionsMap().get(id) ?? null;
 }
 
 export function listProviderDefinitions(): readonly ProviderDefinition[] {
-  return PROVIDER_DEFINITIONS;
+  return Array.from(getAllProviderDefinitionsMap().values());
 }
 
 export function getProviderIdFromModel(model: string): ProviderId | null {
   const prefix = model.split("/")[0]?.trim().toLowerCase();
   if (!prefix) return null;
-  return PROVIDER_MAP.has(prefix as ProviderId) ? (prefix as ProviderId) : null;
+  return getAllProviderDefinitionsMap().has(prefix) ? prefix : null;
 }
 
 export function getProviderBaseUrlInfo(def: ProviderDefinition): {
   baseUrl: string | null;
   origin: string | null;
   source: "env" | "default" | "unset";
+  error?: string;
 } {
   const envRaw = def.baseUrlEnvVar ? process.env[def.baseUrlEnvVar]?.trim() : "";
   const candidate = envRaw || def.defaultBaseUrl;
@@ -372,37 +429,40 @@ export function getProviderBaseUrlInfo(def: ProviderDefinition): {
     return { baseUrl: null, origin: null, source: "unset" };
   }
 
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return { baseUrl: null, origin: null, source };
-    }
-    return {
-      baseUrl: candidate.replace(/\/+$/, ""),
-      origin: parsed.origin,
-      source,
-    };
-  } catch {
-    return { baseUrl: null, origin: null, source };
+  const checked = validateProviderBaseUrl(candidate, {
+    allowLocal: Boolean(def.allowLocal || def.local),
+  });
+  if (!checked.ok) {
+    return { baseUrl: null, origin: null, source, error: checked.error };
   }
+  return {
+    baseUrl: checked.normalized,
+    origin: checked.origin,
+    source,
+  };
 }
 
 export function isProviderConfigured(id: ProviderId): boolean {
-  const def = PROVIDER_MAP.get(id);
+  const def = getProviderDefinition(id);
   if (!def) return false;
   if (def.customCompatible) {
-    return Boolean(def.baseUrlEnvVar && hasEnvValue(def.baseUrlEnvVar));
+    return Boolean(
+      (def.baseUrlEnvVar && hasEnvValue(def.baseUrlEnvVar)) ||
+        def.defaultBaseUrl.trim(),
+    );
   }
   return hasEnvValue(def.envVar);
 }
 
 export function getMissingEnvForProvider(id: ProviderId): string | null {
-  const def = PROVIDER_MAP.get(id);
+  const def = getProviderDefinition(id);
   if (!def) return null;
   if (def.customCompatible) {
-    return def.baseUrlEnvVar && !hasEnvValue(def.baseUrlEnvVar)
-      ? def.baseUrlEnvVar
-      : null;
+    const hasBaseUrl = Boolean(
+      (def.baseUrlEnvVar && hasEnvValue(def.baseUrlEnvVar)) ||
+        def.defaultBaseUrl.trim(),
+    );
+    return !hasBaseUrl && def.baseUrlEnvVar ? def.baseUrlEnvVar : null;
   }
   return hasEnvValue(def.envVar) ? null : def.envVar;
 }
@@ -441,11 +501,12 @@ export function redactSecrets(input: string, extraSecrets?: string[]): string {
       }
     }
   }
-  for (const def of PROVIDER_DEFINITIONS) {
+  for (const def of listProviderDefinitions()) {
     if (def.requiresBaseUrlOnly) continue;
-    const raw = process.env[def.envVar]?.trim();
-    if (raw && raw.length >= 6) {
-      out = out.split(raw).join(`[REDACTED:${def.envVar}]`);
+    for (const raw of parseRawKeyPool(def.envVar)) {
+      if (raw && raw.length >= 6) {
+        out = out.split(raw).join(`[REDACTED:${def.envVar}]`);
+      }
     }
   }
   for (const envVar of EXTRA_SECRET_ENV_VARS) {
@@ -465,24 +526,71 @@ export function redactSecrets(input: string, extraSecrets?: string[]): string {
 
 export function getModelCapabilities(model: string): ModelCapabilities {
   const normalized = model.toLowerCase();
+  const override = findCapabilityOverride(normalized);
+  const live = liveCapabilityCache.get(normalized);
   const match = STATIC_CAPABILITIES.find((entry) =>
     normalized.startsWith(entry.prefix),
   );
-  if (!match) {
-    return {
-      structuredOutput: null,
-      toolCalling: null,
-      reasoning: null,
-      vision: null,
-      contextWindow: null,
-      maxOutputTokens: null,
-      source: "unknown",
-    };
+
+  const base: ModelCapabilities = live
+    ? { ...live }
+    : match
+      ? { ...match.capabilities, source: "static" }
+      : {
+          structuredOutput: null,
+          toolCalling: null,
+          reasoning: null,
+          vision: null,
+          contextWindow: null,
+          maxOutputTokens: null,
+          source: "unknown",
+        };
+
+  if (!override) {
+    return base;
   }
+
   return {
-    ...match.capabilities,
-    source: "static",
+    structuredOutput:
+      override.structuredOutput !== undefined
+        ? override.structuredOutput
+        : base.structuredOutput,
+    toolCalling:
+      override.toolCalling !== undefined ? override.toolCalling : base.toolCalling,
+    reasoning:
+      override.reasoning !== undefined ? override.reasoning : base.reasoning,
+    vision: override.vision !== undefined ? override.vision : base.vision,
+    contextWindow:
+      override.contextWindow !== undefined
+        ? override.contextWindow
+        : base.contextWindow,
+    maxOutputTokens:
+      override.maxOutputTokens !== undefined
+        ? override.maxOutputTokens
+        : base.maxOutputTokens,
+    source: "override",
   };
+}
+
+export function getLastProbeLatencyMs(providerId: ProviderId): number | null {
+  return probeCache.get(providerId)?.result.latencyMs ?? null;
+}
+
+export function setLiveModelCapabilities(
+  model: string,
+  caps: Partial<Omit<ModelCapabilities, "source">>,
+): void {
+  const key = model.trim().toLowerCase();
+  const existing = getModelCapabilities(key);
+  liveCapabilityCache.set(key, {
+    structuredOutput: caps.structuredOutput ?? existing.structuredOutput,
+    toolCalling: caps.toolCalling ?? existing.toolCalling,
+    reasoning: caps.reasoning ?? existing.reasoning,
+    vision: caps.vision ?? existing.vision,
+    contextWindow: caps.contextWindow ?? existing.contextWindow,
+    maxOutputTokens: caps.maxOutputTokens ?? existing.maxOutputTokens,
+    source: "live",
+  });
 }
 
 function getOrCreateBreaker(id: ProviderId): MutableCircuitBreaker {
@@ -603,6 +711,8 @@ export function resetCircuitBreakers(): void {
 
 export function clearProbeCache(): void {
   probeCache.clear();
+  inFlightProbes.clear();
+  liveCapabilityCache.clear();
 }
 
 const activeModelStore = new AsyncLocalStorage<{
@@ -719,7 +829,7 @@ export async function probeProvider(
     nowMs?: number;
   },
 ): Promise<ProviderProbeResult> {
-  const def = PROVIDER_MAP.get(providerId);
+  const def = getProviderDefinition(providerId);
   if (!def) {
     throw new Error(`Unknown provider: ${providerId}`);
   }
@@ -742,6 +852,13 @@ export async function probeProvider(
     }
   }
 
+  // Single-flight deduplication: concurrent callers (including half_open probes)
+  // share the same in-flight HTTP request instead of causing a probe storm.
+  const existingInFlight = inFlightProbes.get(providerId);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
   const urlInfo = getProviderBaseUrlInfo(def);
   if (!urlInfo.baseUrl) {
     const result: ProviderProbeResult = {
@@ -750,7 +867,9 @@ export async function probeProvider(
       httpStatus: null,
       latencyMs: null,
       errorClass: "invalid_url",
-      errorMessage: "Configured base URL is invalid or uses an unsupported scheme.",
+      errorMessage:
+        urlInfo.error ??
+        "Configured base URL is invalid or uses an unsupported scheme.",
       checkedAt: new Date(nowMs).toISOString(),
       discoveredModels: [],
       discoverySource: "unavailable",
@@ -763,7 +882,10 @@ export async function probeProvider(
 
   const headers: Record<string, string> = { Accept: "application/json" };
   let url = `${urlInfo.baseUrl}${def.probePath}`;
-  const key = def.requiresBaseUrlOnly ? "" : process.env[def.envVar]?.trim() ?? "";
+  const activeKey = def.requiresBaseUrlOnly
+    ? null
+    : getPrimaryActiveKey(providerId, def.envVar, nowMs);
+  const key = activeKey?.rawKey ?? "";
 
   if (def.authStyle === "bearer" && key) {
     headers.Authorization = `Bearer ${key}`;
@@ -775,90 +897,99 @@ export async function probeProvider(
     url = `${url}${sep}key=${encodeURIComponent(key)}`;
   }
 
-  const startedAt = Date.now();
-  try {
-    const res = await fetchFn(url, {
-      method: "GET",
-      headers,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const latencyMs = Math.max(0, Date.now() - startedAt);
-    const checkedAt = new Date().toISOString();
+  const probePromise = (async (): Promise<ProviderProbeResult> => {
+    const startedAt = Date.now();
+    try {
+      const res = await fetchFn(url, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const latencyMs = Math.max(0, Date.now() - startedAt);
+      const checkedAt = new Date().toISOString();
 
-    if (!res.ok) {
-      const errorClass = mapHttpStatusToErrorClass(res.status);
-      const status: ProbeStatus =
-        errorClass === "rate_limit" ? "degraded" : "unhealthy";
+      if (!res.ok) {
+        const errorClass = mapHttpStatusToErrorClass(res.status);
+        const status: ProbeStatus =
+          errorClass === "rate_limit" ? "degraded" : "unhealthy";
+        const result: ProviderProbeResult = {
+          providerId,
+          status,
+          httpStatus: res.status,
+          latencyMs,
+          errorClass,
+          errorMessage: redactSecrets(
+            `HTTP ${res.status} from ${def.label} probe endpoint`,
+          ),
+          checkedAt,
+          discoveredModels: [],
+          discoverySource: "unavailable",
+          cached: false,
+        };
+        if (errorClass === "auth" || errorClass === "server" || errorClass === "timeout") {
+          recordProviderFailure(providerId, errorClass, { nowMs });
+        }
+        probeCache.set(providerId, { result, expiresAtMs: nowMs + cacheTtlMs });
+        persistenceHooks.onProbeResult?.(result);
+        return result;
+      }
+
+      let discoveredModels: string[] = [];
+      let discoverySource: "live" | "static" | "unavailable" = "unavailable";
+      try {
+        const body = (await res.json()) as unknown;
+        discoveredModels = parseDiscoveredModels(providerId, body);
+        discoverySource = discoveredModels.length > 0 ? "live" : "static";
+      } catch {
+        discoverySource = "unavailable";
+      }
+
+      recordProviderSuccess(providerId);
       const result: ProviderProbeResult = {
         providerId,
-        status,
+        status: "healthy",
         httpStatus: res.status,
         latencyMs,
-        errorClass,
-        errorMessage: redactSecrets(`HTTP ${res.status} from ${def.label} probe endpoint`),
+        errorClass: null,
+        errorMessage: null,
         checkedAt,
+        discoveredModels,
+        discoverySource,
+        cached: false,
+      };
+      probeCache.set(providerId, { result, expiresAtMs: nowMs + cacheTtlMs });
+      persistenceHooks.onProbeResult?.(result);
+      return result;
+    } catch (err) {
+      const latencyMs = Math.max(0, Date.now() - startedAt);
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === "TimeoutError" || err.name === "AbortError");
+      const errorClass: ProviderErrorClass = isTimeout ? "timeout" : "network";
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const result: ProviderProbeResult = {
+        providerId,
+        status: "unhealthy",
+        httpStatus: null,
+        latencyMs,
+        errorClass,
+        errorMessage: redactSecrets(rawMsg).slice(0, 180),
+        checkedAt: new Date().toISOString(),
         discoveredModels: [],
         discoverySource: "unavailable",
         cached: false,
       };
-      if (errorClass === "auth" || errorClass === "server" || errorClass === "timeout") {
-        recordProviderFailure(providerId, errorClass, { nowMs });
-      }
+      recordProviderFailure(providerId, errorClass, { nowMs });
       probeCache.set(providerId, { result, expiresAtMs: nowMs + cacheTtlMs });
       persistenceHooks.onProbeResult?.(result);
       return result;
+    } finally {
+      inFlightProbes.delete(providerId);
     }
+  })();
 
-    let discoveredModels: string[] = [];
-    let discoverySource: "live" | "static" | "unavailable" = "unavailable";
-    try {
-      const body = (await res.json()) as unknown;
-      discoveredModels = parseDiscoveredModels(providerId, body);
-      discoverySource = discoveredModels.length > 0 ? "live" : "static";
-    } catch {
-      discoverySource = "unavailable";
-    }
-
-    recordProviderSuccess(providerId);
-    const result: ProviderProbeResult = {
-      providerId,
-      status: "healthy",
-      httpStatus: res.status,
-      latencyMs,
-      errorClass: null,
-      errorMessage: null,
-      checkedAt,
-      discoveredModels,
-      discoverySource,
-      cached: false,
-    };
-    probeCache.set(providerId, { result, expiresAtMs: nowMs + cacheTtlMs });
-    persistenceHooks.onProbeResult?.(result);
-    return result;
-  } catch (err) {
-    const latencyMs = Math.max(0, Date.now() - startedAt);
-    const isTimeout =
-      err instanceof Error &&
-      (err.name === "TimeoutError" || err.name === "AbortError");
-    const errorClass: ProviderErrorClass = isTimeout ? "timeout" : "network";
-    const rawMsg = err instanceof Error ? err.message : String(err);
-    const result: ProviderProbeResult = {
-      providerId,
-      status: "unhealthy",
-      httpStatus: null,
-      latencyMs,
-      errorClass,
-      errorMessage: redactSecrets(rawMsg).slice(0, 180),
-      checkedAt: new Date().toISOString(),
-      discoveredModels: [],
-      discoverySource: "unavailable",
-      cached: false,
-    };
-    recordProviderFailure(providerId, errorClass, { nowMs });
-    probeCache.set(providerId, { result, expiresAtMs: nowMs + cacheTtlMs });
-    persistenceHooks.onProbeResult?.(result);
-    return result;
-  }
+  inFlightProbes.set(providerId, probePromise);
+  return probePromise;
 }
 
 /**
@@ -873,45 +1004,47 @@ export async function probeWithOverrides(options: {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<ProviderProbeResult> {
-  const def = PROVIDER_MAP.get(options.providerId);
+  const def = getProviderDefinition(options.providerId);
   if (!def) {
     throw new Error(`Unknown provider: ${options.providerId}`);
   }
 
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS;
   const fetchFn = options.fetchImpl ?? fetch;
+  const firstEnvKey = def.requiresBaseUrlOnly
+    ? ""
+    : parseRawKeyPool(def.envVar)[0] ?? "";
   const key = def.requiresBaseUrlOnly
     ? ""
-    : options.apiKey?.trim() || process.env[def.envVar]?.trim() || "";
+    : options.apiKey?.trim() || firstEnvKey;
   const extraSecrets = key ? [key] : undefined;
 
   const baseUrlOverride = options.baseUrl?.trim();
   let candidateBaseUrl: string | null = null;
+  let baseUrlError = "Configured base URL is invalid or uses an unsupported scheme.";
   if (baseUrlOverride) {
-    try {
-      const parsed = new URL(baseUrlOverride);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        candidateBaseUrl = baseUrlOverride.replace(/\/+$/, "");
-      }
-    } catch {
-      candidateBaseUrl = null;
-    }
-    if (!candidateBaseUrl) {
+    const checked = validateProviderBaseUrl(baseUrlOverride, {
+      allowLocal: Boolean(def.allowLocal || def.local),
+    });
+    if (!checked.ok) {
       return {
         providerId: options.providerId,
         status: "unhealthy",
         httpStatus: null,
         latencyMs: null,
         errorClass: "invalid_url",
-        errorMessage: "Base URL must be a valid http:// or https:// URL.",
+        errorMessage: checked.error,
         checkedAt: new Date().toISOString(),
         discoveredModels: [],
         discoverySource: "unavailable",
         cached: false,
       };
     }
+    candidateBaseUrl = checked.normalized;
   } else {
-    candidateBaseUrl = getProviderBaseUrlInfo(def).baseUrl;
+    const info = getProviderBaseUrlInfo(def);
+    candidateBaseUrl = info.baseUrl;
+    if (info.error) baseUrlError = info.error;
   }
 
   if (!candidateBaseUrl) {
@@ -923,7 +1056,7 @@ export async function probeWithOverrides(options: {
       errorClass: def.customCompatible ? null : "invalid_url",
       errorMessage: def.customCompatible
         ? "Base URL is required for custom OpenAI-compatible provider."
-        : "Configured base URL is invalid or uses an unsupported scheme.",
+        : baseUrlError,
       checkedAt: new Date().toISOString(),
       discoveredModels: [],
       discoverySource: "unavailable",
@@ -1039,20 +1172,20 @@ export async function probeAllProviders(options?: {
   fetchImpl?: typeof fetch;
 }): Promise<ProviderProbeResult[]> {
   return Promise.all(
-    PROVIDER_DEFINITIONS.map((def) => probeProvider(def.id, options)),
+    listProviderDefinitions().map((def) => probeProvider(def.id, options)),
   );
 }
 
 function maskSecretHint(def: ProviderDefinition): string | null {
   if (def.requiresBaseUrlOnly) return null;
-  const raw = process.env[def.envVar]?.trim();
-  if (!raw) return null;
-  if (raw.length <= 8) return "••••";
-  return `${raw.slice(0, 3)}••••${raw.slice(-4)}`;
+  const first = parseRawKeyPool(def.envVar)[0];
+  if (!first) return null;
+  if (first.length <= 8) return "••••";
+  return `${first.slice(0, 3)}••••${first.slice(-4)}`;
 }
 
 export function listProviderStatuses(nowMs: number = Date.now()): ProviderStatus[] {
-  return PROVIDER_DEFINITIONS.map((def) => {
+  return listProviderDefinitions().map((def) => {
     const configured = isProviderConfigured(def.id);
     const baseUrlInfo = getProviderBaseUrlInfo(def);
     const cached = probeCache.get(def.id);
@@ -1060,6 +1193,9 @@ export function listProviderStatuses(nowMs: number = Date.now()): ProviderStatus
       configured && cached
         ? { ...cached.result, cached: cached.expiresAtMs > nowMs }
         : buildDefaultProbeResult(def);
+    const keyPool = def.requiresBaseUrlOnly
+      ? []
+      : listPublicKeyPoolStatuses(def.id, def.envVar, nowMs);
 
     return {
       id: def.id,
@@ -1072,11 +1208,14 @@ export function listProviderStatuses(nowMs: number = Date.now()): ProviderStatus
       baseUrlSource: baseUrlInfo.source,
       configured,
       ...(def.local ? { local: true } : {}),
+      ...(def.allowLocal ? { allowLocal: true } : {}),
       ...(def.customCompatible ? { customCompatible: true } : {}),
+      ...(def.dynamicCustom ? { dynamicCustom: true } : {}),
       ...(def.requiresBaseUrlOnly ? { requiresBaseUrlOnly: true } : {}),
       suggestedModels: [...def.suggestedModels],
       discoveredModels: probe.discoveredModels,
       discoverySource: probe.discoverySource,
+      keyPool,
       probe,
       circuit: getCircuitBreakerState(def.id, nowMs),
     };

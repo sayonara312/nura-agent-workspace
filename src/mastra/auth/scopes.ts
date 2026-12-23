@@ -9,6 +9,7 @@ export interface RolePolicy {
   canApproveLessons: boolean;
   canManageModels: boolean;
   canDecideApprovals: boolean;
+  canManageDatabase: boolean;
 }
 
 /**
@@ -24,6 +25,7 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canApproveLessons: false,
     canManageModels: false,
     canDecideApprovals: false,
+    canManageDatabase: false,
   },
   product: {
     role: "product",
@@ -32,6 +34,7 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canApproveLessons: false,
     canManageModels: false,
     canDecideApprovals: false,
+    canManageDatabase: false,
   },
   infra: {
     role: "infra",
@@ -45,6 +48,7 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canApproveLessons: true,
     canManageModels: false,
     canDecideApprovals: true,
+    canManageDatabase: false,
   },
   admin: {
     role: "admin",
@@ -53,6 +57,7 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canApproveLessons: true,
     canManageModels: true,
     canDecideApprovals: true,
+    canManageDatabase: true,
   },
 };
 

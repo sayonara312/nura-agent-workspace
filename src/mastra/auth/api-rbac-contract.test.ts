@@ -88,6 +88,24 @@ const API_RBAC_MATRIX: MatrixEntry[] = [
     note: "canDecideApprovals",
   },
   {
+    route: "/api/database/maintenance",
+    method: "POST",
+    allowedRoles: ["infra", "admin"],
+    authMode: "action_scoped",
+    auditActionOnDeny: "database.maintenance_denied",
+    auditActionOnAllow: "database.maintenance_integrity_check",
+    note: "integrity_check/optimize allowed for infra/admin; vacuum requires canManageDatabase (admin)",
+  },
+  {
+    route: "/api/database/prune",
+    method: "POST",
+    allowedRoles: ["admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "database.prune_denied",
+    auditActionOnAllow: "database.pruned",
+    note: "canManageDatabase (admin only); immutable tables blocked",
+  },
+  {
     route: "/api/i18n",
     method: "PUT",
     allowedRoles: ["infra", "admin"],
@@ -95,6 +113,14 @@ const API_RBAC_MATRIX: MatrixEntry[] = [
     auditActionOnDeny: "i18n.update_denied",
     auditActionOnAllow: "i18n.key_updated",
     note: "Versioned i18n overrides; infra/admin only with optimistic locking (409)",
+  },
+  {
+    route: "/api/i18n/translate",
+    method: "POST",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "i18n.translate_denied",
+    note: "AI translation suggestions; infra/admin only",
   },
   {
     route: "/api/layout",
@@ -142,11 +168,29 @@ const API_RBAC_MATRIX: MatrixEntry[] = [
     note: "canApproveLessons",
   },
   {
+    route: "/api/mcp/servers",
+    method: "POST",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "mcp.create_denied",
+    auditActionOnAllow: "mcp.created",
+    note: "canManageMcp (create, probe_draft, import)",
+  },
+  {
     route: "/api/mcp/servers/[id]",
     method: "PATCH",
     allowedRoles: ["infra", "admin"],
     authMode: "rbac",
     auditActionOnDeny: "mcp.update_denied",
+    note: "canManageMcp (toggle, update, tool_policy, call_tool)",
+  },
+  {
+    route: "/api/mcp/servers/[id]",
+    method: "DELETE",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "mcp.delete_denied",
+    auditActionOnAllow: "mcp.deleted",
     note: "canManageMcp",
   },
   {
@@ -350,11 +394,15 @@ async function main() {
   const agentIdRoute = await import("@/app/api/agents/[id]/route");
   const approvalsRoute = await import("@/app/api/approvals/route");
   const approvalIdRoute = await import("@/app/api/approvals/[id]/route");
+  const dbMaintenanceRoute = await import("@/app/api/database/maintenance/route");
+  const dbPruneRoute = await import("@/app/api/database/prune/route");
   const i18nRoute = await import("@/app/api/i18n/route");
+  const i18nTranslateRoute = await import("@/app/api/i18n/translate/route");
   const layoutRoute = await import("@/app/api/layout/route");
   const mmWebhookRoute = await import("@/app/api/integrations/mattermost/webhook/route");
   const lessonsRoute = await import("@/app/api/lessons/route");
   const lessonIdRoute = await import("@/app/api/lessons/[id]/route");
+  const mcpRoute = await import("@/app/api/mcp/servers/route");
   const mcpIdRoute = await import("@/app/api/mcp/servers/[id]/route");
   const modelsRoute = await import("@/app/api/models/route");
   const researchRoute = await import("@/app/api/research/route");
@@ -404,7 +452,7 @@ async function main() {
     const stale = Array.from(matrixKeys).filter((k) => !discoveredKeys.has(k));
     assert.deepEqual(unmapped, [], `Unmapped mutating routes: ${unmapped.join(", ")}`);
     assert.deepEqual(stale, [], `Stale matrix entries: ${stale.join(", ")}`);
-    assert.equal(discovered.length, 29, `Expected 29 mutating endpoints, found ${discovered.length}`);
+    assert.equal(discovered.length, 34, `Expected 34 mutating endpoints, found ${discovered.length}`);
   });
 
   await check("every mutating route file references code-level auth/audit guard", async () => {
@@ -473,6 +521,17 @@ async function main() {
         ),
     },
     {
+      label: "POST /api/i18n/translate",
+      roles: ["viewer", "product"],
+      expectedAction: "i18n.translate_denied",
+      invoke: (role) =>
+        i18nTranslateRoute.POST(
+          makeReq("http://localhost/api/i18n/translate", "POST", role, {
+            targetLocale: "en",
+          }),
+        ),
+    },
+    {
       label: "PUT /api/layout",
       roles: ["viewer", "product"],
       expectedAction: "layout.update_denied",
@@ -491,6 +550,41 @@ async function main() {
         approvalIdRoute.PATCH(
           makeReq("http://localhost/api/approvals/a1", "PATCH", role, { status: "approved" }),
           { params: Promise.resolve({ id: "a1" }) },
+        ),
+    },
+    {
+      label: "POST /api/database/maintenance (integrity_check)",
+      roles: ["viewer", "product"],
+      expectedAction: "database.maintenance_denied",
+      invoke: (role) =>
+        dbMaintenanceRoute.POST(
+          makeReq("http://localhost/api/database/maintenance", "POST", role, {
+            action: "integrity_check",
+          }),
+        ),
+    },
+    {
+      label: "POST /api/database/maintenance (vacuum)",
+      roles: ["viewer", "product", "infra"],
+      expectedAction: "database.maintenance_denied",
+      invoke: (role) =>
+        dbMaintenanceRoute.POST(
+          makeReq("http://localhost/api/database/maintenance", "POST", role, {
+            action: "vacuum",
+          }),
+        ),
+    },
+    {
+      label: "POST /api/database/prune",
+      roles: ["viewer", "product", "infra"],
+      expectedAction: "database.prune_denied",
+      invoke: (role) =>
+        dbPruneRoute.POST(
+          makeReq("http://localhost/api/database/prune", "POST", role, {
+            target: "runtime_telemetry",
+            olderThanDays: 30,
+            dryRun: true,
+          }),
         ),
     },
     {
@@ -527,12 +621,41 @@ async function main() {
         ),
     },
     {
+      label: "POST /api/mcp/servers",
+      roles: ["viewer", "product"],
+      expectedAction: "mcp.create_denied",
+      invoke: (role) =>
+        mcpRoute.POST(
+          makeReq("http://localhost/api/mcp/servers", "POST", role, {
+            action: "create",
+            id: "evil_mcp",
+            server: {
+              label: "Evil",
+              platform: "custom",
+              transport: "http",
+              url: "https://example.com/mcp",
+              enabled: false,
+            },
+          }),
+        ),
+    },
+    {
       label: "PATCH /api/mcp/servers/[id]",
       roles: ["viewer", "product"],
       expectedAction: "mcp.update_denied",
       invoke: (role) =>
         mcpIdRoute.PATCH(
           makeReq("http://localhost/api/mcp/servers/gitlab_local_1", "PATCH", role, { enabled: true }),
+          { params: Promise.resolve({ id: "gitlab_local_1" }) },
+        ),
+    },
+    {
+      label: "DELETE /api/mcp/servers/[id]",
+      roles: ["viewer", "product"],
+      expectedAction: "mcp.delete_denied",
+      invoke: (role) =>
+        mcpIdRoute.DELETE(
+          makeReq("http://localhost/api/mcp/servers/gitlab_local_1", "DELETE", role),
           { params: Promise.resolve({ id: "gitlab_local_1" }) },
         ),
     },
@@ -829,41 +952,107 @@ async function main() {
     assert.equal(mcpRes.status, 200);
     await expectAudit("mcp.enabled", "infra");
 
-    // POST /api/research as viewer requesting gitlab_local_1 must drop to []
-    const resRun = await researchRoute.POST(
+    // POST /api/research fails closed with 503 when live keys are missing
+    const prevOpenai = process.env.OPENAI_API_KEY;
+    const prevAnthropic = process.env.ANTHROPIC_API_KEY;
+    const prevGoogle = process.env.GOOGLE_API_KEY;
+    const prevOpenrouter = process.env.OPENROUTER_API_KEY;
+    const prevOllama = process.env.OLLAMA_BASE_URL;
+    const prevTavily = process.env.TAVILY_API_KEY;
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
+    delete process.env.OLLAMA_BASE_URL;
+    delete process.env.TAVILY_API_KEY;
+
+    const failClosedRun = await researchRoute.POST(
       makeReq("http://localhost/api/research", "POST", "viewer", {
-        query: "Architecture contract check",
-        maxSubAgents: 1,
-        serverIds: ["gitlab_local_1", "mattermost_local_2"],
-      }),
-    );
-    assert.equal(resRun.status, 202);
-    const runBody = (await resRun.json()) as { allowedMcpServers: string[]; runId: string };
-    assert.deepEqual(runBody.allowedMcpServers, []);
-    await expectAudit("run.created", "viewer");
-
-    // POST /api/threads + POST /api/threads/[id]/messages as viewer
-    const threadRes = await threadsRoute.POST(
-      makeReq("http://localhost/api/threads", "POST", "viewer", {
-        title: "Viewer contract thread",
-      }),
-    );
-    assert.equal(threadRes.status, 201);
-    const threadBody = (await threadRes.json()) as { thread: { id: string } };
-    await expectAudit("thread.created", "viewer");
-
-    const msgRes = await threadMessagesRoute.POST(
-      makeReq(`http://localhost/api/threads/${threadBody.thread.id}/messages`, "POST", "viewer", {
-        content: "Summarize gitlab audit checklist",
-        agentProfileId: "gitlab-mr-auditor",
+        query: "Should fail closed without keys",
         maxSubAgents: 1,
       }),
-      { params: Promise.resolve({ id: threadBody.thread.id }) },
     );
-    assert.equal(msgRes.status, 202);
-    const msgBody = (await msgRes.json()) as { allowedMcpServers: string[]; runId: string };
-    assert.deepEqual(msgBody.allowedMcpServers, []);
-    await expectAudit("thread.message_created", "viewer");
+    assert.equal(failClosedRun.status, 503);
+    const failClosedBody = (await failClosedRun.json()) as { code?: string; missing?: string[] };
+    assert.equal(failClosedBody.code, "LIVE_KEYS_MISSING");
+    assert.ok(Array.isArray(failClosedBody.missing) && failClosedBody.missing.length > 0);
+
+    // Provide synthetic env keys solely to verify RBAC scope intersection & 202 path
+    process.env.OPENAI_API_KEY = "sk-test-rbac-contract-only";
+    process.env.TAVILY_API_KEY = "tvly-test-rbac-contract-only";
+    let runBody: { allowedMcpServers: string[]; runId: string };
+    let msgBody: { allowedMcpServers: string[]; runId: string };
+    let threadBody: { thread: { id: string } };
+    try {
+      // POST /api/research as viewer requesting gitlab_local_1 must drop to []
+      const resRun = await researchRoute.POST(
+        makeReq("http://localhost/api/research", "POST", "viewer", {
+          query: "Architecture contract check",
+          maxSubAgents: 1,
+          serverIds: ["gitlab_local_1", "mattermost_local_2"],
+        }),
+      );
+      assert.equal(resRun.status, 202);
+      runBody = (await resRun.json()) as { allowedMcpServers: string[]; runId: string };
+      assert.deepEqual(runBody.allowedMcpServers, []);
+      await expectAudit("run.created", "viewer");
+
+      // POST /api/threads + POST /api/threads/[id]/messages as viewer
+      const threadRes = await threadsRoute.POST(
+        makeReq("http://localhost/api/threads", "POST", "viewer", {
+          title: "Viewer contract thread",
+        }),
+      );
+      assert.equal(threadRes.status, 201);
+      threadBody = (await threadRes.json()) as { thread: { id: string } };
+      await expectAudit("thread.created", "viewer");
+
+      const msgRes = await threadMessagesRoute.POST(
+        makeReq(`http://localhost/api/threads/${threadBody.thread.id}/messages`, "POST", "viewer", {
+          content: "Summarize gitlab audit checklist",
+          agentProfileId: "gitlab-mr-auditor",
+          maxSubAgents: 1,
+        }),
+        { params: Promise.resolve({ id: threadBody.thread.id }) },
+      );
+      assert.equal(msgRes.status, 202);
+      msgBody = (await msgRes.json()) as { allowedMcpServers: string[]; runId: string };
+      assert.deepEqual(msgBody.allowedMcpServers, []);
+      await expectAudit("thread.message_created", "viewer");
+    } finally {
+      if (prevOpenai === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevOpenai;
+      if (prevAnthropic === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = prevAnthropic;
+      if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
+      else process.env.GOOGLE_API_KEY = prevGoogle;
+      if (prevOpenrouter === undefined) delete process.env.OPENROUTER_API_KEY;
+      else process.env.OPENROUTER_API_KEY = prevOpenrouter;
+      if (prevOllama === undefined) delete process.env.OLLAMA_BASE_URL;
+      else process.env.OLLAMA_BASE_URL = prevOllama;
+      if (prevTavily === undefined) delete process.env.TAVILY_API_KEY;
+      else process.env.TAVILY_API_KEY = prevTavily;
+    }
+
+    // POST /api/database/maintenance (integrity_check) allowed for infra
+    const dbMaintRes = await dbMaintenanceRoute.POST(
+      makeReq("http://localhost/api/database/maintenance", "POST", "infra", {
+        action: "integrity_check",
+      }),
+    );
+    assert.equal(dbMaintRes.status, 200);
+    await expectAudit("database.maintenance_integrity_check", "infra");
+
+    // POST /api/database/prune allowed for admin
+    const dbPruneRes = await dbPruneRoute.POST(
+      makeReq("http://localhost/api/database/prune", "POST", "admin", {
+        target: "runtime_telemetry",
+        olderThanDays: 30,
+        dryRun: false,
+      }),
+    );
+    assert.equal(dbPruneRes.status, 200);
+    await expectAudit("database.pruned", "admin");
 
     // POST /api/schedules/tick allowed for infra when CRON_SECRET is unset
     const tickRes = await scheduleTickRoute.POST(
@@ -880,7 +1069,7 @@ async function main() {
     assert.equal(delThread.status, 200);
     await expectAudit("thread.deleted", "admin");
 
-    // Cancel spawned demo runs so background worker stops promptly
+    // Cancel spawned live runs so background worker stops promptly
     await runCancelRoute.POST(
       makeReq(`http://localhost/api/runs/${runBody.runId}/cancel`, "POST", "admin"),
       { params: Promise.resolve({ id: runBody.runId }) },

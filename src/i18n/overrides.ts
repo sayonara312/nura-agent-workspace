@@ -207,6 +207,103 @@ export function getMissingPlaceholders(key: string, value: string): string[] {
 }
 
 /**
+ * Finds any unexpected `{placeholder}` tokens invented in a template override
+ * that are not declared in `TEMPLATE_METADATA`.
+ */
+export function getExtraPlaceholders(key: string, value: string): string[] {
+  const meta = TEMPLATE_METADATA[key];
+  if (!meta) return [];
+  const allowed = new Set(meta.placeholders);
+  const extras = new Set<string>();
+  const re = /\{([a-zA-Z0-9_]+)\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(value)) !== null) {
+    if (!allowed.has(match[1])) {
+      extras.add(match[1]);
+    }
+  }
+  return Array.from(extras);
+}
+
+export type OverrideEntryValidationResult =
+  | { ok: true; value: string | string[] }
+  | { ok: false; reason: string };
+
+/**
+ * Single source of truth for validating a translation override entry.
+ * Shared between `src/i18n/store.ts` and `src/i18n/translate.ts`.
+ */
+export function validateOverrideEntryValue(
+  entry: CatalogEntry,
+  rawValue: unknown,
+): OverrideEntryValidationResult {
+  const schemaCheck = overrideValueSchema.safeParse(rawValue);
+  if (!schemaCheck.success) {
+    return {
+      ok: false,
+      reason:
+        schemaCheck.error.issues[0]?.message ??
+        "Value exceeds allowed bounds or invalid type.",
+    };
+  }
+
+  const value = schemaCheck.data;
+
+  if (entry.kind === "array") {
+    if (!Array.isArray(value)) {
+      return {
+        ok: false,
+        reason: `Key "${entry.key}" expects a list of strings.`,
+      };
+    }
+    const cleaned = value.map((item) => item.trim()).filter(Boolean);
+    if (cleaned.length === 0) {
+      return {
+        ok: false,
+        reason: `Key "${entry.key}" must contain at least one item.`,
+      };
+    }
+    const expectedLen =
+      entry.defaults.en.length || entry.defaults.vi.length || 0;
+    if (expectedLen > 0 && cleaned.length !== expectedLen) {
+      return {
+        ok: false,
+        reason: `Expected ${expectedLen} item(s) for "${entry.key}", got ${cleaned.length}.`,
+      };
+    }
+    return { ok: true, value: cleaned };
+  }
+
+  if (typeof value !== "string") {
+    return { ok: false, reason: `Key "${entry.key}" expects a string value.` };
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return { ok: false, reason: `Key "${entry.key}" cannot be empty.` };
+  }
+
+  if (entry.kind === "template") {
+    const missing = getMissingPlaceholders(entry.key, trimmed);
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        reason: `Template "${entry.key}" is missing required placeholder(s): ${missing.map((m) => `{${m}}`).join(", ")}`,
+      };
+    }
+    const extra = getExtraPlaceholders(entry.key, trimmed);
+    if (extra.length > 0) {
+      return {
+        ok: false,
+        reason: `Template "${entry.key}" contains unexpected placeholder(s): ${extra.map((m) => `{${m}}`).join(", ")}`,
+      };
+    }
+  }
+
+  return { ok: true, value: trimmed };
+}
+
+/**
  * Extracts a flat, deterministic catalog of all keys from `MESSAGES`.
  * Handles strings, string arrays, and parameterized template functions.
  */
@@ -373,7 +470,8 @@ export function mergeMessagesWithOverrides(
       if (
         typeof overrideValue === "string" &&
         overrideValue.trim().length > 0 &&
-        getMissingPlaceholders(fullKey, overrideValue).length === 0
+        getMissingPlaceholders(fullKey, overrideValue).length === 0 &&
+        getExtraPlaceholders(fullKey, overrideValue).length === 0
       ) {
         targetNs[field] = templateMeta.build(overrideValue);
       }

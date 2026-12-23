@@ -5,11 +5,13 @@ import {
   getCredentialDefinition,
   type ExternalCredentialId,
 } from "./credentials";
+import { getProviderDefinition } from "./registry";
 import {
   resolveSecretStoreMode,
   upsertVaultSecrets,
   type SecretStoreMode,
 } from "./secret-vault";
+import { validateProviderBaseUrl } from "./ssrf-guard";
 
 const CONTROL_CHAR_RE = /[\r\n\0]/;
 
@@ -28,21 +30,21 @@ export function getAllowedProviderEnvVars(): Set<string> {
   return getAllAllowedEnvVars();
 }
 
-function validateEnvValue(value: string, isBaseUrl: boolean): string {
+function validateEnvValue(
+  value: string,
+  isBaseUrl: boolean,
+  allowLocal: boolean,
+): string {
   const trimmed = value.trim();
   if (CONTROL_CHAR_RE.test(trimmed)) {
     throw new Error("Value contains invalid control characters.");
   }
   if (isBaseUrl && trimmed.length > 0) {
-    let parsed: URL;
-    try {
-      parsed = new URL(trimmed);
-    } catch {
-      throw new Error("Base URL must be a valid http:// or https:// URL.");
+    const checked = validateProviderBaseUrl(trimmed, { allowLocal });
+    if (!checked.ok) {
+      throw new Error(checked.error);
     }
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new Error("Base URL must use http:// or https:// scheme.");
-    }
+    return checked.normalized;
   }
   return trimmed;
 }
@@ -79,6 +81,10 @@ export function upsertProviderEnvVars(
   const updatedFields: string[] = [];
   const clearedFields: string[] = [];
 
+  const providerDef =
+    def.category === "llm" ? getProviderDefinition(def.id) : null;
+  const allowLocal = Boolean(providerDef?.allowLocal || providerDef?.local);
+
   if (updates.apiKey !== undefined && !def.requiresBaseUrlOnly) {
     if (!allowed.has(def.envVar)) {
       throw new Error(`Disallowed env var: ${def.envVar}`);
@@ -87,7 +93,7 @@ export function upsertProviderEnvVars(
       patch.set(def.envVar, null);
       clearedFields.push("apiKey");
     } else {
-      patch.set(def.envVar, validateEnvValue(updates.apiKey, false));
+      patch.set(def.envVar, validateEnvValue(updates.apiKey, false, allowLocal));
       updatedFields.push("apiKey");
     }
   }
@@ -100,7 +106,7 @@ export function upsertProviderEnvVars(
       patch.set(def.baseUrlEnvVar, null);
       clearedFields.push("baseUrl");
     } else {
-      patch.set(def.baseUrlEnvVar, validateEnvValue(updates.baseUrl, true));
+      patch.set(def.baseUrlEnvVar, validateEnvValue(updates.baseUrl, true, allowLocal));
       updatedFields.push("baseUrl");
     }
   }

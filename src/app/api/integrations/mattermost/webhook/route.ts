@@ -3,10 +3,19 @@ import { appendAuditLog } from "@/db/governance-repository";
 import { createResearchRun } from "@/db/repository";
 import { matchesAnyToken } from "@/mastra/auth/api-guard";
 import {
-  resolveAllowedMcpServers,
-  resolveRoleFromMattermost,
-} from "@/mastra/auth/scopes";
+  DEFAULT_MAX_QUERY_CHARS,
+  MattermostRateLimiter,
+  PostDeduplicator,
+  resolveMattermostDispatchContext,
+} from "@/mastra/integrations/mattermost-shared";
+import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { enqueueResearchJob } from "@/worker/queue";
+
+const webhookDeduplicator = new PostDeduplicator();
+const webhookRateLimiter = new MattermostRateLimiter({
+  maxRequests: 20,
+  windowMs: 60_000,
+});
 
 /**
  * Mattermost Slash Command / Outgoing Webhook bridge.
@@ -46,6 +55,7 @@ export async function POST(request: NextRequest) {
   let userName = "mattermost-user";
   let channelName = "";
   let teamDomain = "";
+  let postId = "";
 
   if (contentType.includes("application/json")) {
     const body = (await request.json().catch(() => ({}))) as Record<
@@ -53,17 +63,19 @@ export async function POST(request: NextRequest) {
       unknown
     >;
     token = String(body.token ?? "").trim();
-    text = String(body.text ?? "").slice(0, 1000);
+    text = String(body.text ?? "").slice(0, DEFAULT_MAX_QUERY_CHARS);
     userName = String(body.user_name ?? userName).slice(0, 80);
     channelName = String(body.channel_name ?? "").slice(0, 80);
     teamDomain = String(body.team_domain ?? "").slice(0, 80);
+    postId = String(body.post_id ?? "").trim().slice(0, 80);
   } else {
     const form = await request.formData();
     token = String(form.get("token") ?? "").trim();
-    text = String(form.get("text") ?? "").slice(0, 1000);
+    text = String(form.get("text") ?? "").slice(0, DEFAULT_MAX_QUERY_CHARS);
     userName = String(form.get("user_name") ?? userName).slice(0, 80);
     channelName = String(form.get("channel_name") ?? "").slice(0, 80);
     teamDomain = String(form.get("team_domain") ?? "").slice(0, 80);
+    postId = String(form.get("post_id") ?? "").trim().slice(0, 80);
   }
 
   if (!matchesAnyToken(token, allowedTokens)) {
@@ -77,51 +89,83 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid Mattermost token" }, { status: 401 });
   }
 
-  const cleanedQuery = text.replace(/^@nura\s*/i, "").trim();
-  if (cleanedQuery.length < 3) {
+  // Idempotent deduplication when Mattermost supplies a post_id
+  if (postId && !webhookDeduplicator.tryAcquire(postId)) {
+    return NextResponse.json({
+      response_type: "ephemeral",
+      duplicate: true,
+      text: "Yêu cầu này đã được ghi nhận trước đó.",
+    });
+  }
+
+  // Rate limit per team/user
+  const rateLimit = webhookRateLimiter.check(`${teamDomain}:${userName}`);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        response_type: "ephemeral",
+        code: "RATE_LIMITED",
+        text: "Bạn gửi yêu cầu quá nhanh. Vui lòng thử lại sau ít giây.",
+      },
+      { status: 429 },
+    );
+  }
+
+  const dispatch = resolveMattermostDispatchContext({
+    text,
+    teamDomain,
+    channelName,
+    userName,
+  });
+
+  if (dispatch.cleanedQuery.length < 3) {
     return NextResponse.json({
       response_type: "ephemeral",
       text: "Cú pháp: `/research <chủ đề cần nghiên cứu>` (tối thiểu 3 ký tự).",
     });
   }
 
-  const mode =
-    (Boolean(process.env.OPENAI_API_KEY) ||
-      Boolean(process.env.ANTHROPIC_API_KEY) ||
-      Boolean(process.env.GOOGLE_API_KEY)) &&
-    Boolean(process.env.TAVILY_API_KEY)
-      ? "live"
-      : "demo";
-
-  const role = resolveRoleFromMattermost(teamDomain);
-  const allowedMcpServers = resolveAllowedMcpServers(role);
-
-  const sourceTag = [teamDomain, channelName].filter(Boolean).join("/");
-  const enrichedQuery = sourceTag
-    ? `[Mattermost:${sourceTag} · @${userName} · role:${role}] ${cleanedQuery}`
-    : cleanedQuery;
+  const readiness = checkLiveResearchReadiness();
+  if (!readiness.ready) {
+    return NextResponse.json(
+      {
+        response_type: "ephemeral",
+        code: "LIVE_KEYS_MISSING",
+        missing: readiness.missing,
+        text: readiness.message,
+      },
+      { status: 503 },
+    );
+  }
+  const mode = "live" as const;
 
   const runId = await createResearchRun({
-    query: enrichedQuery,
+    query: dispatch.enrichedQuery,
     mode,
     maxSubAgents: 3,
   });
 
   await appendAuditLog({
-    actorRole: role,
+    actorRole: dispatch.role,
     action: "webhook.mattermost_accepted",
     targetType: "research_run",
     targetId: runId,
-    detail: { teamDomain, channelName, mode },
+    detail: {
+      teamDomain,
+      channelName,
+      mode,
+      redactedCount: dispatch.redactedCount,
+      injectionHitCount: dispatch.injectionHits.length,
+    },
   });
 
   await enqueueResearchJob({
     runId,
-    query: enrichedQuery,
+    query: dispatch.enrichedQuery,
     maxSubAgents: 3,
     mode,
-    role,
-    allowedMcpServers,
+    role: dispatch.role,
+    allowedMcpServers: dispatch.allowedMcpServers,
   });
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
@@ -131,6 +175,6 @@ export async function POST(request: NextRequest) {
 
   return NextResponse.json({
     response_type: "in_channel",
-    text: `Đã nhận yêu cầu nghiên cứu từ @${userName} (**${mode.toUpperCase()}** · scope: \`${role}\`): *${cleanedQuery}*${linkLine}`,
+    text: `Đã nhận yêu cầu nghiên cứu từ @${userName} (**${mode.toUpperCase()}** · scope: \`${dispatch.role}\`): *${dispatch.sanitizedQuery}*${linkLine}`,
   });
 }

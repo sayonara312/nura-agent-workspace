@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
  * 1) research_runs: The master state record for one Deep Research execution.
@@ -264,6 +264,23 @@ export const providerProbeSnapshots = sqliteTable("provider_probe_snapshots", {
   updatedAt: text("updated_at").notNull(),
 });
 
+/**
+ * 16) channel_inbound_events: Durable idempotent dedup store for multi-platform
+ * channel connectors keyed by (connection_id, external_event_id) with TTL expiry.
+ */
+export const channelInboundEvents = sqliteTable(
+  "channel_inbound_events",
+  {
+    connectionId: text("connection_id").notNull(),
+    externalEventId: text("external_event_id").notNull(),
+    expiresAtMs: integer("expires_at_ms").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.connectionId, table.externalEventId] }),
+  ],
+);
+
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;
@@ -279,3 +296,4 @@ export type UsageLedgerRow = typeof usageLedger.$inferSelect;
 export type RuntimeTelemetryRow = typeof runtimeTelemetry.$inferSelect;
 export type ProviderCircuitBreakerRow = typeof providerCircuitBreakers.$inferSelect;
 export type ProviderProbeSnapshotRow = typeof providerProbeSnapshots.$inferSelect;
+export type ChannelInboundEventRow = typeof channelInboundEvents.$inferSelect;

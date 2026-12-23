@@ -8,6 +8,10 @@
     "start": "next start",
     "lint": "eslint",
     "eval": "tsx src/mastra/evals/run-eval.ts",
+    "worker:mattermost": "tsx src/worker/mattermost-ws-worker.ts",
+    "worker:channels": "tsx src/worker/channel-worker.ts",
+    "test:mattermost": "tsx src/worker/mattermost-ws-worker.test.ts",
+    "test:channels": "tsx src/mastra/channels/channels-contract.test.ts",
     "test:models": "tsx src/mastra/models/routing.test.ts",
     "test:invariants": "tsx src/mastra/evals/invariant-fuzz.test.ts",
     "test:l4": "tsx src/mastra/governance/l4-persistence.test.ts",
@@ -19,7 +23,11 @@
     "test:layout": "tsx src/layout/layout-contract.test.ts",
     "test:control-plane": "tsx src/mastra/models/control-plane.test.ts",
     "test:policy": "tsx src/mastra/governance/policy-control-plane.test.ts",
-    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy"
+    "test:no-fake": "tsx src/mastra/governance/no-fake-data-contract.test.ts",
+    "test:mcp": "tsx src/mastra/mcp/mcp-control-plane.test.ts",
+    "test:agent-mcp": "tsx src/mastra/auth/agent-mcp-contract.test.ts",
+    "test:db": "tsx src/db/admin-repository.test.ts",
+    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy && npm run test:no-fake && npm run test:mcp && npm run test:agent-mcp && npm run test:db"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.142",

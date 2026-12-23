@@ -4,9 +4,271 @@ import { MCPClient } from "@mastra/mcp";
 import type { ToolsInput } from "@mastra/core/agent";
 import { z } from "zod";
 import { sanitizeUntrustedContent } from "../security/prompt-guard";
+import type { McpPlatform } from "./catalog";
 
 export const MAX_MCP_TOOL_OUTPUT_CHARS = 12_000;
 const MAX_MCP_SANITIZE_DEPTH = 6;
+
+export const REDACTED_SECRET_PLACEHOLDER = "__REDACTED__";
+
+export const MCP_PLATFORMS = [
+  "mattermost",
+  "gitlab",
+  "github",
+  "notion",
+  "slack",
+  "linear",
+  "jira",
+  "postgres",
+  "custom",
+] as const satisfies readonly McpPlatform[];
+
+export type McpToolRisk = "read" | "write" | "delete";
+
+export interface McpToolPolicy {
+  enabled?: boolean;
+  requireApproval?: boolean;
+}
+
+export type McpHealthStatus = "healthy" | "degraded" | "unhealthy" | "unknown";
+
+export interface McpServerHealth {
+  status: McpHealthStatus;
+  lastLatencyMs: number | null;
+  avgLatencyMs: number | null;
+  totalCalls: number;
+  errorCalls: number;
+  errorRate: number;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
+export interface McpDiscoveredTool {
+  namespacedName: string;
+  serverId: string;
+  toolName: string;
+  description: string;
+  risk: McpToolRisk;
+  enabled: boolean;
+  requireApproval: boolean;
+}
+
+interface HealthAccumulator {
+  totalCalls: number;
+  errorCalls: number;
+  latencySumMs: number;
+  lastLatencyMs: number | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  lastProbeOk: boolean | null;
+}
+
+const healthMetrics = new Map<string, HealthAccumulator>();
+
+function getOrCreateHealth(serverId: string): HealthAccumulator {
+  let acc = healthMetrics.get(serverId);
+  if (!acc) {
+    acc = {
+      totalCalls: 0,
+      errorCalls: 0,
+      latencySumMs: 0,
+      lastLatencyMs: null,
+      lastCheckedAt: null,
+      lastError: null,
+      lastProbeOk: null,
+    };
+    healthMetrics.set(serverId, acc);
+  }
+  return acc;
+}
+
+export function getMcpServerHealth(serverId: string): McpServerHealth {
+  const acc = healthMetrics.get(serverId);
+  if (!acc || (acc.totalCalls === 0 && acc.lastProbeOk === null)) {
+    return {
+      status: "unknown",
+      lastLatencyMs: null,
+      avgLatencyMs: null,
+      totalCalls: 0,
+      errorCalls: 0,
+      errorRate: 0,
+      lastCheckedAt: null,
+      lastError: null,
+    };
+  }
+
+  const errorRate = acc.totalCalls > 0 ? acc.errorCalls / acc.totalCalls : 0;
+  let status: McpHealthStatus = "healthy";
+  if (acc.lastProbeOk === false || (acc.totalCalls > 0 && errorRate >= 0.5)) {
+    status = "unhealthy";
+  } else if (
+    errorRate >= 0.1 ||
+    (acc.lastLatencyMs !== null && acc.lastLatencyMs > 5_000)
+  ) {
+    status = "degraded";
+  }
+
+  return {
+    status,
+    lastLatencyMs: acc.lastLatencyMs,
+    avgLatencyMs:
+      acc.totalCalls > 0 ? Math.round(acc.latencySumMs / acc.totalCalls) : null,
+    totalCalls: acc.totalCalls,
+    errorCalls: acc.errorCalls,
+    errorRate: Number(errorRate.toFixed(4)),
+    lastCheckedAt: acc.lastCheckedAt,
+    lastError: acc.lastError,
+  };
+}
+
+function recordServerProbe(
+  serverId: string,
+  ok: boolean,
+  latencyMs: number,
+  error?: string | null,
+): void {
+  const acc = getOrCreateHealth(serverId);
+  acc.lastProbeOk = ok;
+  acc.lastLatencyMs = Math.max(0, Math.round(latencyMs));
+  acc.lastCheckedAt = new Date().toISOString();
+  acc.lastError = ok
+    ? null
+    : error
+      ? sanitizeUntrustedContent(error).sanitized.slice(0, 300)
+      : "Probe failed";
+}
+
+function recordServerCall(
+  serverId: string,
+  isError: boolean,
+  latencyMs: number,
+  error?: string | null,
+): void {
+  const acc = getOrCreateHealth(serverId);
+  const rounded = Math.max(0, Math.round(latencyMs));
+  acc.totalCalls += 1;
+  acc.latencySumMs += rounded;
+  acc.lastLatencyMs = rounded;
+  acc.lastCheckedAt = new Date().toISOString();
+  if (isError) {
+    acc.errorCalls += 1;
+    acc.lastError = error
+      ? sanitizeUntrustedContent(error).sanitized.slice(0, 300)
+      : "Tool returned error";
+  } else {
+    acc.lastProbeOk = true;
+    acc.lastError = null;
+  }
+}
+
+export function resetMcpHealthMetrics(): void {
+  healthMetrics.clear();
+}
+
+const DELETE_RISK_RE =
+  /\b(delete|remove|drop|destroy|purge|truncate|revoke|wipe|erase|terminate|kill|rm|del)\b|_(delete|remove|drop|destroy|purge|truncate|revoke)\b/i;
+
+const WRITE_RISK_RE =
+  /\b(create|update|edit|write|post|send|put|patch|approve|reject|close|reopen|assign|unassign|comment|reply|insert|upsert|modify|set|toggle|trigger|execute|run|deploy|push|commit|upload|add|move|rename|label|tag|invite|archive|unarchive|publish)\b|_(create|update|edit|write|post|send|put|patch|approve|close|assign|comment|insert|upsert|set|trigger|execute|run|add|move|rename)\b/i;
+
+const MERGE_VERB_RE = /\bmerge\b(?!\s+requests?\b)/i;
+
+/**
+ * Classifies an MCP tool into `read` | `write` | `delete` risk tier using
+ * tool name and description heuristics.
+ */
+export function classifyToolRisk(
+  toolName: string,
+  description?: string,
+): McpToolRisk {
+  const haystack = `${toolName.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]/g, " ")} ${description ?? ""}`;
+  if (DELETE_RISK_RE.test(haystack) || DELETE_RISK_RE.test(toolName)) {
+    return "delete";
+  }
+  if (
+    WRITE_RISK_RE.test(haystack) ||
+    WRITE_RISK_RE.test(toolName) ||
+    MERGE_VERB_RE.test(haystack)
+  ) {
+    return "write";
+  }
+  return "read";
+}
+
+const BLOCKED_METADATA_HOSTS = new Set([
+  "169.254.169.254",
+  "metadata.google.internal",
+  "metadata.goog",
+  "metadata",
+  "100.100.100.200",
+  "0.0.0.0",
+]);
+
+function isIpv4LinkLocal(host: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  if (a === 169 && b === 254) return true;
+  if (a === 0) return true;
+  return false;
+}
+
+function isIpv6Blocked(host: string): boolean {
+  const clean = host.replace(/^\[|\]$/g, "").toLowerCase();
+  if (clean === "::" || clean === "0:0:0:0:0:0:0:0") return true;
+  if (clean.startsWith("fe80:")) return true;
+  if (clean.includes("169.254.169.254")) return true;
+  return false;
+}
+
+/**
+ * Validates HTTP MCP endpoint URLs against SSRF / unsafe schemes.
+ * Blocks non-http(s) protocols (`file:`, `ftp:`, `data:`, `javascript:`, `gopher:`)
+ * and cloud metadata / link-local endpoints (`169.254.169.254`, `metadata.google.internal`, `fe80::*`).
+ * Allows pure `${ENV_VAR}` placeholders before runtime interpolation.
+ */
+export function validateMcpHttpUrl(rawUrl: string): URL | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new Error("MCP HTTP URL is required");
+  }
+  // Defer full URL validation if the entire host/URL is an env placeholder.
+  if (/^\$\{[A-Z0-9_]+\}$/i.test(trimmed)) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid MCP HTTP URL: ${trimmed.slice(0, 120)}`);
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `Unsupported MCP URL scheme "${parsed.protocol}". Only http: and https: are allowed.`,
+    );
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!host) {
+    throw new Error("MCP HTTP URL must include a hostname");
+  }
+
+  if (
+    BLOCKED_METADATA_HOSTS.has(host) ||
+    host.endsWith(".metadata.google.internal") ||
+    isIpv4LinkLocal(host) ||
+    isIpv6Blocked(host)
+  ) {
+    throw new Error(
+      `Blocked MCP HTTP URL host "${host}" (SSRF metadata/link-local guard).`,
+    );
+  }
+
+  return parsed;
+}
 
 function sanitizeMcpValue(value: unknown, maxChars: number, depth = 0): unknown {
   if (depth > MAX_MCP_SANITIZE_DEPTH) {
@@ -27,6 +289,28 @@ function sanitizeMcpValue(value: unknown, maxChars: number, depth = 0): unknown 
     return out;
   }
   return value;
+}
+
+function detectJsonRpcError(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  if (rec.isError === true) {
+    if (Array.isArray(rec.content)) {
+      const firstText = rec.content.find(
+        (c): c is { text: string } =>
+          Boolean(c) &&
+          typeof c === "object" &&
+          typeof (c as { text?: unknown }).text === "string",
+      );
+      if (firstText) return firstText.text;
+    }
+    return typeof rec.message === "string" ? rec.message : "MCP tool returned isError=true";
+  }
+  if (rec.error && typeof rec.error === "object") {
+    const errObj = rec.error as Record<string, unknown>;
+    return typeof errObj.message === "string" ? errObj.message : "MCP JSON-RPC error";
+  }
+  return null;
 }
 
 /**
@@ -77,34 +361,62 @@ export function wrapMcpToolsWithGuardrails(
   return wrapped as ToolsInput;
 }
 
+export const mcpToolPolicySchema = z.object({
+  enabled: z.boolean().optional(),
+  requireApproval: z.boolean().optional(),
+});
+
+const serverIdSchema = z
+  .string()
+  .min(1, "Server ID is required")
+  .max(64, "Server ID must be at most 64 characters")
+  .regex(/^[a-z0-9_]+$/i, "Server ID must be alphanumeric/underscore");
+
 const baseServerSchema = z.object({
-  label: z.string(),
-  platform: z.enum(["mattermost", "gitlab", "github", "notion", "custom"]),
+  label: z.string().min(1).max(120),
+  platform: z.enum(MCP_PLATFORMS),
   enabled: z.boolean().default(false),
-  description: z.string().optional(),
+  description: z.string().max(400).optional(),
+  toolPolicies: z.record(z.string().min(1).max(128), mcpToolPolicySchema).optional(),
 });
 
-const httpServerSchema = baseServerSchema.extend({
+export const httpServerSchema = baseServerSchema.extend({
   transport: z.literal("http"),
-  url: z.string().url(),
-  headers: z.record(z.string(), z.string()).optional(),
+  url: z
+    .string()
+    .min(1)
+    .max(2048)
+    .refine(
+      (val) => {
+        try {
+          validateMcpHttpUrl(val);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      { message: "Invalid or blocked MCP HTTP URL" },
+    ),
+  headers: z.record(z.string().min(1).max(128), z.string().max(2048)).optional(),
 });
 
-const stdioServerSchema = baseServerSchema.extend({
+export const stdioServerSchema = baseServerSchema.extend({
   transport: z.literal("stdio"),
-  command: z.string(),
-  args: z.array(z.string()).default([]),
-  env: z.record(z.string(), z.string()).optional(),
+  command: z.string().min(1).max(256),
+  args: z.array(z.string().max(512)).max(64).default([]),
+  env: z.record(z.string().min(1).max(128), z.string().max(2048)).optional(),
 });
 
-const mcpConfigSchema = z.object({
-  servers: z.record(
-    z.string().regex(/^[a-z0-9_]+$/i, "Server ID must be alphanumeric/underscore"),
-    z.discriminatedUnion("transport", [httpServerSchema, stdioServerSchema]),
-  ),
+export const mcpServerEntrySchema = z.discriminatedUnion("transport", [
+  httpServerSchema,
+  stdioServerSchema,
+]);
+
+export const mcpConfigSchema = z.object({
+  servers: z.record(serverIdSchema, mcpServerEntrySchema),
 });
 
-export type McpServerEntry = z.infer<typeof httpServerSchema> | z.infer<typeof stdioServerSchema>;
+export type McpServerEntry = z.infer<typeof mcpServerEntrySchema>;
 
 export interface McpServerSummary {
   id: string;
@@ -114,9 +426,18 @@ export interface McpServerSummary {
   enabled: boolean;
   description?: string;
   missingEnvVars: string[];
+  toolPolicies: Record<string, McpToolPolicy>;
+  health: McpServerHealth;
+  /** Redacted connection target for edit forms (never leaks raw secrets). */
+  url?: string;
+  command?: string;
+  args?: string[];
+  headerKeys?: string[];
+  envKeys?: string[];
 }
 
 const ENV_PLACEHOLDER = /\$\{([A-Z0-9_]+)\}/gi;
+const SAFE_PLACEHOLDER_VALUE_RE = /^(?:(?:Bearer|Basic|Token)\s+)?\$\{[A-Z0-9_]+\}$/i;
 
 function interpolateEnv(value: string, missing: Set<string>): string {
   return value.replace(ENV_PLACEHOLDER, (_, varName: string) => {
@@ -144,42 +465,29 @@ function collectMissingEnvVars(entry: McpServerEntry): string[] {
   return Array.from(missing);
 }
 
-/**
- * Reads MCP registry config from `MCP_CONFIG_PATH` (defaults to `./mcp.servers.json`).
- * Falls back to `mcp.servers.example.json` in read-only inspection mode if absent.
- */
-export function loadMcpRegistryConfig(): {
-  sourcePath: string | null;
-  servers: Record<string, McpServerEntry>;
-} {
+function resolveMcpConfigWritePath(): string {
   const explicitPath = process.env.MCP_CONFIG_PATH;
-  const localPath = path.resolve(/*turbopackIgnore: true*/ process.cwd(), explicitPath ?? "mcp.servers.json");
-  const examplePath = path.resolve(/*turbopackIgnore: true*/ process.cwd(), "mcp.servers.example.json");
-
-  const chosen = fs.existsSync(localPath)
-    ? localPath
-    : fs.existsSync(examplePath)
-      ? examplePath
-      : null;
-
-  if (!chosen) {
-    return { sourcePath: null, servers: {} };
-  }
-
-  const raw = JSON.parse(fs.readFileSync(chosen, "utf8")) as unknown;
-  const parsed = mcpConfigSchema.parse(raw);
-  return { sourcePath: path.basename(chosen), servers: parsed.servers };
+  return path.resolve(
+    /*turbopackIgnore: true*/ process.cwd(),
+    explicitPath ?? "mcp.servers.json",
+  );
 }
 
-/**
- * Safe summary for UI/API inspection — never leaks tokens, headers, or secret URLs.
- */
-export function listMcpServerSummaries(): {
-  sourcePath: string | null;
-  servers: McpServerSummary[];
-} {
-  const { sourcePath, servers } = loadMcpRegistryConfig();
-  const summaries: McpServerSummary[] = Object.entries(servers).map(([id, entry]) => ({
+function writeMcpRegistryFile(servers: Record<string, McpServerEntry>): void {
+  const writePath = resolveMcpConfigWritePath();
+  const dir = path.dirname(writePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  fs.writeFileSync(
+    writePath,
+    JSON.stringify({ servers }, null, 2) + "\n",
+    "utf8",
+  );
+}
+
+function toServerSummary(id: string, entry: McpServerEntry): McpServerSummary {
+  const base: McpServerSummary = {
     id,
     label: entry.label,
     platform: entry.platform,
@@ -187,58 +495,496 @@ export function listMcpServerSummaries(): {
     enabled: entry.enabled,
     description: entry.description,
     missingEnvVars: collectMissingEnvVars(entry),
-  }));
+    toolPolicies: entry.toolPolicies ?? {},
+    health: getMcpServerHealth(id),
+  };
+
+  if (entry.transport === "http") {
+    return {
+      ...base,
+      url: entry.url,
+      headerKeys: Object.keys(entry.headers ?? {}),
+    };
+  }
+
+  return {
+    ...base,
+    command: entry.command,
+    args: entry.args,
+    envKeys: Object.keys(entry.env ?? {}),
+  };
+}
+
+/**
+ * Reads MCP registry config from `MCP_CONFIG_PATH` (defaults to `./mcp.servers.json`).
+ * Returns an empty registry when no local config file exists — never falls back
+ * to template files so blueprint servers never appear as real connections.
+ */
+export function loadMcpRegistryConfig(): {
+  sourcePath: string | null;
+  servers: Record<string, McpServerEntry>;
+} {
+  const localPath = resolveMcpConfigWritePath();
+
+  if (!fs.existsSync(localPath)) {
+    return { sourcePath: null, servers: {} };
+  }
+
+  const raw = JSON.parse(fs.readFileSync(localPath, "utf8")) as unknown;
+  const parsed = mcpConfigSchema.parse(raw);
+  return { sourcePath: path.basename(localPath), servers: parsed.servers };
+}
+
+/**
+ * Safe summary for UI/API inspection — never leaks tokens, headers, or secret env values.
+ */
+export function listMcpServerSummaries(): {
+  sourcePath: string | null;
+  servers: McpServerSummary[];
+} {
+  const { sourcePath, servers } = loadMcpRegistryConfig();
+  const summaries: McpServerSummary[] = Object.entries(servers).map(([id, entry]) =>
+    toServerSummary(id, entry),
+  );
 
   return { sourcePath, servers: summaries };
 }
 
 /**
- * Persists an `enabled` toggle to the local `mcp.servers.json` file.
- * If only `mcp.servers.example.json` exists, it clones the template into
- * the gitignored `mcp.servers.json` first so the committed example stays clean.
+ * Creates a new MCP server entry in the local registry file.
+ */
+export function createMcpServer(
+  serverId: string,
+  entry: McpServerEntry,
+): McpServerSummary {
+  const validId = serverIdSchema.parse(serverId);
+  const validEntry = mcpServerEntrySchema.parse(entry);
+  if (validEntry.transport === "http") {
+    validateMcpHttpUrl(validEntry.url);
+  }
+
+  const { servers } = loadMcpRegistryConfig();
+  if (servers[validId]) {
+    throw new Error(`MCP server "${validId}" already exists`);
+  }
+
+  const nextServers: Record<string, McpServerEntry> = {
+    ...servers,
+    [validId]: validEntry,
+  };
+  writeMcpRegistryFile(nextServers);
+  return toServerSummary(validId, validEntry);
+}
+
+export interface UpdateMcpServerPatch {
+  label?: string;
+  platform?: McpServerEntry["platform"];
+  enabled?: boolean;
+  description?: string;
+  transport?: "http" | "stdio";
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  toolPolicies?: Record<string, McpToolPolicy>;
+}
+
+/**
+ * Updates an existing MCP server entry. Preserves existing secrets when callers
+ * pass `REDACTED_SECRET_PLACEHOLDER` (`__REDACTED__`) in `headers` or `env`.
+ */
+export function updateMcpServer(
+  serverId: string,
+  patch: UpdateMcpServerPatch,
+): McpServerSummary {
+  const { servers } = loadMcpRegistryConfig();
+  const current = servers[serverId];
+  if (!current) {
+    throw new Error(`MCP server "${serverId}" not found`);
+  }
+
+  const targetTransport = patch.transport ?? current.transport;
+  let merged: McpServerEntry;
+
+  if (targetTransport === "http") {
+    const prevHeaders = current.transport === "http" ? (current.headers ?? {}) : {};
+    const nextHeaders: Record<string, string> = patch.headers
+      ? {}
+      : { ...prevHeaders };
+    if (patch.headers) {
+      for (const [k, v] of Object.entries(patch.headers)) {
+        if (v === REDACTED_SECRET_PLACEHOLDER) {
+          if (k in prevHeaders) nextHeaders[k] = prevHeaders[k];
+        } else {
+          nextHeaders[k] = v;
+        }
+      }
+    }
+
+    const nextUrl =
+      patch.url ?? (current.transport === "http" ? current.url : "");
+    validateMcpHttpUrl(nextUrl);
+
+    merged = httpServerSchema.parse({
+      label: patch.label ?? current.label,
+      platform: patch.platform ?? current.platform,
+      enabled: patch.enabled ?? current.enabled,
+      description: patch.description ?? current.description,
+      toolPolicies: patch.toolPolicies ?? current.toolPolicies,
+      transport: "http",
+      url: nextUrl,
+      headers: Object.keys(nextHeaders).length > 0 ? nextHeaders : undefined,
+    });
+  } else {
+    const prevEnv = current.transport === "stdio" ? (current.env ?? {}) : {};
+    const nextEnv: Record<string, string> = patch.env ? {} : { ...prevEnv };
+    if (patch.env) {
+      for (const [k, v] of Object.entries(patch.env)) {
+        if (v === REDACTED_SECRET_PLACEHOLDER) {
+          if (k in prevEnv) nextEnv[k] = prevEnv[k];
+        } else {
+          nextEnv[k] = v;
+        }
+      }
+    }
+
+    merged = stdioServerSchema.parse({
+      label: patch.label ?? current.label,
+      platform: patch.platform ?? current.platform,
+      enabled: patch.enabled ?? current.enabled,
+      description: patch.description ?? current.description,
+      toolPolicies: patch.toolPolicies ?? current.toolPolicies,
+      transport: "stdio",
+      command:
+        patch.command ?? (current.transport === "stdio" ? current.command : ""),
+      args: patch.args ?? (current.transport === "stdio" ? current.args : []),
+      env: Object.keys(nextEnv).length > 0 ? nextEnv : undefined,
+    });
+  }
+
+  const nextServers: Record<string, McpServerEntry> = {
+    ...servers,
+    [serverId]: merged,
+  };
+  writeMcpRegistryFile(nextServers);
+  return toServerSummary(serverId, merged);
+}
+
+/**
+ * Persists an `enabled` toggle to the configured `MCP_CONFIG_PATH` / `mcp.servers.json` file.
  */
 export function setMcpServerEnabled(
   serverId: string,
   enabled: boolean,
 ): McpServerSummary {
+  return updateMcpServer(serverId, { enabled });
+}
+
+/**
+ * Deletes an MCP server entry from the local registry file.
+ */
+export function deleteMcpServer(serverId: string): { id: string; deleted: true } {
   const { servers } = loadMcpRegistryConfig();
-  const target = servers[serverId];
-  if (!target) {
+  if (!servers[serverId]) {
+    throw new Error(`MCP server "${serverId}" not found`);
+  }
+  const nextServers: Record<string, McpServerEntry> = {};
+  for (const [id, entry] of Object.entries(servers)) {
+    if (id !== serverId) nextServers[id] = entry;
+  }
+  writeMcpRegistryFile(nextServers);
+  healthMetrics.delete(serverId);
+  return { id: serverId, deleted: true };
+}
+
+/**
+ * Sets a per-tool policy (`enabled`, `requireApproval`) for a server.
+ */
+export function setMcpToolPolicy(
+  serverId: string,
+  toolName: string,
+  policy: McpToolPolicy,
+): McpServerSummary {
+  const { servers } = loadMcpRegistryConfig();
+  const current = servers[serverId];
+  if (!current) {
     throw new Error(`MCP server "${serverId}" not found`);
   }
 
-  const nextServers: Record<string, McpServerEntry> = {
-    ...servers,
-    [serverId]: { ...target, enabled },
+  const cleanTool = toolName.trim();
+  if (!cleanTool) {
+    throw new Error("toolName is required");
+  }
+  const validPolicy = mcpToolPolicySchema.parse(policy);
+  const nextPolicies: Record<string, McpToolPolicy> = {
+    ...(current.toolPolicies ?? {}),
+    [cleanTool]: {
+      ...(current.toolPolicies?.[cleanTool] ?? {}),
+      ...validPolicy,
+    },
   };
 
-  const explicitPath = process.env.MCP_CONFIG_PATH;
-  const writePath = path.resolve(
-    /*turbopackIgnore: true*/ process.cwd(),
-    explicitPath ?? "mcp.servers.json",
-  );
+  return updateMcpServer(serverId, { toolPolicies: nextPolicies });
+}
 
-  fs.writeFileSync(
-    writePath,
-    JSON.stringify({ servers: nextServers }, null, 2) + "\n",
-    "utf8",
-  );
+function redactRecordValues(
+  record?: Record<string, string>,
+): Record<string, string> | undefined {
+  if (!record || Object.keys(record).length === 0) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(record)) {
+    out[k] = SAFE_PLACEHOLDER_VALUE_RE.test(v.trim())
+      ? v.trim()
+      : REDACTED_SECRET_PLACEHOLDER;
+  }
+  return out;
+}
 
+/**
+ * Exports the MCP registry configuration with literal secrets replaced by
+ * `__REDACTED__` while preserving `${ENV_VAR}` placeholder references.
+ */
+export function exportRedactedMcpConfig(): {
+  servers: Record<string, McpServerEntry>;
+} {
+  const { servers } = loadMcpRegistryConfig();
+  const out: Record<string, McpServerEntry> = {};
+
+  for (const [id, entry] of Object.entries(servers)) {
+    if (entry.transport === "http") {
+      out[id] = {
+        ...entry,
+        headers: redactRecordValues(entry.headers),
+      };
+    } else {
+      out[id] = {
+        ...entry,
+        env: redactRecordValues(entry.env),
+      };
+    }
+  }
+
+  return { servers: out };
+}
+
+/**
+ * Imports MCP server definitions into the local registry.
+ * Preserves existing secrets whenever an imported header/env value equals
+ * `REDACTED_SECRET_PLACEHOLDER` (`__REDACTED__`).
+ */
+export function importMcpConfig(
+  input: unknown,
+  options?: { merge?: boolean },
+): {
+  importedCount: number;
+  servers: McpServerSummary[];
+} {
+  const parsed = mcpConfigSchema.parse(input);
+  const { servers: existing } = loadMcpRegistryConfig();
+  const merge = options?.merge ?? true;
+
+  const nextServers: Record<string, McpServerEntry> = merge
+    ? { ...existing }
+    : {};
+
+  for (const [id, entry] of Object.entries(parsed.servers)) {
+    const prev = existing[id];
+    if (entry.transport === "http") {
+      validateMcpHttpUrl(entry.url);
+      const prevHeaders = prev?.transport === "http" ? (prev.headers ?? {}) : {};
+      let mergedHeaders: Record<string, string> | undefined;
+      if (entry.headers) {
+        mergedHeaders = {};
+        for (const [k, v] of Object.entries(entry.headers)) {
+          if (v === REDACTED_SECRET_PLACEHOLDER) {
+            if (k in prevHeaders) {
+              mergedHeaders[k] = prevHeaders[k];
+            }
+          } else {
+            mergedHeaders[k] = v;
+          }
+        }
+        if (Object.keys(mergedHeaders).length === 0) mergedHeaders = undefined;
+      }
+      nextServers[id] = { ...entry, headers: mergedHeaders };
+    } else {
+      const prevEnv = prev?.transport === "stdio" ? (prev.env ?? {}) : {};
+      let mergedEnv: Record<string, string> | undefined;
+      if (entry.env) {
+        mergedEnv = {};
+        for (const [k, v] of Object.entries(entry.env)) {
+          if (v === REDACTED_SECRET_PLACEHOLDER) {
+            if (k in prevEnv) {
+              mergedEnv[k] = prevEnv[k];
+            }
+          } else {
+            mergedEnv[k] = v;
+          }
+        }
+        if (Object.keys(mergedEnv).length === 0) mergedEnv = undefined;
+      }
+      nextServers[id] = { ...entry, env: mergedEnv };
+    }
+  }
+
+  writeMcpRegistryFile(nextServers);
   return {
-    id: serverId,
-    label: nextServers[serverId].label,
-    platform: nextServers[serverId].platform,
-    transport: nextServers[serverId].transport,
-    enabled: nextServers[serverId].enabled,
-    description: nextServers[serverId].description,
-    missingEnvVars: collectMissingEnvVars(nextServers[serverId]),
+    importedCount: Object.keys(parsed.servers).length,
+    servers: Object.entries(nextServers).map(([id, entry]) =>
+      toServerSummary(id, entry),
+    ),
   };
+}
+
+function buildClientServerConfig(
+  entry: McpServerEntry,
+):
+  | {
+      config:
+        | { url: URL; requestInit?: RequestInit }
+        | { command: string; args: string[]; env?: Record<string, string> };
+      missing: string[];
+    } {
+  const missing = new Set<string>();
+  if (entry.transport === "http") {
+    const resolvedUrl = interpolateEnv(entry.url, missing);
+    const resolvedHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(entry.headers ?? {})) {
+      resolvedHeaders[k] = interpolateEnv(v, missing);
+    }
+    if (missing.size > 0) {
+      return {
+        config: { url: new URL("http://localhost") },
+        missing: Array.from(missing),
+      };
+    }
+    const validatedUrl = validateMcpHttpUrl(resolvedUrl);
+    if (!validatedUrl) {
+      throw new Error("MCP HTTP URL could not be resolved");
+    }
+    return {
+      config: {
+        url: validatedUrl,
+        requestInit:
+          Object.keys(resolvedHeaders).length > 0
+            ? { headers: resolvedHeaders }
+            : undefined,
+      },
+      missing: [],
+    };
+  }
+
+  const resolvedEnv: Record<string, string> = {};
+  for (const [k, v] of Object.entries(entry.env ?? {})) {
+    resolvedEnv[k] = interpolateEnv(v, missing);
+  }
+  return {
+    config: {
+      command: entry.command,
+      args: entry.args,
+      env: resolvedEnv,
+    },
+    missing: Array.from(missing),
+  };
+}
+
+/**
+ * Dry-run probe for a draft MCP server configuration without writing to disk.
+ */
+export async function probeMcpServerDraft(
+  entry: McpServerEntry,
+  serverId = "draft_probe",
+): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  missingEnvVars: string[];
+  tools: Array<{ name: string; description: string; risk: McpToolRisk }>;
+  error?: string;
+}> {
+  const start = Date.now();
+  let parsed: McpServerEntry;
+  try {
+    parsed = mcpServerEntrySchema.parse(entry);
+    if (parsed.transport === "http") {
+      validateMcpHttpUrl(parsed.url);
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - start,
+      missingEnvVars: [],
+      tools: [],
+      error: err instanceof Error ? err.message : "Invalid server configuration",
+    };
+  }
+
+  const built = buildClientServerConfig(parsed);
+  if (built.missing.length > 0) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - start,
+      missingEnvVars: built.missing,
+      tools: [],
+      error: `Missing env vars: ${built.missing.join(", ")}`,
+    };
+  }
+
+  const probeId = serverIdSchema.safeParse(serverId).success
+    ? serverId
+    : "draft_probe";
+  const client = new MCPClient({
+    id: `nura-probe-${probeId}-${Date.now()}`,
+    servers: { [probeId]: built.config },
+    timeout: 10_000,
+  });
+
+  try {
+    const rawTools = (await client.listTools()) as Record<
+      string,
+      { description?: string }
+    >;
+    const prefix = `${probeId}_`;
+    const tools = Object.entries(rawTools).map(([fullName, t]) => {
+      const name = fullName.startsWith(prefix)
+        ? fullName.slice(prefix.length)
+        : fullName;
+      const description =
+        typeof t?.description === "string" ? t.description : "";
+      return {
+        name,
+        description,
+        risk: classifyToolRisk(name, description),
+      };
+    });
+    return {
+      ok: true,
+      latencyMs: Date.now() - start,
+      missingEnvVars: [],
+      tools,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Draft probe failed";
+    return {
+      ok: false,
+      latencyMs: Date.now() - start,
+      missingEnvVars: [],
+      tools: [],
+      error: sanitizeUntrustedContent(msg).sanitized.slice(0, 300),
+    };
+  } finally {
+    try {
+      await client.disconnect();
+    } catch {
+      // Ignore disconnect cleanup error after probe.
+    }
+  }
 }
 
 /**
  * Creates a Mastra MCPClient containing only enabled servers whose env vars resolve.
  * Each tool returned by `listTools()` is automatically namespaced `<serverId>_<toolName>`,
- * preventing collisions across `mattermost_local_1`, `mattermost_local_2`, `gitlab_local_1`, etc.
+ * preventing collisions across multiple instances of the same platform.
  */
 export function createActiveMcpClient(filterIds?: string[]): {
   client: MCPClient | null;
@@ -249,7 +995,8 @@ export function createActiveMcpClient(filterIds?: string[]): {
   const allowSet = filterIds ? new Set(filterIds) : null;
   const clientServers: Record<
     string,
-    { url: URL; requestInit?: RequestInit } | { command: string; args: string[]; env?: Record<string, string> }
+    | { url: URL; requestInit?: RequestInit }
+    | { command: string; args: string[]; env?: Record<string, string> }
   > = {};
   const activeIds: string[] = [];
   const skipped: Array<{ id: string; reason: string }> = [];
@@ -261,48 +1008,23 @@ export function createActiveMcpClient(filterIds?: string[]): {
       continue;
     }
 
-    const missing = new Set<string>();
-
-    if (entry.transport === "http") {
-      const resolvedUrl = interpolateEnv(entry.url, missing);
-      const resolvedHeaders: Record<string, string> = {};
-      for (const [k, v] of Object.entries(entry.headers ?? {})) {
-        resolvedHeaders[k] = interpolateEnv(v, missing);
-      }
-      if (missing.size > 0) {
+    try {
+      const built = buildClientServerConfig(entry);
+      if (built.missing.length > 0) {
         skipped.push({
           id,
-          reason: `missing env vars: ${Array.from(missing).join(", ")}`,
+          reason: `missing env vars: ${built.missing.join(", ")}`,
         });
         continue;
       }
-      clientServers[id] = {
-        url: new URL(resolvedUrl),
-        requestInit:
-          Object.keys(resolvedHeaders).length > 0
-            ? { headers: resolvedHeaders }
-            : undefined,
-      };
-    } else {
-      const resolvedEnv: Record<string, string> = {};
-      for (const [k, v] of Object.entries(entry.env ?? {})) {
-        resolvedEnv[k] = interpolateEnv(v, missing);
-      }
-      if (missing.size > 0) {
-        skipped.push({
-          id,
-          reason: `missing env vars: ${Array.from(missing).join(", ")}`,
-        });
-        continue;
-      }
-      clientServers[id] = {
-        command: entry.command,
-        args: entry.args,
-        env: resolvedEnv,
-      };
+      clientServers[id] = built.config;
+      activeIds.push(id);
+    } catch (err) {
+      skipped.push({
+        id,
+        reason: err instanceof Error ? err.message : "invalid server config",
+      });
     }
-
-    activeIds.push(id);
   }
 
   if (activeIds.length === 0) {
@@ -318,33 +1040,232 @@ export function createActiveMcpClient(filterIds?: string[]): {
   return { client, activeIds, skipped };
 }
 
+function matchToolToServer(
+  namespacedName: string,
+  serverIds: string[],
+): { serverId: string; toolName: string } | null {
+  // Longest serverId prefix wins to avoid ambiguity when IDs share prefixes.
+  const sorted = [...serverIds].sort((a, b) => b.length - a.length);
+  for (const sid of sorted) {
+    const prefix = `${sid}_`;
+    if (namespacedName.startsWith(prefix)) {
+      return { serverId: sid, toolName: namespacedName.slice(prefix.length) };
+    }
+  }
+  return null;
+}
+
 /**
  * Discovers tools across all active MCP servers with fault isolation.
- * If one internal server is offline (e.g. VPN down), others still return cleanly.
+ * Filters out tools disabled by `toolPolicies` and wraps remaining tools
+ * with `wrapMcpToolsWithGuardrails()`.
  */
 export async function discoverMcpTools(serverNames?: string[]): Promise<{
   tools: ToolsInput;
+  toolDetails: McpDiscoveredTool[];
   activeIds: string[];
   skipped: Array<{ id: string; reason: string }>;
   errors: Record<string, string>;
 }> {
+  const { servers } = loadMcpRegistryConfig();
   const { client, activeIds, skipped } = createActiveMcpClient(serverNames);
   if (!client) {
-    return { tools: {}, activeIds: [], skipped, errors: {} };
+    return { tools: {}, toolDetails: [], activeIds: [], skipped, errors: {} };
   }
 
+  const start = Date.now();
   try {
     const rawTools = (await client.listTools()) as ToolsInput;
-    const tools = wrapMcpToolsWithGuardrails(rawTools);
-    return { tools, activeIds, skipped, errors: {} };
+    const latencyMs = Date.now() - start;
+    const filteredRaw: Record<string, unknown> = {};
+    const toolDetails: McpDiscoveredTool[] = [];
+
+    for (const [fullName, tool] of Object.entries(rawTools)) {
+      const matched = matchToolToServer(fullName, activeIds);
+      const serverId = matched?.serverId ?? activeIds[0] ?? "unknown";
+      const toolName = matched?.toolName ?? fullName;
+      const policy = servers[serverId]?.toolPolicies?.[toolName];
+      const enabled = policy?.enabled !== false;
+      const description =
+        tool &&
+        typeof tool === "object" &&
+        "description" in tool &&
+        typeof (tool as { description?: unknown }).description === "string"
+          ? (tool as { description: string }).description
+          : "";
+      const risk = classifyToolRisk(toolName, description);
+      const requireApproval = policy?.requireApproval ?? risk === "delete";
+
+      toolDetails.push({
+        namespacedName: fullName,
+        serverId,
+        toolName,
+        description,
+        risk,
+        enabled,
+        requireApproval,
+      });
+
+      if (enabled) {
+        filteredRaw[fullName] = tool;
+      }
+    }
+
+    for (const id of activeIds) {
+      recordServerProbe(id, true, latencyMs);
+    }
+
+    const tools = wrapMcpToolsWithGuardrails(filteredRaw as ToolsInput);
+    return { tools, toolDetails, activeIds, skipped, errors: {} };
   } catch (err) {
+    const latencyMs = Date.now() - start;
+    const msg = sanitizeUntrustedContent(
+      err instanceof Error ? err.message : "MCP discovery failed",
+    ).sanitized.slice(0, 300);
+    for (const id of activeIds) {
+      recordServerProbe(id, false, latencyMs, msg);
+    }
     return {
       tools: {},
+      toolDetails: [],
       activeIds,
       skipped,
       errors: {
-        discovery: err instanceof Error ? err.message : "MCP discovery failed",
+        discovery: msg,
       },
     };
+  }
+}
+
+/**
+ * Invokes a single MCP tool safely for the Tool Playground.
+ * Enforces `toolPolicies` enablement, wraps output through
+ * `sanitizeUntrustedContent()`, and tracks health/latency/JSON-RPC `isError` rate.
+ */
+export async function invokeMcpToolSafe(
+  serverId: string,
+  toolName: string,
+  args: Record<string, unknown> = {},
+): Promise<{
+  ok: boolean;
+  isError: boolean;
+  latencyMs: number;
+  risk: McpToolRisk;
+  output?: unknown;
+  error?: string;
+  health: McpServerHealth;
+}> {
+  const { servers } = loadMcpRegistryConfig();
+  const entry = servers[serverId];
+  if (!entry) {
+    throw new Error(`MCP server "${serverId}" not found`);
+  }
+
+  const policy = entry.toolPolicies?.[toolName];
+  if (policy?.enabled === false) {
+    return {
+      ok: false,
+      isError: true,
+      latencyMs: 0,
+      risk: classifyToolRisk(toolName),
+      error: `Tool "${toolName}" is disabled by server policy`,
+      health: getMcpServerHealth(serverId),
+    };
+  }
+
+  const built = buildClientServerConfig(entry);
+  if (built.missing.length > 0) {
+    const msg = `Missing env vars: ${built.missing.join(", ")}`;
+    recordServerCall(serverId, true, 0, msg);
+    return {
+      ok: false,
+      isError: true,
+      latencyMs: 0,
+      risk: classifyToolRisk(toolName),
+      error: msg,
+      health: getMcpServerHealth(serverId),
+    };
+  }
+
+  const client = new MCPClient({
+    id: `nura-play-${serverId}-${Date.now()}`,
+    servers: { [serverId]: built.config },
+    timeout: 15_000,
+  });
+
+  const start = Date.now();
+  try {
+    const rawTools = (await client.listTools()) as Record<
+      string,
+      {
+        description?: string;
+        execute?: (input: Record<string, unknown>) => Promise<unknown>;
+      }
+    >;
+    const namespaced = `${serverId}_${toolName}`;
+    const tool = rawTools[namespaced] ?? rawTools[toolName];
+    if (!tool || typeof tool.execute !== "function") {
+      const latencyMs = Date.now() - start;
+      const msg = `Tool "${toolName}" not found on server "${serverId}"`;
+      recordServerCall(serverId, true, latencyMs, msg);
+      return {
+        ok: false,
+        isError: true,
+        latencyMs,
+        risk: classifyToolRisk(toolName),
+        error: msg,
+        health: getMcpServerHealth(serverId),
+      };
+    }
+
+    const risk = classifyToolRisk(toolName, tool.description);
+    const rawResult = await tool.execute(args);
+    const latencyMs = Date.now() - start;
+    const rpcErr = detectJsonRpcError(rawResult);
+    const sanitized = sanitizeMcpValue(rawResult, MAX_MCP_TOOL_OUTPUT_CHARS);
+
+    if (rpcErr) {
+      const cleanErr = sanitizeUntrustedContent(rpcErr).sanitized.slice(0, 300);
+      recordServerCall(serverId, true, latencyMs, cleanErr);
+      return {
+        ok: false,
+        isError: true,
+        latencyMs,
+        risk,
+        output: sanitized,
+        error: cleanErr,
+        health: getMcpServerHealth(serverId),
+      };
+    }
+
+    recordServerCall(serverId, false, latencyMs);
+    return {
+      ok: true,
+      isError: false,
+      latencyMs,
+      risk,
+      output: sanitized,
+      health: getMcpServerHealth(serverId),
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - start;
+    const msg = sanitizeUntrustedContent(
+      err instanceof Error ? err.message : "MCP tool call failed",
+    ).sanitized.slice(0, 300);
+    recordServerCall(serverId, true, latencyMs, msg);
+    return {
+      ok: false,
+      isError: true,
+      latencyMs,
+      risk: classifyToolRisk(toolName),
+      error: msg,
+      health: getMcpServerHealth(serverId),
+    };
+  } finally {
+    try {
+      await client.disconnect();
+    } catch {
+      // Ignore cleanup error after invocation.
+    }
   }
 }

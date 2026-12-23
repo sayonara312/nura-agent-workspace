@@ -31,6 +31,7 @@ const vi = {
     lessons: "Bài học",
     languages: "Ngôn ngữ",
     layout: "Giao diện",
+    database: "Cơ sở dữ liệu",
     localWorkspace: "Workspace cục bộ",
     languageLabel: "Ngôn ngữ",
     themeLabel: "Giao diện",
@@ -175,6 +176,18 @@ const vi = {
     configSaved: "Đã lưu vào .env.local và kiểm tra kết nối.",
     configForbidden: "Chỉ admin mới có quyền cấu hình API key.",
     configError: "Không thể lưu cấu hình provider.",
+    tabProviders: "Nhà cung cấp & Key",
+    tabRouting: "Định tuyến (3 bậc)",
+    tabThresholds: "Ngưỡng & Chất lượng",
+    tabPricing: "Bảng giá",
+    tabTelemetry: "Giám sát runtime",
+    presetGoogleOnly: "Gợi ý: Chỉ Google",
+    presetFlashLiteAll: "Gợi ý: Flash Lite toàn bộ",
+    preFlightTitle: "Kiểm tra cấu hình",
+    preFlightSlots: "ô",
+    preFlightErrors: "lỗi",
+    preFlightWarnings: "cảnh báo",
+    noKeyTag: "chưa có key",
   },
   permissions: {
     title: "Phân quyền",
@@ -296,6 +309,22 @@ const vi = {
     noticeLanguageUpdated: "Đã cập nhật trạng thái ngôn ngữ.",
     noticeLanguageDeleted: "Đã xóa ngôn ngữ tùy chỉnh.",
     fallbackHint: "Chưa dịch — dùng dự phòng",
+    aiTranslateMissing: "Dịch AI key thiếu",
+    aiTranslateRow: "Đề xuất dịch bằng AI",
+    aiTranslating: "Đang dịch AI…",
+    aiPreviewTitle: "Xem trước đề xuất dịch AI",
+    aiPreviewSummary: "Đã đề xuất",
+    aiPreviewFailed: "Lỗi / cần sửa tay",
+    aiPreviewSkipped: "Bỏ qua (đã sửa tay)",
+    aiApplySelected: "Áp dụng bản dịch",
+    aiApplying: "Đang áp dụng…",
+    aiDiscard: "Bỏ xem trước",
+    aiNoMissing: "Không có key nào đang thiếu cho ngôn ngữ đích này.",
+    aiNoProvider: "Chưa cấu hình AI provider. Vui lòng thiết lập API key ở trang Mô hình.",
+    aiError: "Không thể tạo đề xuất dịch AI. Vui lòng thử lại.",
+    aiAppliedNotice: "Đã áp dụng các bản dịch AI đã chọn.",
+    aiCurrentLabel: "Hiện tại",
+    aiSuggestedLabel: "Đề xuất AI",
   },
   layout: {
     title: "Quản lý giao diện & Layout",
@@ -382,6 +411,53 @@ const vi = {
     wcagMutedSurface: "Chữ phụ / Nền",
     wcagAccentSurface: "Màu nhấn / Nền",
   },
+  database: {
+    title: "Quản lý cơ sở dữ liệu",
+    subtitle: "Theo dõi tình trạng LibSQL/SQLite, kiểm tra schema parity, duyệt bảng đã che secret và bảo trì dữ liệu định kỳ.",
+    refresh: "Làm mới",
+    forbidden: "Tài khoản hiện tại không có quyền xem hoặc quản trị cơ sở dữ liệu (cần vai trò infra hoặc admin).",
+    tabOverview: "Bảng & Duyệt dữ liệu",
+    tabMaintenance: "Bảo trì & Dọn dẹp",
+    cardConnection: "Kết nối",
+    cardSize: "Dung lượng ước tính",
+    cardTotals: "Tổng dữ liệu",
+    cardParity: "Schema Parity",
+    parityInSync: "Khớp 100%",
+    parityDrift: "Phát hiện lệch schema",
+    fkEnabled: "FK Bật",
+    fkDisabled: "FK Tắt",
+    colTable: "Bảng",
+    colGroup: "Nhóm",
+    colRows: "Số dòng",
+    colColumns: "Cột",
+    colRange: "Mốc thời gian",
+    colRetention: "Chính sách",
+    inspectBtn: "Xem dữ liệu",
+    immutableTag: "Bất biến",
+    prunableTag: "Có thể dọn",
+    protectedTag: "Bảo vệ",
+    inspectorTitle: "Trình duyệt bảng",
+    searchPlaceholder: "Tìm theo ID, nội dung hoặc trạng thái…",
+    emptyRows: "Bảng chưa có dữ liệu hoặc không khớp bộ lọc.",
+    prevPage: "Trước",
+    nextPage: "Sau",
+    maintenanceTitle: "Bảo trì SQLite",
+    maintenanceHint: "Chạy kiểm tra toàn vẹn hoặc tối ưu chỉ mục. Lệnh VACUUM yêu cầu quyền admin.",
+    runIntegrity: "Kiểm tra toàn vẹn (Integrity)",
+    runOptimize: "Tối ưu chỉ mục (Optimize)",
+    runVacuum: "Thu gọn tệp (VACUUM)",
+    pruneTitle: "Dọn dữ liệu theo thời gian lưu giữ",
+    pruneHint: "Luôn chạy Xem trước (Dry Run) trước khi xóa thật. Bảng audit_logs bị khóa cứng không thể xóa.",
+    pruneTarget: "Bảng mục tiêu",
+    pruneDays: "Cũ hơn (ngày)",
+    prunePreview: "Xem trước (Dry Run)",
+    pruneExecute: "Thực thi xóa",
+    legacyDemoBanner: "Phát hiện bản ghi research_runs cũ (chế độ mô phỏng) từ trước khi bỏ chế độ mô phỏng.",
+    legacyDemoAction: "Dọn bản ghi demo cũ",
+    exportTitle: "Sao lưu Snapshot JSON",
+    exportHint: "Xuất toàn bộ 15 bảng dưới dạng JSON đã che secret (chỉ admin).",
+    exportButton: "Tải Snapshot JSON",
+  },
 };
 
 export type Messages = {
@@ -398,6 +474,7 @@ export type Messages = {
     lessons: string;
     languages: string;
     layout: string;
+    database: string;
     localWorkspace: string;
     languageLabel: string;
     themeLabel: string;
@@ -535,6 +612,18 @@ export type Messages = {
     configSaved: string;
     configForbidden: string;
     configError: string;
+    tabProviders: string;
+    tabRouting: string;
+    tabThresholds: string;
+    tabPricing: string;
+    tabTelemetry: string;
+    presetGoogleOnly: string;
+    presetFlashLiteAll: string;
+    preFlightTitle: string;
+    preFlightSlots: string;
+    preFlightErrors: string;
+    preFlightWarnings: string;
+    noKeyTag: string;
   };
   permissions: {
     title: string;
@@ -656,6 +745,22 @@ export type Messages = {
     noticeLanguageUpdated: string;
     noticeLanguageDeleted: string;
     fallbackHint: string;
+    aiTranslateMissing: string;
+    aiTranslateRow: string;
+    aiTranslating: string;
+    aiPreviewTitle: string;
+    aiPreviewSummary: string;
+    aiPreviewFailed: string;
+    aiPreviewSkipped: string;
+    aiApplySelected: string;
+    aiApplying: string;
+    aiDiscard: string;
+    aiNoMissing: string;
+    aiNoProvider: string;
+    aiError: string;
+    aiAppliedNotice: string;
+    aiCurrentLabel: string;
+    aiSuggestedLabel: string;
   };
   layout: {
     title: string;
@@ -742,6 +847,53 @@ export type Messages = {
     wcagMutedSurface: string;
     wcagAccentSurface: string;
   };
+  database: {
+    title: string;
+    subtitle: string;
+    refresh: string;
+    forbidden: string;
+    tabOverview: string;
+    tabMaintenance: string;
+    cardConnection: string;
+    cardSize: string;
+    cardTotals: string;
+    cardParity: string;
+    parityInSync: string;
+    parityDrift: string;
+    fkEnabled: string;
+    fkDisabled: string;
+    colTable: string;
+    colGroup: string;
+    colRows: string;
+    colColumns: string;
+    colRange: string;
+    colRetention: string;
+    inspectBtn: string;
+    immutableTag: string;
+    prunableTag: string;
+    protectedTag: string;
+    inspectorTitle: string;
+    searchPlaceholder: string;
+    emptyRows: string;
+    prevPage: string;
+    nextPage: string;
+    maintenanceTitle: string;
+    maintenanceHint: string;
+    runIntegrity: string;
+    runOptimize: string;
+    runVacuum: string;
+    pruneTitle: string;
+    pruneHint: string;
+    pruneTarget: string;
+    pruneDays: string;
+    prunePreview: string;
+    pruneExecute: string;
+    legacyDemoBanner: string;
+    legacyDemoAction: string;
+    exportTitle: string;
+    exportHint: string;
+    exportButton: string;
+  };
 };
 
 const en: Messages = {
@@ -758,6 +910,7 @@ const en: Messages = {
     lessons: "Lessons",
     languages: "Languages",
     layout: "Layout",
+    database: "Database",
     localWorkspace: "Local Workspace",
     languageLabel: "Language",
     themeLabel: "Theme",
@@ -902,6 +1055,18 @@ const en: Messages = {
     configSaved: "Saved to .env.local and probed provider.",
     configForbidden: "Only admin can configure provider API keys.",
     configError: "Failed to save provider configuration.",
+    tabProviders: "Providers & Keys",
+    tabRouting: "Routing (3-tier)",
+    tabThresholds: "Thresholds & Quality",
+    tabPricing: "Pricing",
+    tabTelemetry: "Telemetry",
+    presetGoogleOnly: "Preset: Google Only",
+    presetFlashLiteAll: "Preset: Flash Lite All",
+    preFlightTitle: "Pre-Flight Check",
+    preFlightSlots: "slots",
+    preFlightErrors: "error(s)",
+    preFlightWarnings: "warning(s)",
+    noKeyTag: "no key",
   },
   permissions: {
     title: "Permissions",
@@ -1023,6 +1188,22 @@ const en: Messages = {
     noticeLanguageUpdated: "Language status updated.",
     noticeLanguageDeleted: "Custom language deleted.",
     fallbackHint: "Not translated — fallback",
+    aiTranslateMissing: "AI translate missing",
+    aiTranslateRow: "Suggest translation with AI",
+    aiTranslating: "Translating…",
+    aiPreviewTitle: "Review AI translation suggestions",
+    aiPreviewSummary: "Suggested",
+    aiPreviewFailed: "Failed / manual",
+    aiPreviewSkipped: "Skipped (customized)",
+    aiApplySelected: "Apply selected",
+    aiApplying: "Applying…",
+    aiDiscard: "Discard",
+    aiNoMissing: "No missing keys found for this target locale.",
+    aiNoProvider: "No AI provider configured. Please add an API key in Models.",
+    aiError: "Failed to generate AI translations. Please try again.",
+    aiAppliedNotice: "Applied selected AI translations.",
+    aiCurrentLabel: "Current",
+    aiSuggestedLabel: "AI suggestion",
   },
   layout: {
     title: "Layout & Navigation",
@@ -1108,6 +1289,53 @@ const en: Messages = {
     wcagInkSurface: "Primary ink / Surface",
     wcagMutedSurface: "Muted ink / Surface",
     wcagAccentSurface: "Accent / Surface",
+  },
+  database: {
+    title: "Database Management",
+    subtitle: "Inspect LibSQL/SQLite health, verify schema parity, browse secret-redacted tables, and run retention maintenance.",
+    refresh: "Refresh",
+    forbidden: "Current role does not have permission to inspect or manage the database (requires infra or admin).",
+    tabOverview: "Tables & Inspector",
+    tabMaintenance: "Maintenance & Retention",
+    cardConnection: "Connection",
+    cardSize: "Estimated Size",
+    cardTotals: "Total Records",
+    cardParity: "Schema Parity",
+    parityInSync: "In Sync (100%)",
+    parityDrift: "Drift Detected",
+    fkEnabled: "FK On",
+    fkDisabled: "FK Off",
+    colTable: "Table",
+    colGroup: "Group",
+    colRows: "Rows",
+    colColumns: "Cols",
+    colRange: "Time Range",
+    colRetention: "Policy",
+    inspectBtn: "Inspect",
+    immutableTag: "Immutable",
+    prunableTag: "Prunable",
+    protectedTag: "Protected",
+    inspectorTitle: "Table Inspector",
+    searchPlaceholder: "Search by ID, content, or status…",
+    emptyRows: "No rows found or matching the filter.",
+    prevPage: "Prev",
+    nextPage: "Next",
+    maintenanceTitle: "SQLite Maintenance",
+    maintenanceHint: "Run integrity verification or query planner optimization. VACUUM requires admin.",
+    runIntegrity: "Integrity Check",
+    runOptimize: "PRAGMA Optimize",
+    runVacuum: "Compact (VACUUM)",
+    pruneTitle: "Retention Pruning",
+    pruneHint: "Always run Preview (Dry Run) before deleting records. audit_logs is hard-locked as immutable.",
+    pruneTarget: "Target table",
+    pruneDays: "Older than (days)",
+    prunePreview: "Preview (Dry Run)",
+    pruneExecute: "Execute Prune",
+    legacyDemoBanner: "Legacy simulated-mode research_runs records were detected from before demo fallback removal.",
+    legacyDemoAction: "Clean Legacy Demo Rows",
+    exportTitle: "Redacted JSON Snapshot",
+    exportHint: "Download all 15 tables as a secret-redacted JSON snapshot (admin only).",
+    exportButton: "Download Snapshot JSON",
   },
 };
 

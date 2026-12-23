@@ -26,7 +26,6 @@ import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
 import { useTheme } from "@/theme/context";
 import {
-  THEME_STYLE_PRESET_MAP,
   type ThemeStylePreset,
 } from "@/theme/tokens";
 import type { AgentRole } from "@/mastra/auth/scopes";
@@ -61,7 +60,7 @@ function configsEqual(a: LayoutConfig, b: LayoutConfig): boolean {
 }
 
 export default function LayoutSettingsPage() {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const { theme, setTheme } = useTheme();
   const { applyConfig } = useLayoutConfig();
 
@@ -160,8 +159,6 @@ export default function LayoutSettingsPage() {
       },
     });
   };
-
-  const activeStylePreset = THEME_STYLE_PRESET_MAP.get(draft.styleId);
 
   const moveItemByDelta = (id: NavItemId, direction: -1 | 1) => {
     const idx = draft.navItems.findIndex((item) => item.id === id);
@@ -484,106 +481,7 @@ export default function LayoutSettingsPage() {
         </div>
 
         {studioTab === "styles" && (
-          <div className="mt-6 space-y-6">
-            {/* Asymmetric Bento Live Preview Stage */}
-            <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              {/* Featured Hero Tile */}
-              <div className="nura-card flex min-w-0 flex-col justify-between gap-5 p-5 lg:col-span-7">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-                      {t.layout.liveStageTitle}
-                    </span>
-                    <span className="rounded bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-accent">
-                      {activeStylePreset
-                        ? locale === "vi"
-                          ? activeStylePreset.labelVi
-                          : activeStylePreset.labelEn
-                        : draft.styleId}
-                    </span>
-                    <span className="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
-                      {activeStylePreset?.axes.motion ?? "crisp"}
-                    </span>
-                  </div>
-                  <h3 className="mt-3 text-xl font-semibold leading-tight tracking-tight text-ink sm:text-2xl">
-                    Nura Agent Studio
-                  </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-ink-subtle">
-                    {locale === "vi"
-                      ? "Khung xem trước phản ánh tức thì màu sắc, font chữ, bo góc, độ nổi, họa tiết nền và hiệu ứng hover của phong cách đang chọn."
-                      : "Live stage reflecting palette, typography, radius, elevation, surface texture, and hover motion of the active style."}
-                  </p>
-                </div>
-
-                {/* Mini assistant bubble + actions */}
-                <div className="space-y-3">
-                  <div className="nura-card-flat flex items-center justify-between gap-3 px-3 py-2">
-                    <div className="min-w-0">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-faint">
-                        Deep Research
-                      </div>
-                      <div className="truncate text-xs text-ink">
-                        &ldquo;Synthesizing 14 verified sources...&rdquo;
-                      </div>
-                    </div>
-                    <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-accent">
-                      100%
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      className="nura-btn-primary px-3.5 py-1.5 text-xs font-semibold"
-                    >
-                      {t.layout.liveStagePrimaryBtn}
-                    </button>
-                    <button
-                      type="button"
-                      className="nura-btn-outline px-3 py-1.5 text-xs font-medium"
-                    >
-                      {t.layout.liveStageSecondaryBtn}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Right Bento KPI & Specs Stack */}
-              <div className="grid min-w-0 grid-cols-2 gap-3 lg:col-span-5">
-                <div className="nura-card-flat flex flex-col justify-between p-4">
-                  <div className="text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-                    Agents
-                  </div>
-                  <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-ink">
-                    12
-                  </div>
-                </div>
-                <div className="nura-card-flat flex flex-col justify-between p-4">
-                  <div className="text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-                    Success
-                  </div>
-                  <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-accent">
-                    99.2%
-                  </div>
-                </div>
-                <div className="nura-card-flat col-span-2 flex flex-wrap items-center justify-between gap-2 p-4">
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-widest text-ink-faint">
-                      Design Tokens
-                    </div>
-                    <div className="mt-1 font-mono text-[11px] text-ink-muted">
-                      r:{activeStylePreset?.axes.radiusMd ?? "6px"} · b:
-                      {activeStylePreset?.axes.borderW ?? "1px"} · f:
-                      {activeStylePreset?.axes.font ?? "sans"} · p:
-                      {activeStylePreset?.axes.pattern ?? "none"}
-                    </div>
-                  </div>
-                  <span className="rounded bg-warn-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-warn-text">
-                    184ms p95
-                  </span>
-                </div>
-              </div>
-            </section>
-
+          <div className="mt-6">
             <ThemeStyleGallery
               activeStyleId={draft.styleId}
               onSelectStyle={handleSelectStyle}

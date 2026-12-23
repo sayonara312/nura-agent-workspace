@@ -10,15 +10,8 @@ import {
   verifyBearerToken,
 } from "@/mastra/auth/api-guard";
 import { resolveAllowedMcpServers } from "@/mastra/auth/scopes";
+import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { enqueueResearchJob } from "@/worker/queue";
-
-function hasLiveKeys(): boolean {
-  const hasLlm =
-    Boolean(process.env.OPENAI_API_KEY) ||
-    Boolean(process.env.ANTHROPIC_API_KEY) ||
-    Boolean(process.env.GOOGLE_API_KEY);
-  return hasLlm && Boolean(process.env.TAVILY_API_KEY);
-}
 
 /**
  * Cron tick endpoint (call every minute from Docker crond, Vercel Cron, or Inngest).
@@ -57,7 +50,21 @@ export async function POST(request: NextRequest) {
 
   const now = new Date();
   const due = await getDueSchedules(now.toISOString());
-  const mode = hasLiveKeys() ? "live" : "demo";
+  if (due.length > 0) {
+    const readiness = checkLiveResearchReadiness();
+    if (!readiness.ready) {
+      return NextResponse.json(
+        {
+          error: readiness.message,
+          code: "LIVE_KEYS_MISSING",
+          missing: readiness.missing,
+          dueCount: due.length,
+        },
+        { status: 503 },
+      );
+    }
+  }
+  const mode = "live" as const;
   const triggered: Array<{ scheduleId: string; name: string; runId: string }> = [];
 
   for (const schedule of due) {

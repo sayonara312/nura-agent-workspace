@@ -1,5 +1,11 @@
+import { findPricingOverride, loadProviderExtensionsConfig } from "./extensions";
+
 export type CostStatus = "known" | "free_local" | "unknown";
-export type PricingSource = "indicative_catalog" | "local_compute" | "unknown";
+export type PricingSource =
+  | "indicative_catalog"
+  | "override"
+  | "local_compute"
+  | "unknown";
 
 export interface PricingEntry {
   prefix: string;
@@ -94,7 +100,20 @@ const PRICE_TABLE: PricingEntry[] = [
 ];
 
 export function listPricingTable(): PricingEntry[] {
-  return [...PRICE_TABLE];
+  const overrides = loadProviderExtensionsConfig().pricingOverrides;
+  const overrideEntries: PricingEntry[] = Object.entries(overrides).map(
+    ([prefix, entry]) => ({
+      prefix,
+      inputPer1M: entry.inputPer1M,
+      outputPer1M: entry.outputPer1M,
+      cachedInputPer1M: entry.cachedInputPer1M ?? null,
+      reasoningOutputPer1M: entry.reasoningOutputPer1M ?? null,
+      status: "known",
+      source: "override",
+      updatedAt: CATALOG_UPDATED_AT,
+    }),
+  );
+  return [...overrideEntries, ...PRICE_TABLE];
 }
 
 export function getModelPricing(model: string): {
@@ -106,6 +125,18 @@ export function getModelPricing(model: string): {
   source: PricingSource;
   updatedAt: string | null;
 } {
+  const override = findPricingOverride(model);
+  if (override) {
+    return {
+      status: "known",
+      inputPer1M: override.inputPer1M,
+      outputPer1M: override.outputPer1M,
+      cachedInputPer1M: override.cachedInputPer1M ?? null,
+      reasoningOutputPer1M: override.reasoningOutputPer1M ?? null,
+      source: "override",
+      updatedAt: CATALOG_UPDATED_AT,
+    };
+  }
   const normalized = model.toLowerCase();
   const entry = PRICE_TABLE.find((p) => normalized.startsWith(p.prefix));
   if (!entry) {

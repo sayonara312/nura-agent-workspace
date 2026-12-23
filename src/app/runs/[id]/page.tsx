@@ -176,7 +176,7 @@ function RunTraceContent() {
                 </div>
                 {data.trace.usage.length === 0 ? (
                   <div className="p-4 text-xs text-ink-faint">
-                    Không có bản ghi chi phí (demo mode hoặc chưa phát sinh LLM call).
+                    Không có bản ghi chi phí (bản ghi lịch sử cũ hoặc chưa phát sinh LLM call).
                   </div>
                 ) : (
                   <div className="overflow-x-auto">

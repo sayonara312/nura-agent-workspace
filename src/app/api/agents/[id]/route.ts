@@ -6,6 +6,8 @@ import {
   updateAgentProfile,
 } from "@/db/platform-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
+import { validateAgentServerAssignment } from "@/mastra/auth/effective-mcp";
+import { listMcpServerSummaries } from "@/mastra/mcp/registry";
 
 const patchSchema = z.object({
   name: z.string().min(2).max(80).optional(),
@@ -49,21 +51,28 @@ export async function PATCH(
     );
   }
 
-  if (parsed.data.allowedMcpServers?.includes("*") && auth.role !== "admin") {
-    await appendAuditLog({
-      actorRole: auth.role,
-      action: "agent.update_denied",
-      targetType: "agent_profile",
-      targetId: id,
-      detail: { reason: "wildcard_mcp_requires_admin" },
-    });
-    return NextResponse.json(
-      { error: "Forbidden: only admin can grant wildcard MCP server access." },
-      { status: 403 },
+  let patchData = parsed.data;
+  if (parsed.data.allowedMcpServers !== undefined) {
+    const registeredIds = listMcpServerSummaries().servers.map((s) => s.id);
+    const assignment = validateAgentServerAssignment(
+      auth.role,
+      parsed.data.allowedMcpServers,
+      registeredIds,
     );
+    if (!assignment.ok) {
+      await appendAuditLog({
+        actorRole: auth.role,
+        action: "agent.update_denied",
+        targetType: "agent_profile",
+        targetId: id,
+        detail: { reason: assignment.reason, invalidIds: assignment.invalidIds },
+      });
+      return NextResponse.json({ error: assignment.message }, { status: assignment.status });
+    }
+    patchData = { ...parsed.data, allowedMcpServers: assignment.sanitized };
   }
 
-  const agent = await updateAgentProfile(id, parsed.data);
+  const agent = await updateAgentProfile(id, patchData);
   if (!agent) {
     return NextResponse.json({ error: "Agent not found" }, { status: 404 });
   }

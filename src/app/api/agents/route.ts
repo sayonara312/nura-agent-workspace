@@ -6,6 +6,8 @@ import {
   listAgentProfiles,
 } from "@/db/platform-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
+import { validateAgentServerAssignment } from "@/mastra/auth/effective-mcp";
+import { listMcpServerSummaries } from "@/mastra/mcp/registry";
 
 const createSchema = z.object({
   id: z.string().min(2).max(48).optional(),
@@ -51,22 +53,28 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  if (parsed.data.allowedMcpServers.includes("*") && auth.role !== "admin") {
+  const registeredIds = listMcpServerSummaries().servers.map((s) => s.id);
+  const assignment = validateAgentServerAssignment(
+    auth.role,
+    parsed.data.allowedMcpServers,
+    registeredIds,
+  );
+  if (!assignment.ok) {
     await appendAuditLog({
       actorRole: auth.role,
       action: "agent.create_denied",
       targetType: "agent_profile",
       targetId: parsed.data.id ?? "new",
-      detail: { reason: "wildcard_mcp_requires_admin" },
+      detail: { reason: assignment.reason, invalidIds: assignment.invalidIds },
     });
-    return NextResponse.json(
-      { error: "Forbidden: only admin can grant wildcard MCP server access." },
-      { status: 403 },
-    );
+    return NextResponse.json({ error: assignment.message }, { status: assignment.status });
   }
 
   try {
-    const agent = await createAgentProfile(parsed.data);
+    const agent = await createAgentProfile({
+      ...parsed.data,
+      allowedMcpServers: assignment.sanitized,
+    });
     await appendAuditLog({
       actorRole: auth.role,
       action: "agent.created",

@@ -10,6 +10,7 @@ import {
 } from "@/db/repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { resolveAllowedMcpServers } from "@/mastra/auth/scopes";
+import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { enqueueResearchJob } from "@/worker/queue";
 
 const patchSchema = z.object({
@@ -22,14 +23,6 @@ const patchSchema = z.object({
   maxSubAgents: z.number().int().min(1).max(5).optional(),
   triggerNow: z.boolean().optional(),
 });
-
-function hasLiveKeys(): boolean {
-  const hasLlm =
-    Boolean(process.env.OPENAI_API_KEY) ||
-    Boolean(process.env.ANTHROPIC_API_KEY) ||
-    Boolean(process.env.GOOGLE_API_KEY);
-  return hasLlm && Boolean(process.env.TAVILY_API_KEY);
-}
 
 export async function PATCH(
   request: NextRequest,
@@ -94,7 +87,18 @@ export async function PATCH(
   }
 
   if (parsed.data.triggerNow) {
-    const mode = hasLiveKeys() ? "live" : "demo";
+    const readiness = checkLiveResearchReadiness();
+    if (!readiness.ready) {
+      return NextResponse.json(
+        {
+          error: readiness.message,
+          code: "LIVE_KEYS_MISSING",
+          missing: readiness.missing,
+        },
+        { status: 503 },
+      );
+    }
+    const mode = "live" as const;
     const allowedMcpServers = resolveAllowedMcpServers(existing.role);
     const runId = await createResearchRun({
       query: `[Schedule:${existing.name}] ${existing.query}`,
