@@ -3,6 +3,7 @@ import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import {
+  denyNewEnvTargetUnlessAdmin,
   denyStdioUnlessAdmin,
   handleMcpServersRead,
 } from "@/mastra/mcp/control-access";
@@ -56,7 +57,8 @@ export async function GET(request: Request) {
  * - `action: "probe_draft"` — dry-run connection test without writing to disk
  * - `action: "import"` — import JSON config (preserves existing secrets on `__REDACTED__`)
  *
- * Any STDIO definition in these actions additionally requires `admin`.
+ * Any STDIO definition in these actions additionally requires `admin`, as does
+ * sending a `${VAR}` to an origin not already approved for it.
  */
 export async function POST(request: NextRequest) {
   const auth = await requireAuthorization(request, {
@@ -90,13 +92,13 @@ export async function POST(request: NextRequest) {
 
   const entries =
     data.action === "import" ? Object.values(data.config.servers) : [data.server];
+  const targetId = data.action === "import" ? "registry" : (data.id ?? "draft_probe");
   if (entries.some((entry) => entry.transport === "stdio")) {
-    const denied = await denyStdioUnlessAdmin(
-      auth.role,
-      data.action === "import" ? "registry" : (data.id ?? "draft_probe"),
-    );
+    const denied = await denyStdioUnlessAdmin(auth.role, targetId);
     if (denied) return denied;
   }
+  const deniedEnv = denyNewEnvTargetUnlessAdmin(auth.role, targetId, entries);
+  if (deniedEnv) return deniedEnv;
 
   if (data.action === "probe_draft") {
     const result = await probeMcpServerDraft(data.server, data.id ?? "draft_probe");

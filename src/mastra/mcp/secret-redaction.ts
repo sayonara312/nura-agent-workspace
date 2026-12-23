@@ -18,10 +18,12 @@ const URL_PASSWORD_RE = /([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*:)([^\s/]+)@/gi;
 /** Password inside `Server=x;Password=y` style connection strings. */
 const KV_PASSWORD_RE = /(\b(?:password|passwd|pwd)=)([^;&\s]+)/gi;
 
+/** A stored secret cannot be reused; the caller has to enter it again. */
 export class McpRedactedValueError extends Error {
-  constructor(field: string) {
+  constructor(field: string, message?: string) {
     super(
-      `Cannot restore a "${REDACTED_SECRET_PLACEHOLDER}" value in ${field}: it does not match the stored configuration. Enter the real value again.`,
+      message ??
+        `Cannot restore a "${REDACTED_SECRET_PLACEHOLDER}" value in ${field}: it does not match the stored configuration. Enter the real value again.`,
     );
     this.name = "McpRedactedValueError";
   }

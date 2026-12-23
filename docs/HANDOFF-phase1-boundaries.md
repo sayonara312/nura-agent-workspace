@@ -105,11 +105,19 @@ Mỗi phản ví dụ dưới đây phải thành contract test và phải bị 
 - [x] Commit trên nhánh `phase1-boundaries`: một commit nền (thay đổi có sẵn) và một commit Phase 1. Chưa push.
 - Chưa thử: Mattermost/Telegram thật, giao diện trên trình duyệt.
 
-### Rủi ro còn lại (đã chạy thử và xác nhận)
+### Đã vá sau Phase 1 (2026-12-23)
 
-- `infra` vẫn gửi được biến env **nằm trong danh sách cho phép** (ví dụ `MATTERMOST_BOT_TOKEN`) tới URL tự chọn qua `probe_draft`. Muốn chặn hẳn phải ràng buộc biến theo host.
-- `infra` đổi `url` của server HTTP thì header cũ được giữ và gửi tới URL mới (`updateMcpServer`). Nên bắt nhập lại header khi origin đổi.
+Cả hai lỗ từng ghi ở mục rủi ro đã bị chặn, có test trong `boundary-contract.test.ts` (`test:boundary` 21/21):
+
+- **Đổi origin giữ header cũ.** Header đã lưu không đi theo sang origin khác (`PATCH` và `import`, mọi role). `PATCH` không gửi lại `headers` hoặc gửi `__REDACTED__` thì `400`.
+- **Biến env tới URL tự chọn.** `denyNewEnvTargetUnlessAdmin()` (`control-access.ts`): chỉ `admin` tạo được cặp (origin, biến) mới. Khác thiết kế đề xuất một điểm: chỉ tin mẫu catalog có `vendorHosted` (Notion, Linear), vì các mẫu còn lại dùng domain ví dụ (`your-*.company.com`) thuộc người khác.
+
+### Rủi ro còn lại
+
+- Cặp (origin, biến) đã có trong `mcp.servers.json` từ trước bản vá được coi là đã duyệt. `admin` nên rà file một lần.
+- Luật tính theo origin, không theo path. Nếu một host dùng chung cho nhiều bên (chia theo path), `infra` đổi path được và header đi theo.
 - `health.lastError` trong `GET /api/mcp/servers` vẫn hiện cho mọi role (đọc code, chưa thử).
+- URL chứa `${VAR}` mà sau khi thay biến thành URL sai thì thông báo lỗi có thể in giá trị biến (`validateMcpHttpUrl`; đọc code, chưa thử). Giờ chỉ xảy ra với cặp `admin` đã tạo mà cấu hình sai.
 
 ### Thay đổi hành vi cần biết
 
@@ -119,3 +127,5 @@ Mỗi phản ví dụ dưới đây phải thành contract test và phải bị 
 - `teamRoleMap` của Telegram phải dùng chat ID.
 - URL MCP/Mattermost/provider có `user:pass@`, hoặc host `0.0.0.0`, bị từ chối.
 - `DATABASE_URL` từ xa cần `CHANNEL_EVENT_STORE_DB_PATH`, nếu thiếu thì webhook trả `503`.
+- `infra` muốn gửi `${BIEN}` tới một host mới (kể cả tạo từ mẫu Mattermost/GitLab/Jira HTTP lần đầu) phải nhờ `admin`. Xóa server cuối cùng dùng một cặp thì tạo lại cũng cần `admin`.
+- Form sửa server HTTP: xóa hết dòng header giờ xóa thật (trước đây vẫn giữ header cũ).

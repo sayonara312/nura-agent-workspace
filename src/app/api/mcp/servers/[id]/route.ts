@@ -3,13 +3,17 @@ import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { isServerInRoleScope } from "@/mastra/auth/effective-mcp";
-import { denyStdioUnlessAdmin } from "@/mastra/mcp/control-access";
+import {
+  denyNewEnvTargetUnlessAdmin,
+  denyStdioUnlessAdmin,
+} from "@/mastra/mcp/control-access";
 import {
   MCP_PLATFORMS,
   deleteMcpServer,
   invokeMcpToolSafe,
   loadMcpRegistryConfig,
   mcpToolPolicySchema,
+  previewMcpServerUpdate,
   setMcpToolPolicy,
   updateMcpServer,
 } from "@/mastra/mcp/registry";
@@ -134,6 +138,10 @@ export async function PATCH(
       const denied = await denyStdioUnlessAdmin(auth.role, id);
       if (denied) return denied;
     }
+    const deniedEnv = denyNewEnvTargetUnlessAdmin(auth.role, id, [
+      previewMcpServerUpdate(id, patch),
+    ]);
+    if (deniedEnv) return deniedEnv;
     const server = updateMcpServer(id, patch);
     await appendAuditLog({
       actorRole: auth.role,

@@ -469,6 +469,37 @@ function interpolateEnv(value: string, missing: Set<string>): string {
   });
 }
 
+/**
+ * Scheme + host + port of a configured (not yet interpolated) URL. A URL that
+ * does not parse, such as a lone `${VAR}`, is its own origin.
+ */
+export function mcpUrlOrigin(url: string): string {
+  const trimmed = url.trim();
+  let origin: string;
+  try {
+    origin = new URL(trimmed).origin;
+  } catch {
+    return trimmed;
+  }
+  if (!origin.includes("${")) return origin;
+  // `new URL` lowercases the host, but env names are case-sensitive.
+  return /^[a-z]+:[\\/]*[^\\/?#]*/i.exec(trimmed)?.[0] ?? trimmed;
+}
+
+/** Which env values an HTTP entry hands over, and to which origin. */
+export function listMcpEnvTargets(
+  entry: McpServerEntry,
+): Array<{ origin: string; variable: string }> {
+  if (entry.transport !== "http") return [];
+  const origin = mcpUrlOrigin(entry.url);
+  const variables = new Set(
+    [entry.url, ...Object.values(entry.headers ?? {})].flatMap((value) =>
+      Array.from(value.matchAll(ENV_PLACEHOLDER), (match) => match[1]),
+    ),
+  );
+  return Array.from(variables, (variable) => ({ origin, variable }));
+}
+
 function collectMissingEnvVars(entry: McpServerEntry): string[] {
   const missing = new Set<string>();
   if (entry.transport === "http") {
@@ -622,14 +653,27 @@ export interface UpdateMcpServerPatch {
 }
 
 /**
- * Updates an existing MCP server entry. Preserves existing secrets when callers
- * pass `REDACTED_SECRET_PLACEHOLDER` (`__REDACTED__`) in `url`, `args`,
- * `headers` or `env`, and rejects a placeholder that matches no stored value.
+ * Headers stored for `prev` that may follow the server to `nextUrl`. They are
+ * credentials for one origin, so none survive a move to another.
  */
-export function updateMcpServer(
+function reusableHeaders(
+  prev: McpServerEntry | undefined,
+  nextUrl: string,
+): Record<string, string> {
+  if (prev?.transport !== "http") return {};
+  return mcpUrlOrigin(prev.url) === mcpUrlOrigin(nextUrl) ? (prev.headers ?? {}) : {};
+}
+
+/**
+ * The entry that `updateMcpServer()` would write. Preserves existing secrets when
+ * callers pass `REDACTED_SECRET_PLACEHOLDER` (`__REDACTED__`) in `url`, `args`,
+ * `headers` or `env`, and rejects a placeholder that matches no stored value.
+ * A URL on a new origin needs `headers` sent again.
+ */
+export function previewMcpServerUpdate(
   serverId: string,
   patch: UpdateMcpServerPatch,
-): McpServerSummary {
+): McpServerEntry {
   const { servers } = loadMcpRegistryConfig();
   const current = servers[serverId];
   if (!current) {
@@ -640,17 +684,26 @@ export function updateMcpServer(
   let merged: McpServerEntry;
 
   if (targetTransport === "http") {
-    const prevHeaders = current.transport === "http" ? (current.headers ?? {}) : {};
-    const nextHeaders = patch.headers
-      ? restoreRedactedRecord(patch.headers, prevHeaders, "headers")
-      : { ...prevHeaders };
-
     const prevUrl = current.transport === "http" ? current.url : undefined;
     const nextUrl =
       patch.url !== undefined
         ? restoreRedactedUrl(patch.url, prevUrl)
         : (prevUrl ?? "");
     validateMcpHttpUrl(nextUrl);
+
+    const prevHeaders = reusableHeaders(current, nextUrl);
+    const losesHeaders =
+      current.transport === "http" &&
+      Object.keys(current.headers ?? {}).length > Object.keys(prevHeaders).length;
+    if (losesHeaders && patch.headers === undefined) {
+      throw new McpRedactedValueError(
+        "headers",
+        "The URL now points to a different origin, so the stored headers are not sent there. Enter the header values again, or send an empty object to drop them.",
+      );
+    }
+    const nextHeaders = patch.headers
+      ? restoreRedactedRecord(patch.headers, prevHeaders, "headers")
+      : { ...prevHeaders };
 
     merged = httpServerSchema.parse({
       label: patch.label ?? current.label,
@@ -683,12 +736,17 @@ export function updateMcpServer(
     });
   }
   assertNoRedactedValues(serverId, merged);
+  return merged;
+}
 
-  const nextServers: Record<string, McpServerEntry> = {
-    ...servers,
-    [serverId]: merged,
-  };
-  writeMcpRegistryFile(nextServers);
+/** Applies `patch` (see `previewMcpServerUpdate()`) to the local registry file. */
+export function updateMcpServer(
+  serverId: string,
+  patch: UpdateMcpServerPatch,
+): McpServerSummary {
+  const merged = previewMcpServerUpdate(serverId, patch);
+  const { servers } = loadMcpRegistryConfig();
+  writeMcpRegistryFile({ ...servers, [serverId]: merged });
   return toServerSummary(serverId, merged);
 }
 
@@ -808,8 +866,11 @@ export function importMcpConfig(
         prev?.transport === "http" ? prev.url : undefined,
       );
       validateMcpHttpUrl(url);
-      const prevHeaders = prev?.transport === "http" ? (prev.headers ?? {}) : {};
-      const headers = restoreRedactedRecord(entry.headers ?? {}, prevHeaders, "headers");
+      const headers = restoreRedactedRecord(
+        entry.headers ?? {},
+        reusableHeaders(prev, url),
+        "headers",
+      );
       next = {
         ...entry,
         url,

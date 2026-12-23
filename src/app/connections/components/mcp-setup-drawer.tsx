@@ -165,7 +165,8 @@ export function McpSetupDrawer({
       ...(description.trim() ? { description: description.trim() } : {}),
     };
     if (transport === "http") {
-      const rec = rowsToRecord(headers);
+      // On edit, omitted `headers` means "keep them", so send {} once all rows are removed.
+      const rec = rowsToRecord(headers) ?? (mode === "edit" ? {} : undefined);
       return {
         ...common,
         transport: "http" as const,

@@ -29,6 +29,11 @@ export interface McpPlatformTemplate {
   defaultServerId: string;
   transport: "http" | "stdio";
   defaultUrl?: string;
+  /**
+   * `defaultUrl` is the platform vendor's real endpoint, so non-admins may send
+   * this template's env fields there. Never set it on an example domain.
+   */
+  vendorHosted?: boolean;
   defaultCommand?: string;
   defaultArgs?: string[];
   envFields: McpTemplateEnvField[];
@@ -172,6 +177,7 @@ export const MCP_PLATFORM_CATALOG: readonly McpPlatformTemplate[] = [
     defaultServerId: "notion_workspace",
     transport: "http",
     defaultUrl: "https://mcp.notion.com/mcp",
+    vendorHosted: true,
     envFields: [
       {
         key: "NOTION_API_KEY",
@@ -223,6 +229,7 @@ export const MCP_PLATFORM_CATALOG: readonly McpPlatformTemplate[] = [
     defaultServerId: "linear_team",
     transport: "http",
     defaultUrl: "https://mcp.linear.app/mcp",
+    vendorHosted: true,
     envFields: [
       {
         key: "LINEAR_API_KEY",

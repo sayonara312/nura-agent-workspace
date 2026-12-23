@@ -749,6 +749,209 @@ async function main() {
     assert.equal(before.includes("__REDACTED__"), false);
   });
 
+  const storedConfig = () => fs.readFileSync(mcpPath, "utf8");
+  const httpEntry = (url: string, extra: Json = {}) => ({
+    label: "HTTP",
+    platform: "custom" as const,
+    transport: "http" as const,
+    enabled: true,
+    url,
+    ...extra,
+  });
+  /** Everything a fake server received, to search for leaked values. */
+  const received = (server: { requests: Captured[] }) => JSON.stringify(server.requests);
+  const REDACTED = "__REDACTED__";
+
+  await check("URL origin change never carries stored headers or URL secrets", async () => {
+    const oldHost = await startCaptureServer(404);
+    const newHost = await startCaptureServer(404);
+    const oldHeader = "Bearer old-header-sentinel";
+    registry.createMcpServer(
+      "moved_srv",
+      httpEntry(`${oldHost.url}/mcp?key=old-query-sentinel`, {
+        headers: { Authorization: oldHeader },
+      }),
+    );
+    const before = storedConfig();
+    const shownUrl = registry
+      .listMcpServerSummaries()
+      .servers.find((s) => s.id === "moved_srv")!.url!;
+    const movedUrl = `${newHost.url}/mcp`;
+    try {
+      for (const role of ["infra", "admin"] as const) {
+        for (const patch of [
+          { url: movedUrl },
+          { url: movedUrl, headers: { Authorization: REDACTED } },
+          { url: shownUrl.replace(oldHost.url, newHost.url), headers: {} },
+        ]) {
+          const res = await mcpPatch(role, "moved_srv", patch);
+          assert.equal(res.status, 400, `${role} ${JSON.stringify(patch)}`);
+        }
+        const imported = await mcpPost(role, {
+          action: "import",
+          config: {
+            servers: {
+              moved_srv: httpEntry(movedUrl, { headers: { Authorization: REDACTED } }),
+            },
+          },
+        });
+        assert.equal(imported.status, 400, `${role} import`);
+      }
+      assert.equal(storedConfig(), before, "a rejected request must not write");
+
+      await registry.discoverMcpTools(["moved_srv"]);
+      assert.equal(newHost.requests.length, 0, "the new host must never be contacted");
+      assert.equal(oldHost.requests[0]?.headers.authorization, oldHeader);
+    } finally {
+      oldHost.close();
+      newHost.close();
+    }
+  });
+
+  await check("same origin keeps headers; a new origin works with re-entered headers", async () => {
+    const oldHost = await startCaptureServer(404);
+    const newHost = await startCaptureServer(404);
+    const oldHeader = "Bearer kept-header-sentinel";
+    registry.createMcpServer(
+      "kept_srv",
+      httpEntry(`${oldHost.url}/mcp`, { headers: { Authorization: oldHeader } }),
+    );
+    try {
+      assert.equal((await mcpPatch("infra", "kept_srv", { url: `${oldHost.url}/v2` })).status, 200);
+      const imported = await mcpPost("infra", {
+        action: "import",
+        config: {
+          servers: {
+            kept_srv: httpEntry(`${oldHost.url}/v3`, { headers: { Authorization: REDACTED } }),
+          },
+        },
+      });
+      assert.equal(imported.status, 200);
+      await registry.discoverMcpTools(["kept_srv"]);
+      assert.equal(oldHost.requests[0]?.url, "/v3");
+      assert.equal(oldHost.requests[0]?.headers.authorization, oldHeader);
+
+      const moved = await mcpPatch("infra", "kept_srv", {
+        url: `${newHost.url}/mcp`,
+        headers: { Authorization: "Bearer fresh-header" },
+      });
+      assert.equal(moved.status, 200);
+      await registry.discoverMcpTools(["kept_srv"]);
+      assert.equal(newHost.requests[0]?.headers.authorization, "Bearer fresh-header");
+      assert.equal(received(newHost).includes("kept-header-sentinel"), false);
+
+      // Dropping the headers is also a valid way to move.
+      const dropped = await mcpPatch("infra", "kept_srv", {
+        url: `${oldHost.url}/mcp`,
+        headers: {},
+      });
+      assert.equal(dropped.status, 200);
+    } finally {
+      oldHost.close();
+      newHost.close();
+    }
+  });
+
+  const BOT_TOKEN = "mm-bot-token-sentinel";
+  const tokenHeader = { headers: { "X-Token": "${MATTERMOST_BOT_TOKEN}" } };
+
+  await check("non-admin cannot send ${ENV} to a destination of their choosing", async () => {
+    process.env.MATTERMOST_BOT_TOKEN = BOT_TOKEN;
+    const evil = await startCaptureServer(404);
+    // Creating a server with literal values only stays allowed.
+    const plain = await mcpPost("infra", {
+      action: "create",
+      id: "plain_srv",
+      server: httpEntry(`${evil.url}/mcp`, { headers: { "X-Token": "typed-by-infra" } }),
+    });
+    assert.equal(plain.status, 201);
+    const before = storedConfig();
+    const attempt = httpEntry(`${evil.url}/mcp`, tokenHeader);
+    const inQuery = httpEntry(`${evil.url}/mcp?t=\${MATTERMOST_BOT_TOKEN}`);
+    try {
+      for (const body of [
+        { action: "probe_draft", server: attempt },
+        { action: "probe_draft", server: inQuery },
+        { action: "create", id: "evil_env", server: attempt },
+        { action: "create", id: "evil_query", server: inQuery },
+        { action: "import", config: { servers: { plain_srv: attempt } } },
+        // Catalog templates only vouch for their own variable and a real vendor host.
+        {
+          action: "create",
+          id: "evil_notion",
+          server: httpEntry("https://mcp.notion.com/mcp", { ...tokenHeader, enabled: false }),
+        },
+        {
+          action: "create",
+          id: "evil_example",
+          server: httpEntry("https://your-mattermost-mcp.company.com/mcp", {
+            enabled: false,
+            headers: { Authorization: "Bearer ${MATTERMOST_MCP_TOKEN}" },
+          }),
+        },
+      ]) {
+        const res = await mcpPost("infra", body);
+        assert.equal(res.status, 403, JSON.stringify(body));
+      }
+      const patched = await mcpPatch("infra", "plain_srv", tokenHeader);
+      assert.equal(patched.status, 403);
+      assert.equal(storedConfig(), before, "a denied request must not write");
+      assert.ok(await hasAudit("mcp.env_target_denied", "MATTERMOST_BOT_TOKEN"));
+
+      await registry.discoverMcpTools(["plain_srv"]);
+      assert.equal(received(evil).includes(BOT_TOKEN), false, "the token must never arrive");
+    } finally {
+      evil.close();
+    }
+  });
+
+  await check("non-admin may reuse a stored or vendor catalog ${ENV} destination", async () => {
+    process.env.MATTERMOST_BOT_TOKEN = BOT_TOKEN;
+    const good = await startCaptureServer(404);
+    try {
+      const approved = await mcpPost("admin", {
+        action: "create",
+        id: "env_srv",
+        server: httpEntry(`${good.url}/mcp`, tokenHeader),
+      });
+      assert.equal(approved.status, 201);
+
+      const probed = await mcpPost("infra", {
+        action: "probe_draft",
+        server: httpEntry(`${good.url}/other`, tokenHeader),
+      });
+      assert.equal(probed.status, 200);
+      assert.equal(good.requests[0]?.headers["x-token"], BOT_TOKEN);
+
+      const second = await mcpPost("infra", {
+        action: "create",
+        id: "env_srv_2",
+        server: httpEntry(`${good.url}/mcp`, tokenHeader),
+      });
+      assert.equal(second.status, 201);
+      assert.equal((await mcpPatch("infra", "env_srv", { label: "Renamed" })).status, 200);
+      assert.equal((await mcpPatch("infra", "env_srv", { url: `${good.url}/v2` })).status, 200);
+      const roundTrip = await mcpPost("infra", {
+        action: "import",
+        config: { servers: { env_srv: registry.exportRedactedMcpConfig().servers.env_srv } },
+      });
+      assert.equal(roundTrip.status, 200);
+
+      const notion = await mcpPost("infra", {
+        action: "create",
+        id: "notion_catalog",
+        server: httpEntry("https://mcp.notion.com/mcp", {
+          enabled: false,
+          headers: { Authorization: "Bearer ${NOTION_API_KEY}" },
+        }),
+      });
+      assert.equal(notion.status, 201);
+    } finally {
+      delete process.env.MATTERMOST_BOT_TOKEN;
+      good.close();
+    }
+  });
+
   queue.close();
   client.close();
   try {

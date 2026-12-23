@@ -14,7 +14,11 @@ import { listMcpPlatformCatalog } from "@/mastra/mcp/catalog";
 import {
   discoverMcpTools,
   exportRedactedMcpConfig,
+  listMcpEnvTargets,
   listMcpServerSummaries,
+  loadMcpRegistryConfig,
+  mcpUrlOrigin,
+  type McpServerEntry,
   type McpServerSummary,
 } from "@/mastra/mcp/registry";
 
@@ -37,6 +41,58 @@ export async function denyStdioUnlessAdmin(
   return NextResponse.json(
     { error: "Forbidden: only admin can add or change STDIO MCP commands." },
     { status: 403 },
+  );
+}
+
+const envTargetKey = (target: { origin: string; variable: string }) =>
+  `${target.origin} ${target.variable}`;
+
+/** `(origin, variable)` pairs a non-admin may use: stored ones and vendor catalog ones. */
+function approvedEnvTargets(): Set<string> {
+  const stored = Object.values(loadMcpRegistryConfig().servers).flatMap(listMcpEnvTargets);
+  const vendor = listMcpPlatformCatalog().flatMap((template) =>
+    template.vendorHosted && template.defaultUrl
+      ? template.envFields.map((field) => ({
+          origin: mcpUrlOrigin(template.defaultUrl!),
+          variable: field.key,
+        }))
+      : [],
+  );
+  return new Set([...stored, ...vendor].map(envTargetKey));
+}
+
+/**
+ * `${VAR}` in an HTTP server hands an env value to the URL's origin, so only
+ * `admin` may introduce a new (origin, variable) pair. Returns `null` without
+ * awaiting when allowed, so no other request can change the registry between
+ * this check and the caller's write.
+ */
+export function denyNewEnvTargetUnlessAdmin(
+  role: AgentRole,
+  targetId: string,
+  entries: McpServerEntry[],
+): Promise<NextResponse> | null {
+  if (role === "admin") return null;
+  const wanted = entries.flatMap(listMcpEnvTargets);
+  if (wanted.length === 0) return null;
+  const approved = approvedEnvTargets();
+  const added = wanted.filter((target) => !approved.has(envTargetKey(target)));
+  if (added.length === 0) return null;
+
+  const variables = [...new Set(added.map((target) => target.variable))].join(", ");
+  return appendAuditLog({
+    actorRole: role,
+    action: "mcp.env_target_denied",
+    targetType: "mcp_server",
+    targetId,
+    detail: { reason: "env_target_requires_admin", targets: added },
+  }).then(() =>
+    NextResponse.json(
+      {
+        error: `Forbidden: only admin can send environment variables (${variables}) to a new destination.`,
+      },
+      { status: 403 },
+    ),
   );
 }
 
