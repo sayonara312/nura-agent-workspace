@@ -1,12 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Check, X } from "lucide-react";
+import { Activity, Check, X } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
 
 type Approval = {
   id: string;
+  runId: string | null;
   actionType: string;
   targetServer: string;
   summary: string;
@@ -30,6 +32,7 @@ export default function GovernancePage() {
   const [tab, setTab] = useState<"approvals" | "audit">("approvals");
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     const [aRes, lRes] = await Promise.all([
@@ -47,15 +50,45 @@ export default function GovernancePage() {
   }, []);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    let cancelled = false;
+    void (async () => {
+      const [aRes, lRes] = await Promise.all([
+        fetch("/api/approvals", { cache: "no-store" }),
+        fetch("/api/audit", { cache: "no-store" }),
+      ]);
+      if (cancelled) return;
+      if (aRes.ok) {
+        const data = (await aRes.json()) as { approvals: Approval[] };
+        if (!cancelled) setApprovals(data.approvals);
+      }
+      if (lRes.ok) {
+        const data = (await lRes.json()) as { logs: AuditLog[] };
+        if (!cancelled) setLogs(data.logs);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function decide(id: string, status: "approved" | "rejected") {
-    await fetch(`/api/approvals/${id}`, {
+    setActionError(null);
+    const res = await fetch(`/api/approvals/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
+    if (!res.ok) {
+      let message = `Không thể cập nhật (${res.status}).`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body.error) message = body.error;
+      } catch {
+        // Keep HTTP fallback message
+      }
+      setActionError(message);
+      return;
+    }
     await loadAll();
   }
 
@@ -65,6 +98,12 @@ export default function GovernancePage() {
         <h1 className="text-xl font-semibold tracking-tight text-ink">
           {t.governance.title}
         </h1>
+
+        {actionError ? (
+          <div className="mt-4 rounded-md border border-danger-text/30 bg-danger-soft px-4 py-2.5 text-xs text-danger-text">
+            {actionError}
+          </div>
+        ) : null}
 
         <div className="mt-5 inline-flex rounded-md border border-line bg-surface p-0.5">
           {(["approvals", "audit"] as const).map((tabKey) => (
@@ -117,6 +156,15 @@ export default function GovernancePage() {
                         <div className="max-w-xs truncate text-xs text-ink-faint">
                           {a.summary}
                         </div>
+                        {a.runId ? (
+                          <Link
+                            href={`/runs/${a.runId}`}
+                            className="mt-1 inline-flex items-center gap-1 font-mono text-[10px] text-accent hover:underline"
+                          >
+                            <Activity className="h-3 w-3" />
+                            <span>Trace {a.runId.slice(0, 8)}</span>
+                          </Link>
+                        ) : null}
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs text-ink-muted">
                         {a.targetServer}

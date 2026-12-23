@@ -8,10 +8,11 @@ const INJECTION_PATTERNS: RegExp[] = [
   /printenv|env\s*\|\s*grep/i,
 ];
 
-const SECRET_REDACTION_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
+export const SECRET_REDACTION_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
   { regex: /\bsk-[A-Za-z0-9_-]{16,}\b/g, replacement: "[REDACTED_API_KEY]" },
   { regex: /\bglpat-[A-Za-z0-9_-]{16,}\b/g, replacement: "[REDACTED_GITLAB_TOKEN]" },
   { regex: /\bghp_[A-Za-z0-9]{20,}\b/g, replacement: "[REDACTED_GITHUB_TOKEN]" },
+  { regex: /\bAIza[A-Za-z0-9_-]{12,}\b/g, replacement: "[REDACTED_GOOGLE_KEY]" },
   { regex: /(Bearer\s+)[A-Za-z0-9._-]{16,}/gi, replacement: "$1[REDACTED_TOKEN]" },
 ];
 
@@ -45,4 +46,18 @@ export function sanitizeUntrustedContent(raw: string): SanitizedTextResult {
   }
 
   return { sanitized, redactedCount, injectionHits };
+}
+
+/**
+ * Sanitizes a short untrusted label (team, channel, sender) before it is placed
+ * inside a `[source ...]` tag: no line breaks or brackets, bounded length.
+ */
+export function sanitizeInlineLabel(raw: string, max = 80): SanitizedTextResult {
+  const result = sanitizeUntrustedContent(raw);
+  const sanitized = result.sanitized
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029[\]]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+  return { ...result, sanitized };
 }

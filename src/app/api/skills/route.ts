@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import { createSkill, listSkills } from "@/db/platform-repository";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 
 const createSchema = z.object({
   id: z.string().min(2).max(48).optional(),
@@ -17,6 +19,15 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuthorization(request, {
+    permission: "canManageMcp",
+    deniedAction: "skill.create_denied",
+    targetType: "skill",
+    targetId: "new",
+    message: "Forbidden: only infra or admin can create skills.",
+  });
+  if (!auth.ok) return auth.response;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -34,6 +45,13 @@ export async function POST(request: NextRequest) {
 
   try {
     const skill = await createSkill(parsed.data);
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "skill.created",
+      targetType: "skill",
+      targetId: skill.id,
+      detail: { version: skill.version },
+    });
     return NextResponse.json({ skill }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

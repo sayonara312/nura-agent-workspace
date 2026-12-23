@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+
 export type AgentRole = "viewer" | "product" | "infra" | "admin";
 
 export interface RolePolicy {
@@ -6,6 +8,8 @@ export interface RolePolicy {
   canManageMcp: boolean;
   canApproveLessons: boolean;
   canManageModels: boolean;
+  canDecideApprovals: boolean;
+  canManageDatabase: boolean;
 }
 
 /**
@@ -20,6 +24,8 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canManageMcp: false,
     canApproveLessons: false,
     canManageModels: false,
+    canDecideApprovals: false,
+    canManageDatabase: false,
   },
   product: {
     role: "product",
@@ -27,6 +33,8 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canManageMcp: false,
     canApproveLessons: false,
     canManageModels: false,
+    canDecideApprovals: false,
+    canManageDatabase: false,
   },
   infra: {
     role: "infra",
@@ -39,6 +47,8 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canManageMcp: true,
     canApproveLessons: true,
     canManageModels: false,
+    canDecideApprovals: true,
+    canManageDatabase: false,
   },
   admin: {
     role: "admin",
@@ -46,6 +56,8 @@ export const ROLE_POLICIES: Record<AgentRole, RolePolicy> = {
     canManageMcp: true,
     canApproveLessons: true,
     canManageModels: true,
+    canDecideApprovals: true,
+    canManageDatabase: true,
   },
 };
 
@@ -55,15 +67,31 @@ export function getRolePolicy(role: AgentRole): RolePolicy {
   return ROLE_POLICIES[role] ?? ROLE_POLICIES.viewer;
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 /**
  * Resolves the caller's role from an upstream auth proxy header (`x-nura-role`),
  * falling back to `NURA_DEFAULT_ROLE` (defaults to least-privilege "viewer").
+ * When `NURA_AUTH_PROXY_SECRET` is configured, `x-nura-role` is trusted ONLY if
+ * `x-nura-proxy-secret` matches in constant time (fail-closed to "viewer").
  */
 export function resolveRoleFromHeaders(headers: Headers): AgentRole {
+  const proxySecret = process.env.NURA_AUTH_PROXY_SECRET?.trim();
   const fromHeader = headers.get("x-nura-role")?.trim().toLowerCase() as
     | AgentRole
     | undefined;
   if (fromHeader && VALID_ROLES.has(fromHeader)) {
+    if (proxySecret) {
+      const provided = headers.get("x-nura-proxy-secret")?.trim() ?? "";
+      if (!provided || !constantTimeEqual(provided, proxySecret)) {
+        return "viewer";
+      }
+    }
     return fromHeader;
   }
   const fallback = process.env.NURA_DEFAULT_ROLE?.trim().toLowerCase() as
@@ -108,7 +136,13 @@ export function resolveAllowedMcpServers(
   const isWildcard = policy.allowedMcpServers.includes("*");
 
   if (isWildcard) {
-    return requestedServerIds;
+    if (!requestedServerIds || requestedServerIds.length === 0) {
+      return undefined;
+    }
+    const sanitized = Array.from(
+      new Set(requestedServerIds.map((id) => id.trim()).filter(Boolean)),
+    );
+    return sanitized.length > 0 ? sanitized : undefined;
   }
 
   if (!requestedServerIds || requestedServerIds.length === 0) {
@@ -116,5 +150,11 @@ export function resolveAllowedMcpServers(
   }
 
   const allowedSet = new Set(policy.allowedMcpServers);
-  return requestedServerIds.filter((id) => allowedSet.has(id));
+  return Array.from(
+    new Set(
+      requestedServerIds
+        .map((id) => id.trim())
+        .filter((id) => id.length > 0 && allowedSet.has(id)),
+    ),
+  );
 }

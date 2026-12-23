@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, like } from "drizzle-orm";
+import { redactSecrets } from "@/mastra/models/registry";
 import { db, ensureDbInitialized } from "./index";
 import {
   approvalRequests,
@@ -9,6 +10,10 @@ import {
   type ApprovalRequestRow,
   type AuditLogRow,
 } from "./schema";
+
+function safeRedactedJson(value: Record<string, unknown>): string {
+  return redactSecrets(JSON.stringify(value));
+}
 
 export async function createApprovalRequest(input: {
   runId?: string | null;
@@ -24,8 +29,8 @@ export async function createApprovalRequest(input: {
     runId: input.runId ?? null,
     actionType: input.actionType,
     targetServer: input.targetServer,
-    summary: input.summary,
-    payloadJson: JSON.stringify(input.payload),
+    summary: redactSecrets(input.summary).slice(0, 500),
+    payloadJson: safeRedactedJson(input.payload),
     requestedByRole: input.requestedByRole,
     status: "pending",
     decidedBy: null,
@@ -87,7 +92,7 @@ export async function appendAuditLog(input: {
     action: input.action,
     targetType: input.targetType,
     targetId: input.targetId,
-    detailJson: input.detail ? JSON.stringify(input.detail) : null,
+    detailJson: input.detail ? safeRedactedJson(input.detail) : null,
     createdAt: new Date().toISOString(),
   };
   await db.insert(auditLogs).values(row);
@@ -184,4 +189,41 @@ export async function getUsageSummary() {
       costUsd: Number(stats.costUsd.toFixed(4)),
     })),
   };
+}
+
+export async function getRunUsageTotal(runId: string): Promise<{
+  costUsd: number;
+  entries: number;
+  rows: typeof usageLedger.$inferSelect[];
+}> {
+  await ensureDbInitialized();
+  const rows = await db
+    .select()
+    .from(usageLedger)
+    .where(eq(usageLedger.runId, runId))
+    .orderBy(desc(usageLedger.createdAt));
+
+  let costUsd = 0;
+  for (const r of rows) {
+    costUsd += Number(r.estimatedCostUsd) || 0;
+  }
+  return { costUsd: Number(costUsd.toFixed(6)), entries: rows.length, rows };
+}
+
+export async function getDailyUsageTotal(
+  dayIsoPrefix: string = new Date().toISOString().slice(0, 10),
+): Promise<{ costUsd: number; entries: number; day: string }> {
+  await ensureDbInitialized();
+  const rows = await db
+    .select({
+      estimatedCostUsd: usageLedger.estimatedCostUsd,
+    })
+    .from(usageLedger)
+    .where(like(usageLedger.createdAt, `${dayIsoPrefix}%`));
+
+  let costUsd = 0;
+  for (const r of rows) {
+    costUsd += Number(r.estimatedCostUsd) || 0;
+  }
+  return { costUsd: Number(costUsd.toFixed(6)), entries: rows.length, day: dayIsoPrefix };
 }

@@ -7,11 +7,13 @@ import {
   researcherAgent,
   synthesizerAgent,
 } from "../agents";
+import { executeWithRoutingChain } from "../models/runner";
 import { getApprovedLessonsForContext } from "@/db/repository";
 import {
   CONTEXT_BUDGETS,
   assembleContextBlocks,
   compactFindingsForBudget,
+  estimateTokens,
 } from "../context/assembler";
 import { discoverMcpTools } from "../mcp/registry";
 import {
@@ -96,7 +98,56 @@ function mergeCitations(
   return { citations, findings, summaries };
 }
 
-async function runSingleResearcher(subQuery: SubQuery, mcpTools?: ToolsInput) {
+type StepUsageReport = {
+  agentRole: "orchestrator" | "researcher" | "critic" | "synthesizer";
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  source: "provider" | "estimated";
+};
+
+function extractUsageTokens(
+  response: unknown,
+  fallbackInput: number,
+  fallbackOutput: number,
+): { inputTokens: number; outputTokens: number; source: "provider" | "estimated" } {
+  const usage =
+    response && typeof response === "object"
+      ? (response as { usage?: Record<string, unknown> }).usage
+      : undefined;
+  const rawIn = usage?.inputTokens ?? usage?.promptTokens;
+  const rawOut = usage?.outputTokens ?? usage?.completionTokens;
+  if (
+    typeof rawIn === "number" &&
+    Number.isFinite(rawIn) &&
+    rawIn >= 0 &&
+    typeof rawOut === "number" &&
+    Number.isFinite(rawOut) &&
+    rawOut >= 0
+  ) {
+    return {
+      inputTokens: Math.round(rawIn),
+      outputTokens: Math.round(rawOut),
+      source: "provider",
+    };
+  }
+  return {
+    inputTokens: fallbackInput,
+    outputTokens: fallbackOutput,
+    source: "estimated",
+  };
+}
+
+async function runSingleResearcher(
+  subQuery: SubQuery,
+  mcpTools?: ToolsInput,
+  runtimeCtx?: {
+    runId?: string;
+    actorRole?: string;
+    stepsUsed?: number;
+    onUsage?: (usage: StepUsageReport) => void;
+  },
+) {
   const hasMcp = mcpTools && Object.keys(mcpTools).length > 0;
   const prompt = [
     `Assigned Sub-Query ID: ${subQuery.id}`,
@@ -108,17 +159,36 @@ async function runSingleResearcher(subQuery: SubQuery, mcpTools?: ToolsInput) {
       : `Execute up to 3 focused searches and return distilled findings with verified URLs.`,
   ].join("\n");
 
-  const response = await researcherAgent.generate(prompt, {
-    maxSteps: 6,
-    ...(hasMcp ? { toolsets: { mcp: mcpTools } } : {}),
-    structuredOutput: {
-      schema: researcherOutputSchema,
-    },
+  const exec = await executeWithRoutingChain({
+    role: "researcher",
+    runId: runtimeCtx?.runId,
+    actorRole: runtimeCtx?.actorRole,
+    stepsUsed: runtimeCtx?.stepsUsed,
+    execute: () =>
+      researcherAgent.generate(prompt, {
+        maxSteps: 6,
+        ...(hasMcp ? { toolsets: { mcp: mcpTools } } : {}),
+        structuredOutput: {
+          schema: researcherOutputSchema,
+        },
+      }),
   });
+  const response = exec.value;
 
   if (!response.object) {
     throw new Error(`Researcher ${subQuery.id} returned empty structured output`);
   }
+
+  const researcherUsage = extractUsageTokens(
+    response,
+    estimateTokens(prompt),
+    estimateTokens(JSON.stringify(response.object)),
+  );
+  runtimeCtx?.onUsage?.({
+    agentRole: "researcher",
+    model: exec.model,
+    ...researcherUsage,
+  });
 
   return response.object;
 }
@@ -131,14 +201,19 @@ const planStep = createStep({
     plan: researchPlanSchema,
   }),
   execute: async ({ inputData }) => {
-    const response = await orchestratorAgent.generate(
-      `Research topic: ${inputData.query}\nMaximum parallel sub-queries: ${inputData.maxSubAgents}`,
-      {
-        structuredOutput: {
-          schema: researchPlanSchema,
-        },
-      },
-    );
+    const exec = await executeWithRoutingChain({
+      role: "orchestrator",
+      execute: () =>
+        orchestratorAgent.generate(
+          `Research topic: ${inputData.query}\nMaximum parallel sub-queries: ${inputData.maxSubAgents}`,
+          {
+            structuredOutput: {
+              schema: researchPlanSchema,
+            },
+          },
+        ),
+    });
+    const response = exec.value;
 
     if (!response.object) {
       throw new Error("Orchestrator failed to generate a research plan");
@@ -183,23 +258,28 @@ const critiqueStep = createStep({
     critique: critiqueResultSchema,
   }),
   execute: async ({ inputData }) => {
-    const critiqueResponse = await criticAgent.generate(
-      JSON.stringify(
-        {
-          objective: inputData.plan.objective,
-          scope: inputData.plan.scope,
-          findings: inputData.findings,
-          citationsCount: inputData.citations.length,
-        },
-        null,
-        2,
-      ),
-      {
-        structuredOutput: {
-          schema: critiqueResultSchema,
-        },
-      },
-    );
+    const exec = await executeWithRoutingChain({
+      role: "critic",
+      execute: () =>
+        criticAgent.generate(
+          JSON.stringify(
+            {
+              objective: inputData.plan.objective,
+              scope: inputData.plan.scope,
+              findings: inputData.findings,
+              citationsCount: inputData.citations.length,
+            },
+            null,
+            2,
+          ),
+          {
+            structuredOutput: {
+              schema: critiqueResultSchema,
+            },
+          },
+        ),
+    });
+    const critiqueResponse = exec.value;
 
     const critique = critiqueResponse.object;
     if (!critique) {
@@ -235,27 +315,32 @@ const synthesizeStep = createStep({
   }),
   outputSchema: researchReportSchema,
   execute: async ({ inputData }) => {
-    const response = await synthesizerAgent.generate(
-      JSON.stringify(
-        {
-          originalQuery: inputData.query,
-          objective: inputData.plan.objective,
-          findings: inputData.findings,
-          citations: inputData.citations,
-          critiqueNotes: {
-            strengths: inputData.critique.strengths,
-            gaps: inputData.critique.gaps,
+    const exec = await executeWithRoutingChain({
+      role: "synthesizer",
+      execute: () =>
+        synthesizerAgent.generate(
+          JSON.stringify(
+            {
+              originalQuery: inputData.query,
+              objective: inputData.plan.objective,
+              findings: inputData.findings,
+              citations: inputData.citations,
+              critiqueNotes: {
+                strengths: inputData.critique.strengths,
+                gaps: inputData.critique.gaps,
+              },
+            },
+            null,
+            2,
+          ),
+          {
+            structuredOutput: {
+              schema: researchReportSchema,
+            },
           },
-        },
-        null,
-        2,
-      ),
-      {
-        structuredOutput: {
-          schema: researchReportSchema,
-        },
-      },
-    );
+        ),
+    });
+    const response = exec.value;
 
     if (!response.object) {
       throw new Error("Synthesizer failed to produce a research report");
@@ -294,9 +379,19 @@ export async function runDeepResearchWithEvents(
   query: string,
   maxSubAgents: number,
   emit: (event: ResearchStreamEvent) => void,
-  options?: { allowedMcpServers?: string[] },
+  options?: {
+    allowedMcpServers?: string[];
+    runId?: string;
+    actorRole?: string;
+    onUsage?: (usage: StepUsageReport) => void;
+  },
 ): Promise<ResearchReport> {
   const now = () => new Date().toISOString();
+  let stepsUsed = 0;
+  const nextStepCount = () => {
+    stepsUsed += 1;
+    return stepsUsed;
+  };
 
   emit({
     type: "status",
@@ -338,13 +433,32 @@ export async function runDeepResearchWithEvents(
     timestamp: now(),
   });
 
-  const planRes = await orchestratorAgent.generate(orchestratorCtx.text, {
-    structuredOutput: { schema: researchPlanSchema },
+  const planExec = await executeWithRoutingChain({
+    role: "orchestrator",
+    runId: options?.runId,
+    actorRole: options?.actorRole,
+    stepsUsed: nextStepCount(),
+    execute: () =>
+      orchestratorAgent.generate(orchestratorCtx.text, {
+        structuredOutput: { schema: researchPlanSchema },
+      }),
   });
+  const planRes = planExec.value;
 
   if (!planRes.object) {
     throw new Error("Orchestrator failed to generate a research plan.");
   }
+
+  const planUsage = extractUsageTokens(
+    planRes,
+    orchestratorCtx.estimatedTokens,
+    estimateTokens(JSON.stringify(planRes.object)),
+  );
+  options?.onUsage?.({
+    agentRole: "orchestrator",
+    model: planExec.model,
+    ...planUsage,
+  });
 
   const plan = {
     ...planRes.object,
@@ -378,7 +492,12 @@ export async function runDeepResearchWithEvents(
         question: sq.question,
         timestamp: now(),
       });
-      const res = await runSingleResearcher(sq, mcpTools);
+      const res = await runSingleResearcher(sq, mcpTools, {
+        runId: options?.runId,
+        actorRole: options?.actorRole,
+        stepsUsed: nextStepCount(),
+        onUsage: options?.onUsage,
+      });
       emit({
         type: "researcher_done",
         subQueryId: sq.id,
@@ -424,11 +543,29 @@ export async function runDeepResearchWithEvents(
     timestamp: now(),
   });
 
-  const critiqueRes = await criticAgent.generate(criticCtx.text, {
-    structuredOutput: { schema: critiqueResultSchema },
+  const critiqueExec = await executeWithRoutingChain({
+    role: "critic",
+    runId: options?.runId,
+    actorRole: options?.actorRole,
+    stepsUsed: nextStepCount(),
+    execute: () =>
+      criticAgent.generate(criticCtx.text, {
+        structuredOutput: { schema: critiqueResultSchema },
+      }),
   });
+  const critiqueRes = critiqueExec.value;
 
   if (critiqueRes.object) {
+    const criticUsage = extractUsageTokens(
+      critiqueRes,
+      criticCtx.estimatedTokens,
+      estimateTokens(JSON.stringify(critiqueRes.object)),
+    );
+    options?.onUsage?.({
+      agentRole: "critic",
+      model: critiqueExec.model,
+      ...criticUsage,
+    });
     emit({
       type: "critique",
       data: critiqueRes.object,
@@ -456,7 +593,12 @@ export async function runDeepResearchWithEvents(
             question: sq.question,
             timestamp: now(),
           });
-          const res = await runSingleResearcher(sq, mcpTools);
+          const res = await runSingleResearcher(sq, mcpTools, {
+        runId: options?.runId,
+        actorRole: options?.actorRole,
+        stepsUsed: nextStepCount(),
+        onUsage: options?.onUsage,
+      });
           emit({
             type: "researcher_done",
             subQueryId: sq.id,
@@ -528,13 +670,32 @@ export async function runDeepResearchWithEvents(
     timestamp: now(),
   });
 
-  const reportRes = await synthesizerAgent.generate(synthCtx.text, {
-    structuredOutput: { schema: researchReportSchema },
+  const reportExec = await executeWithRoutingChain({
+    role: "synthesizer",
+    runId: options?.runId,
+    actorRole: options?.actorRole,
+    stepsUsed: nextStepCount(),
+    execute: () =>
+      synthesizerAgent.generate(synthCtx.text, {
+        structuredOutput: { schema: researchReportSchema },
+      }),
   });
+  const reportRes = reportExec.value;
 
   if (!reportRes.object) {
     throw new Error("Synthesizer failed to produce a research report.");
   }
+
+  const synthUsage = extractUsageTokens(
+    reportRes,
+    synthCtx.estimatedTokens,
+    estimateTokens(JSON.stringify(reportRes.object)),
+  );
+  options?.onUsage?.({
+    agentRole: "synthesizer",
+    model: reportExec.model,
+    ...synthUsage,
+  });
 
   const allowedUrls = new Set(store.citations.map((c) => c.url));
   const verifiedCitations = reportRes.object.citations.filter((c) =>

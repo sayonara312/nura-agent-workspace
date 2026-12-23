@@ -6,6 +6,10 @@ import * as schema from "./schema";
 
 const databaseUrl = process.env.DATABASE_URL ?? "file:./data/nura.db";
 
+export function getDatabaseUrl(): string {
+  return databaseUrl;
+}
+
 if (databaseUrl.startsWith("file:")) {
   const rawPath = databaseUrl.replace(/^file:/, "");
   const dir = path.dirname(path.resolve(/*turbopackIgnore: true*/ process.cwd(), rawPath));
@@ -191,6 +195,61 @@ export function ensureDbInitialized(): Promise<void> {
           created_at TEXT NOT NULL
         );
       `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS runtime_telemetry (
+          id TEXT PRIMARY KEY NOT NULL,
+          run_id TEXT,
+          role TEXT NOT NULL,
+          model TEXT,
+          provider_id TEXT,
+          start_tier TEXT NOT NULL,
+          final_tier TEXT,
+          attempts INTEGER NOT NULL,
+          fallbacks_used INTEGER NOT NULL,
+          latency_ms INTEGER NOT NULL,
+          outcome TEXT NOT NULL,
+          error_class TEXT,
+          skipped_count INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS provider_circuit_breakers (
+          provider_id TEXT PRIMARY KEY NOT NULL,
+          state TEXT NOT NULL,
+          consecutive_failures INTEGER NOT NULL,
+          last_error_class TEXT,
+          opened_at_ms INTEGER,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS provider_probe_snapshots (
+          provider_id TEXT PRIMARY KEY NOT NULL,
+          status TEXT NOT NULL,
+          http_status INTEGER,
+          latency_ms INTEGER,
+          error_class TEXT,
+          error_message TEXT,
+          checked_at TEXT,
+          discovered_models_json TEXT NOT NULL,
+          discovery_source TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS channel_inbound_events (
+          connection_id TEXT NOT NULL,
+          external_event_id TEXT NOT NULL,
+          expires_at_ms INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (connection_id, external_event_id)
+        );
+      `);
+      await client.execute(`
+        CREATE INDEX IF NOT EXISTS idx_channel_inbound_events_expires_at
+        ON channel_inbound_events (expires_at_ms);
+      `);
 
       const now = new Date().toISOString();
       const seedAgents = [
@@ -214,7 +273,7 @@ export function ensureDbInitialized(): Promise<void> {
             "Inspect merge requests focusing on breaking changes, security boundaries, auth checks, and missing tests. Cite MR links strictly.",
           modelRole: "critic",
           tokenBudget: 6000,
-          allowedMcpServersJson: JSON.stringify(["gitlab_local_1", "gitlab_local_2"]),
+          allowedMcpServersJson: JSON.stringify([]),
           skillIdsJson: JSON.stringify(["gitlab-mr-audit"]),
           isSystem: 1,
         },
@@ -226,7 +285,7 @@ export function ensureDbInitialized(): Promise<void> {
             "Extract chronological incident timelines, affected systems, root cause hypotheses, and owners directly from Mattermost threads.",
           modelRole: "researcher",
           tokenBudget: 6000,
-          allowedMcpServersJson: JSON.stringify(["mattermost_local_1", "mattermost_local_2"]),
+          allowedMcpServersJson: JSON.stringify([]),
           skillIdsJson: JSON.stringify(["mattermost-incident-summary"]),
           isSystem: 1,
         },

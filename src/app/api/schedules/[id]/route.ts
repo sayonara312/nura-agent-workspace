@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import {
   createResearchRun,
   deleteSchedule,
@@ -7,7 +8,9 @@ import {
   markScheduleTriggered,
   updateSchedule,
 } from "@/db/repository";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { resolveAllowedMcpServers } from "@/mastra/auth/scopes";
+import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { enqueueResearchJob } from "@/worker/queue";
 
 const patchSchema = z.object({
@@ -21,19 +24,20 @@ const patchSchema = z.object({
   triggerNow: z.boolean().optional(),
 });
 
-function hasLiveKeys(): boolean {
-  const hasLlm =
-    Boolean(process.env.OPENAI_API_KEY) ||
-    Boolean(process.env.ANTHROPIC_API_KEY) ||
-    Boolean(process.env.GOOGLE_API_KEY);
-  return hasLlm && Boolean(process.env.TAVILY_API_KEY);
-}
-
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const auth = await requireAuthorization(request, {
+    permission: "canManageMcp",
+    deniedAction: "schedule.update_denied",
+    targetType: "schedule",
+    targetId: id,
+    message: "Forbidden: only infra or admin can modify schedules.",
+  });
+  if (!auth.ok) return auth.response;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -49,12 +53,52 @@ export async function PATCH(
     );
   }
 
+  if (parsed.data.role === "admin" && auth.role !== "admin") {
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "schedule.update_denied",
+      targetType: "schedule",
+      targetId: id,
+      detail: { reason: "role_escalation", requestedRole: parsed.data.role },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: only admin can assign admin role to a schedule." },
+      { status: 403 },
+    );
+  }
+
+  const existing = await getScheduleById(id);
+  if (!existing) {
+    return NextResponse.json({ error: "Schedule not found" }, { status: 404 });
+  }
+
+  if (existing.role === "admin" && auth.role !== "admin") {
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: parsed.data.triggerNow ? "schedule.trigger_denied" : "schedule.update_denied",
+      targetType: "schedule",
+      targetId: id,
+      detail: { reason: "role_escalation", targetRole: existing.role },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: only admin can modify or trigger admin-scoped schedules." },
+      { status: 403 },
+    );
+  }
+
   if (parsed.data.triggerNow) {
-    const existing = await getScheduleById(id);
-    if (!existing) {
-      return NextResponse.json({ error: "Schedule not found" }, { status: 404 });
+    const readiness = checkLiveResearchReadiness();
+    if (!readiness.ready) {
+      return NextResponse.json(
+        {
+          error: readiness.message,
+          code: "LIVE_KEYS_MISSING",
+          missing: readiness.missing,
+        },
+        { status: 503 },
+      );
     }
-    const mode = hasLiveKeys() ? "live" : "demo";
+    const mode = "live" as const;
     const allowedMcpServers = resolveAllowedMcpServers(existing.role);
     const runId = await createResearchRun({
       query: `[Schedule:${existing.name}] ${existing.query}`,
@@ -70,6 +114,13 @@ export async function PATCH(
       allowedMcpServers,
     });
     const schedule = await markScheduleTriggered(existing, runId, new Date());
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "schedule.triggered",
+      targetType: "schedule",
+      targetId: id,
+      detail: { runId, role: existing.role },
+    });
     return NextResponse.json({ schedule, runId });
   }
 
@@ -78,6 +129,13 @@ export async function PATCH(
     if (!schedule) {
       return NextResponse.json({ error: "Schedule not found" }, { status: 404 });
     }
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "schedule.updated",
+      targetType: "schedule",
+      targetId: id,
+      detail: { fields: Object.keys(parsed.data), role: schedule.role },
+    });
     return NextResponse.json({ schedule });
   } catch (err) {
     return NextResponse.json(
@@ -88,13 +146,46 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
+  const auth = await requireAuthorization(req, {
+    permission: "canManageMcp",
+    deniedAction: "schedule.delete_denied",
+    targetType: "schedule",
+    targetId: id,
+    message: "Forbidden: only infra or admin can delete schedules.",
+  });
+  if (!auth.ok) return auth.response;
+
+  const existing = await getScheduleById(id);
+  if (!existing) {
+    return NextResponse.json({ error: "Schedule not found" }, { status: 404 });
+  }
+  if (existing.role === "admin" && auth.role !== "admin") {
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "schedule.delete_denied",
+      targetType: "schedule",
+      targetId: id,
+      detail: { reason: "role_escalation", targetRole: existing.role },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: only admin can delete admin-scoped schedules." },
+      { status: 403 },
+    );
+  }
+
   const ok = await deleteSchedule(id);
   if (!ok) {
     return NextResponse.json({ error: "Schedule not found" }, { status: 404 });
   }
+  await appendAuditLog({
+    actorRole: auth.role,
+    action: "schedule.deleted",
+    targetType: "schedule",
+    targetId: id,
+  });
   return NextResponse.json({ deleted: true });
 }

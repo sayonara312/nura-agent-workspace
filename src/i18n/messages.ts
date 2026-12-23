@@ -27,7 +27,11 @@ const vi = {
     models: "Mô hình",
     permissions: "Phân quyền",
     governance: "Kiểm duyệt",
+    readiness: "Giám sát",
     lessons: "Bài học",
+    languages: "Ngôn ngữ",
+    layout: "Giao diện",
+    database: "Cơ sở dữ liệu",
     localWorkspace: "Workspace cục bộ",
     languageLabel: "Ngôn ngữ",
     themeLabel: "Giao diện",
@@ -69,6 +73,7 @@ const vi = {
     sourcesHeading: "Nguồn tham khảo",
     copyMd: "Sao chép MD",
     copied: "Đã sao chép",
+    viewTrace: "Xem Trace",
     replyPlaceholder: "Trả lời trong hội thoại…",
     messagePlaceholder: "Nhắn cho Nura…",
     sendMessage: "Gửi tin nhắn",
@@ -153,6 +158,36 @@ const vi = {
     dryRunSkipped: "Đã bỏ qua",
     saveForbidden: "Chỉ admin mới có quyền lưu cấu hình mô hình.",
     saveError: "Không thể lưu cấu hình mô hình.",
+    probeAll: "Kiểm tra kết nối",
+    probing: "Đang kiểm tra…",
+    probeForbidden: "Chỉ admin mới có quyền chạy kiểm tra kết nối trực tiếp.",
+    probeError: "Không thể kiểm tra provider.",
+    unsavedBadge: "Bản nháp chưa lưu",
+    telemetryTitle: "Nhật ký thực thi Runtime gần đây",
+    telemetryEmpty: "Chưa có lượt gọi model thật nào trong phiên process hiện tại.",
+    setupApi: "Cấu hình API",
+    fetchModels: "Lấy model",
+    saveAndFetch: "Lưu & lấy model",
+    clearKey: "Xoá key",
+    customModelOption: "+ Nhập model khác…",
+    addFallbackPlaceholder: "+ Thêm model dự phòng…",
+    liveGroupSuffix: "live",
+    suggestedGroupSuffix: "gợi ý",
+    configSaved: "Đã lưu vào .env.local và kiểm tra kết nối.",
+    configForbidden: "Chỉ admin mới có quyền cấu hình API key.",
+    configError: "Không thể lưu cấu hình provider.",
+    tabProviders: "Nhà cung cấp & Key",
+    tabRouting: "Định tuyến (3 bậc)",
+    tabThresholds: "Ngưỡng & Chất lượng",
+    tabPricing: "Bảng giá",
+    tabTelemetry: "Giám sát runtime",
+    presetGoogleOnly: "Gợi ý: Chỉ Google",
+    presetFlashLiteAll: "Gợi ý: Flash Lite toàn bộ",
+    preFlightTitle: "Kiểm tra cấu hình",
+    preFlightSlots: "ô",
+    preFlightErrors: "lỗi",
+    preFlightWarnings: "cảnh báo",
+    noKeyTag: "chưa có key",
   },
   permissions: {
     title: "Phân quyền",
@@ -198,6 +233,231 @@ const vi = {
     statusApproved: "đã duyệt",
     statusRejected: "từ chối",
   },
+  languages: {
+    title: "Quản lý đa ngôn ngữ",
+    subtitle: "Chỉnh sửa, kiểm tra độ phủ và nhập/xuất chuỗi giao diện toàn hệ thống.",
+    totalKeys: "Tổng số key",
+    customized: "Đã tùy chỉnh",
+    missing: "Thiếu nội dung",
+    versionLabel: "Phiên bản",
+    searchPlaceholder: "Tìm theo key, tiếng Việt hoặc tiếng Anh…",
+    allNamespaces: "Tất cả nhóm",
+    filterAll: "Tất cả",
+    filterCustomized: "Đã sửa",
+    filterMissing: "Thiếu / lỗi",
+    filterDefault: "Mặc định",
+    colKey: "Key / Nhóm",
+    colVi: "Tiếng Việt (VI)",
+    colEn: "English (EN)",
+    kindString: "chuỗi",
+    kindArray: "danh sách",
+    kindTemplate: "mẫu",
+    badgeModified: "Đã sửa",
+    badgeMissing: "Thiếu",
+    saveRow: "Lưu",
+    resetRow: "Mặc định",
+    exportJson: "Xuất JSON",
+    importJson: "Nhập JSON",
+    resetAll: "Khôi phục mặc định",
+    resetLocale: "Đặt lại ngôn ngữ",
+    importTitle: "Nhập bản dịch JSON",
+    importHint: "Dán đối tượng JSON dạng { \"nav.chat\": \"...\" }. Chỉ các key hợp lệ trong hệ thống được áp dụng.",
+    importReplaceLabel: "Thay thế toàn bộ bản ghi đè hiện tại của ngôn ngữ này",
+    applyImport: "Áp dụng",
+    cancel: "Hủy",
+    arrayHint: "Mỗi dòng là một mục trong danh sách.",
+    placeholderHint: "Giữ nguyên biến động:",
+    missingPlaceholderWarn: "Thiếu biến bắt buộc",
+    emptyResults: "Không tìm thấy key nào phù hợp bộ lọc.",
+    noticeSaved: "Đã lưu bản dịch và áp dụng ngay cho giao diện.",
+    noticeReset: "Đã khôi phục về mặc định.",
+    noticeImported: "Đã nhập thành công bản dịch.",
+    noticeConflict: "Dữ liệu đã được cập nhật ở phiên khác. Vui lòng tải lại trang.",
+    noticeForbidden: "Chỉ vai trò infra hoặc admin mới có quyền chỉnh sửa bản dịch.",
+    noticeError: "Không thể cập nhật bản dịch. Vui lòng thử lại.",
+    confirmResetAll: "Xóa toàn bộ bản dịch tùy chỉnh và quay về mặc định của hệ thống?",
+    activePreviewLabel: "Ngôn ngữ hiển thị:",
+    reload: "Tải lại",
+    pageSizeLabel: "Mỗi trang:",
+    showingRange: "Hiển thị",
+    prevPage: "Trước",
+    nextPage: "Sau",
+    firstPage: "Trang đầu",
+    lastPage: "Trang cuối",
+    pageOf: "Trang",
+    addLanguage: "Thêm ngôn ngữ",
+    addLanguageTitle: "Thiết lập ngôn ngữ mới",
+    codeLabel: "Mã ngôn ngữ (code)",
+    codePlaceholder: "vd: ja, ko, zh-cn, fr",
+    shortLabel: "Nhãn ngắn",
+    shortLabelPlaceholder: "vd: JA",
+    nativeNameLabel: "Tên bản ngữ",
+    nativeNamePlaceholder: "vd: 日本語",
+    intlLocaleLabel: "Mã Intl",
+    intlLocalePlaceholder: "vd: ja-JP",
+    fallbackLabel: "Ngôn ngữ dự phòng",
+    createLanguage: "Tạo ngôn ngữ",
+    editTargetLabel: "Ngôn ngữ đích:",
+    builtInBadge: "Mặc định",
+    customBadge: "Tùy chỉnh",
+    disabledBadge: "Đã tắt",
+    enableLanguage: "Bật ngôn ngữ",
+    disableLanguage: "Tắt ngôn ngữ",
+    deleteLanguage: "Xóa ngôn ngữ",
+    confirmDeleteLanguage: "Xóa ngôn ngữ này và toàn bộ bản dịch liên quan?",
+    noticeLanguageAdded: "Đã thêm ngôn ngữ mới. Bạn có thể dịch hoặc nhập JSON ngay bên dưới.",
+    noticeLanguageUpdated: "Đã cập nhật trạng thái ngôn ngữ.",
+    noticeLanguageDeleted: "Đã xóa ngôn ngữ tùy chỉnh.",
+    fallbackHint: "Chưa dịch — dùng dự phòng",
+    aiTranslateMissing: "Dịch AI key thiếu",
+    aiTranslateRow: "Đề xuất dịch bằng AI",
+    aiTranslating: "Đang dịch AI…",
+    aiPreviewTitle: "Xem trước đề xuất dịch AI",
+    aiPreviewSummary: "Đã đề xuất",
+    aiPreviewFailed: "Lỗi / cần sửa tay",
+    aiPreviewSkipped: "Bỏ qua (đã sửa tay)",
+    aiApplySelected: "Áp dụng bản dịch",
+    aiApplying: "Đang áp dụng…",
+    aiDiscard: "Bỏ xem trước",
+    aiNoMissing: "Không có key nào đang thiếu cho ngôn ngữ đích này.",
+    aiNoProvider: "Chưa cấu hình AI provider. Vui lòng thiết lập API key ở trang Mô hình.",
+    aiError: "Không thể tạo đề xuất dịch AI. Vui lòng thử lại.",
+    aiAppliedNotice: "Đã áp dụng các bản dịch AI đã chọn.",
+    aiCurrentLabel: "Hiện tại",
+    aiSuggestedLabel: "Đề xuất AI",
+  },
+  layout: {
+    title: "Quản lý giao diện & Layout",
+    subtitle: "Sắp xếp, ẩn/hiện menu sidebar và điều chỉnh bố cục toàn hệ thống.",
+    save: "Lưu cấu hình",
+    saving: "Đang lưu…",
+    resetDefault: "Khôi phục mặc định",
+    versionLabel: "Phiên bản",
+    unsavedBadge: "Chưa lưu",
+    sidebarSettingsTitle: "Bố cục thanh điều hướng (Sidebar)",
+    positionLabel: "Vị trí sidebar",
+    positionLeft: "Bên trái",
+    positionRight: "Bên phải",
+    widthLabel: "Độ rộng sidebar",
+    widthCompact: "Thu gọn (icon)",
+    widthNormal: "Tiêu chuẩn",
+    widthWide: "Rộng",
+    densityLabel: "Mật độ menu",
+    densityCompact: "Gọn",
+    densityComfortable: "Thoải mái",
+    footerTitle: "Thành phần hiển thị",
+    showBrandTitle: "Hiện tên thương hiệu (Nura)",
+    showThemeToggle: "Hiện bộ chuyển theme (Sáng / Tối / Hệ thống)",
+    showLanguageToggle: "Hiện bộ chuyển ngôn ngữ (VI / EN)",
+    showWorkspaceStatus: "Hiện trạng thái workspace cục bộ",
+    menuOrderTitle: "Thứ tự & hiển thị menu",
+    menuOrderHint: "Dùng mũi tên để đổi thứ tự và nút mắt để ẩn/hiện từng mục. Mục Giao diện luôn hiển thị để tránh tự khóa.",
+    lockedLabel: "Cố định",
+    moveUp: "Lên",
+    moveDown: "Xuống",
+    showItem: "Hiện mục",
+    hideItem: "Ẩn mục",
+    previewTitle: "Xem trước trực tiếp",
+    noticeSaved: "Đã lưu cấu hình layout và áp dụng ngay.",
+    noticeReset: "Đã khôi phục layout về mặc định.",
+    noticeConflict: "Cấu hình đã được cập nhật ở phiên khác. Vui lòng tải lại.",
+    noticeForbidden: "Chỉ vai trò infra hoặc admin mới có quyền chỉnh sửa layout.",
+    noticeError: "Không thể lưu cấu hình layout. Vui lòng thử lại.",
+    manageLanguagesLink: "Đổi tên nhãn menu tại trang Ngôn ngữ",
+    reload: "Tải lại",
+    shellModeLabel: "Chế độ khung điều hướng",
+    modeSidebarLeft: "Sidebar trái",
+    modeSidebarRight: "Sidebar phải",
+    modeCompactRail: "Rail icon gọn",
+    enableCommandPalette: "Bật tìm nhanh Command Palette (Ctrl+K)",
+    commandPalettePlaceholder: "Tìm nhanh trang hoặc lệnh…",
+    commandPaletteTrigger: "Tìm nhanh",
+    commandPaletteEmpty: "Không tìm thấy trang phù hợp.",
+    groupCore: "Cốt lõi",
+    groupOperations: "Vận hành",
+    groupGovernance: "Quản trị",
+    groupSystem: "Hệ thống",
+    groupCollapseHint: "Nhấn để thu gọn / mở rộng nhóm",
+    dragHint: "Kéo thả mục để đổi thứ tự hoặc chuyển nhóm, hoặc dùng nút mũi tên.",
+    rolePresetsTitle: "Hiển thị mặc định theo vai trò",
+    rolePresetsHint: "Chọn vai trò để bật/tắt mục menu hiển thị mặc định cho từng nhóm người dùng.",
+    openMenuLabel: "Mở menu điều hướng",
+    closeMenuLabel: "Đóng menu điều hướng",
+    themeTokensTitle: "Cấu hình Theme Token",
+    themeTokensHint: "Chọn preset màu hoặc tùy chỉnh từng biến CSS cho cả chế độ Sáng và Tối. Thay đổi xem trước ngay và áp dụng sau khi lưu.",
+    themePresetLabel: "Bảng màu nhanh (Preset)",
+    themeModeLight: "Sáng (Light)",
+    themeModeDark: "Tối (Dark)",
+    themeModeNote: "Biến CSS được kiểm tra định dạng #RRGGBB an toàn",
+    themeOverridesBadge: "tùy chỉnh",
+    themeResetTokens: "Đặt lại token",
+    themeResetToken: "Khôi phục mặc định",
+    themeGroupAccent: "Màu nhấn (Accent)",
+    themeGroupSurface: "Nền (Surface)",
+    themeGroupInk: "Chữ (Ink)",
+    themeGroupLine: "Đường viền (Line)",
+    themeGroupStatus: "Trạng thái (Status)",
+    studioTabStyles: "Phong cách",
+    studioTabTokens: "Theme Token",
+    studioTabLayout: "Bố cục & Menu",
+    styleGalleryTitle: "Bộ sưu tập phong cách",
+    styleGalleryHint: "Mỗi phong cách thay đổi đồng bộ màu sắc, bo góc, độ dày viền, bóng đổ, font chữ và chất liệu nền.",
+    liveStageTitle: "Xem trước trực tiếp",
+    liveStageBadge: "Trạng thái hoạt động",
+    liveStagePrimaryBtn: "Hành động chính",
+    liveStageSecondaryBtn: "Phụ",
+    wcagMonitorLabel: "Kiểm tra tương phản WCAG",
+    wcagInkSurface: "Chữ chính / Nền",
+    wcagMutedSurface: "Chữ phụ / Nền",
+    wcagAccentSurface: "Màu nhấn / Nền",
+  },
+  database: {
+    title: "Quản lý cơ sở dữ liệu",
+    subtitle: "Theo dõi tình trạng LibSQL/SQLite, kiểm tra schema parity, duyệt bảng đã che secret và bảo trì dữ liệu định kỳ.",
+    refresh: "Làm mới",
+    forbidden: "Tài khoản hiện tại không có quyền xem hoặc quản trị cơ sở dữ liệu (cần vai trò infra hoặc admin).",
+    tabOverview: "Bảng & Duyệt dữ liệu",
+    tabMaintenance: "Bảo trì & Dọn dẹp",
+    cardConnection: "Kết nối",
+    cardSize: "Dung lượng ước tính",
+    cardTotals: "Tổng dữ liệu",
+    cardParity: "Schema Parity",
+    parityInSync: "Khớp 100%",
+    parityDrift: "Phát hiện lệch schema",
+    fkEnabled: "FK Bật",
+    fkDisabled: "FK Tắt",
+    colTable: "Bảng",
+    colGroup: "Nhóm",
+    colRows: "Số dòng",
+    colColumns: "Cột",
+    colRange: "Mốc thời gian",
+    colRetention: "Chính sách",
+    inspectBtn: "Xem dữ liệu",
+    immutableTag: "Bất biến",
+    prunableTag: "Có thể dọn",
+    protectedTag: "Bảo vệ",
+    inspectorTitle: "Trình duyệt bảng",
+    searchPlaceholder: "Tìm theo ID, nội dung hoặc trạng thái…",
+    emptyRows: "Bảng chưa có dữ liệu hoặc không khớp bộ lọc.",
+    prevPage: "Trước",
+    nextPage: "Sau",
+    maintenanceTitle: "Bảo trì SQLite",
+    maintenanceHint: "Chạy kiểm tra toàn vẹn hoặc tối ưu chỉ mục. Lệnh VACUUM yêu cầu quyền admin.",
+    runIntegrity: "Kiểm tra toàn vẹn (Integrity)",
+    runOptimize: "Tối ưu chỉ mục (Optimize)",
+    runVacuum: "Thu gọn tệp (VACUUM)",
+    pruneTitle: "Dọn dữ liệu theo thời gian lưu giữ",
+    pruneHint: "Luôn chạy Xem trước (Dry Run) trước khi xóa thật. Bảng audit_logs bị khóa cứng không thể xóa.",
+    pruneTarget: "Bảng mục tiêu",
+    pruneDays: "Cũ hơn (ngày)",
+    prunePreview: "Xem trước (Dry Run)",
+    pruneExecute: "Thực thi xóa",
+    legacyDemoBanner: "Phát hiện bản ghi research_runs cũ (chế độ mô phỏng) từ trước khi bỏ chế độ mô phỏng.",
+    legacyDemoAction: "Dọn bản ghi demo cũ",
+    exportTitle: "Sao lưu Snapshot JSON",
+    exportHint: "Xuất toàn bộ 15 bảng dưới dạng JSON đã che secret (chỉ admin).",
+    exportButton: "Tải Snapshot JSON",
+  },
 };
 
 export type Messages = {
@@ -210,7 +470,11 @@ export type Messages = {
     models: string;
     permissions: string;
     governance: string;
+    readiness: string;
     lessons: string;
+    languages: string;
+    layout: string;
+    database: string;
     localWorkspace: string;
     languageLabel: string;
     themeLabel: string;
@@ -247,6 +511,7 @@ export type Messages = {
     sourcesHeading: string;
     copyMd: string;
     copied: string;
+    viewTrace: string;
     replyPlaceholder: string;
     messagePlaceholder: string;
     sendMessage: string;
@@ -329,6 +594,36 @@ export type Messages = {
     dryRunSkipped: string;
     saveForbidden: string;
     saveError: string;
+    probeAll: string;
+    probing: string;
+    probeForbidden: string;
+    probeError: string;
+    unsavedBadge: string;
+    telemetryTitle: string;
+    telemetryEmpty: string;
+    setupApi: string;
+    fetchModels: string;
+    saveAndFetch: string;
+    clearKey: string;
+    customModelOption: string;
+    addFallbackPlaceholder: string;
+    liveGroupSuffix: string;
+    suggestedGroupSuffix: string;
+    configSaved: string;
+    configForbidden: string;
+    configError: string;
+    tabProviders: string;
+    tabRouting: string;
+    tabThresholds: string;
+    tabPricing: string;
+    tabTelemetry: string;
+    presetGoogleOnly: string;
+    presetFlashLiteAll: string;
+    preFlightTitle: string;
+    preFlightSlots: string;
+    preFlightErrors: string;
+    preFlightWarnings: string;
+    noKeyTag: string;
   };
   permissions: {
     title: string;
@@ -374,6 +669,231 @@ export type Messages = {
     statusApproved: string;
     statusRejected: string;
   };
+  languages: {
+    title: string;
+    subtitle: string;
+    totalKeys: string;
+    customized: string;
+    missing: string;
+    versionLabel: string;
+    searchPlaceholder: string;
+    allNamespaces: string;
+    filterAll: string;
+    filterCustomized: string;
+    filterMissing: string;
+    filterDefault: string;
+    colKey: string;
+    colVi: string;
+    colEn: string;
+    kindString: string;
+    kindArray: string;
+    kindTemplate: string;
+    badgeModified: string;
+    badgeMissing: string;
+    saveRow: string;
+    resetRow: string;
+    exportJson: string;
+    importJson: string;
+    resetAll: string;
+    resetLocale: string;
+    importTitle: string;
+    importHint: string;
+    importReplaceLabel: string;
+    applyImport: string;
+    cancel: string;
+    arrayHint: string;
+    placeholderHint: string;
+    missingPlaceholderWarn: string;
+    emptyResults: string;
+    noticeSaved: string;
+    noticeReset: string;
+    noticeImported: string;
+    noticeConflict: string;
+    noticeForbidden: string;
+    noticeError: string;
+    confirmResetAll: string;
+    activePreviewLabel: string;
+    reload: string;
+    pageSizeLabel: string;
+    showingRange: string;
+    prevPage: string;
+    nextPage: string;
+    firstPage: string;
+    lastPage: string;
+    pageOf: string;
+    addLanguage: string;
+    addLanguageTitle: string;
+    codeLabel: string;
+    codePlaceholder: string;
+    shortLabel: string;
+    shortLabelPlaceholder: string;
+    nativeNameLabel: string;
+    nativeNamePlaceholder: string;
+    intlLocaleLabel: string;
+    intlLocalePlaceholder: string;
+    fallbackLabel: string;
+    createLanguage: string;
+    editTargetLabel: string;
+    builtInBadge: string;
+    customBadge: string;
+    disabledBadge: string;
+    enableLanguage: string;
+    disableLanguage: string;
+    deleteLanguage: string;
+    confirmDeleteLanguage: string;
+    noticeLanguageAdded: string;
+    noticeLanguageUpdated: string;
+    noticeLanguageDeleted: string;
+    fallbackHint: string;
+    aiTranslateMissing: string;
+    aiTranslateRow: string;
+    aiTranslating: string;
+    aiPreviewTitle: string;
+    aiPreviewSummary: string;
+    aiPreviewFailed: string;
+    aiPreviewSkipped: string;
+    aiApplySelected: string;
+    aiApplying: string;
+    aiDiscard: string;
+    aiNoMissing: string;
+    aiNoProvider: string;
+    aiError: string;
+    aiAppliedNotice: string;
+    aiCurrentLabel: string;
+    aiSuggestedLabel: string;
+  };
+  layout: {
+    title: string;
+    subtitle: string;
+    save: string;
+    saving: string;
+    resetDefault: string;
+    versionLabel: string;
+    unsavedBadge: string;
+    sidebarSettingsTitle: string;
+    positionLabel: string;
+    positionLeft: string;
+    positionRight: string;
+    widthLabel: string;
+    widthCompact: string;
+    widthNormal: string;
+    widthWide: string;
+    densityLabel: string;
+    densityCompact: string;
+    densityComfortable: string;
+    footerTitle: string;
+    showBrandTitle: string;
+    showThemeToggle: string;
+    showLanguageToggle: string;
+    showWorkspaceStatus: string;
+    menuOrderTitle: string;
+    menuOrderHint: string;
+    lockedLabel: string;
+    moveUp: string;
+    moveDown: string;
+    showItem: string;
+    hideItem: string;
+    previewTitle: string;
+    noticeSaved: string;
+    noticeReset: string;
+    noticeConflict: string;
+    noticeForbidden: string;
+    noticeError: string;
+    manageLanguagesLink: string;
+    reload: string;
+    shellModeLabel: string;
+    modeSidebarLeft: string;
+    modeSidebarRight: string;
+    modeCompactRail: string;
+    enableCommandPalette: string;
+    commandPalettePlaceholder: string;
+    commandPaletteTrigger: string;
+    commandPaletteEmpty: string;
+    groupCore: string;
+    groupOperations: string;
+    groupGovernance: string;
+    groupSystem: string;
+    groupCollapseHint: string;
+    dragHint: string;
+    rolePresetsTitle: string;
+    rolePresetsHint: string;
+    openMenuLabel: string;
+    closeMenuLabel: string;
+    themeTokensTitle: string;
+    themeTokensHint: string;
+    themePresetLabel: string;
+    themeModeLight: string;
+    themeModeDark: string;
+    themeModeNote: string;
+    themeOverridesBadge: string;
+    themeResetTokens: string;
+    themeResetToken: string;
+    themeGroupAccent: string;
+    themeGroupSurface: string;
+    themeGroupInk: string;
+    themeGroupLine: string;
+    themeGroupStatus: string;
+    studioTabStyles: string;
+    studioTabTokens: string;
+    studioTabLayout: string;
+    styleGalleryTitle: string;
+    styleGalleryHint: string;
+    liveStageTitle: string;
+    liveStageBadge: string;
+    liveStagePrimaryBtn: string;
+    liveStageSecondaryBtn: string;
+    wcagMonitorLabel: string;
+    wcagInkSurface: string;
+    wcagMutedSurface: string;
+    wcagAccentSurface: string;
+  };
+  database: {
+    title: string;
+    subtitle: string;
+    refresh: string;
+    forbidden: string;
+    tabOverview: string;
+    tabMaintenance: string;
+    cardConnection: string;
+    cardSize: string;
+    cardTotals: string;
+    cardParity: string;
+    parityInSync: string;
+    parityDrift: string;
+    fkEnabled: string;
+    fkDisabled: string;
+    colTable: string;
+    colGroup: string;
+    colRows: string;
+    colColumns: string;
+    colRange: string;
+    colRetention: string;
+    inspectBtn: string;
+    immutableTag: string;
+    prunableTag: string;
+    protectedTag: string;
+    inspectorTitle: string;
+    searchPlaceholder: string;
+    emptyRows: string;
+    prevPage: string;
+    nextPage: string;
+    maintenanceTitle: string;
+    maintenanceHint: string;
+    runIntegrity: string;
+    runOptimize: string;
+    runVacuum: string;
+    pruneTitle: string;
+    pruneHint: string;
+    pruneTarget: string;
+    pruneDays: string;
+    prunePreview: string;
+    pruneExecute: string;
+    legacyDemoBanner: string;
+    legacyDemoAction: string;
+    exportTitle: string;
+    exportHint: string;
+    exportButton: string;
+  };
 };
 
 const en: Messages = {
@@ -386,7 +906,11 @@ const en: Messages = {
     models: "Models",
     permissions: "Permissions",
     governance: "Governance",
+    readiness: "Readiness",
     lessons: "Lessons",
+    languages: "Languages",
+    layout: "Layout",
+    database: "Database",
     localWorkspace: "Local Workspace",
     languageLabel: "Language",
     themeLabel: "Theme",
@@ -428,6 +952,7 @@ const en: Messages = {
     sourcesHeading: "Sources",
     copyMd: "Copy MD",
     copied: "Copied",
+    viewTrace: "View Trace",
     replyPlaceholder: "Reply in thread…",
     messagePlaceholder: "Message Nura…",
     sendMessage: "Send message",
@@ -512,6 +1037,36 @@ const en: Messages = {
     dryRunSkipped: "Skipped",
     saveForbidden: "Only admin can save model routing.",
     saveError: "Failed to save model routing.",
+    probeAll: "Probe Providers",
+    probing: "Probing…",
+    probeForbidden: "Only admin can trigger live provider probes.",
+    probeError: "Failed to probe providers.",
+    unsavedBadge: "Unsaved draft",
+    telemetryTitle: "Recent Runtime Telemetry",
+    telemetryEmpty: "No live model executions recorded in this process yet.",
+    setupApi: "Setup API",
+    fetchModels: "Fetch models",
+    saveAndFetch: "Save & fetch models",
+    clearKey: "Clear key",
+    customModelOption: "+ Custom model ID…",
+    addFallbackPlaceholder: "+ Add fallback model…",
+    liveGroupSuffix: "live",
+    suggestedGroupSuffix: "suggested",
+    configSaved: "Saved to .env.local and probed provider.",
+    configForbidden: "Only admin can configure provider API keys.",
+    configError: "Failed to save provider configuration.",
+    tabProviders: "Providers & Keys",
+    tabRouting: "Routing (3-tier)",
+    tabThresholds: "Thresholds & Quality",
+    tabPricing: "Pricing",
+    tabTelemetry: "Telemetry",
+    presetGoogleOnly: "Preset: Google Only",
+    presetFlashLiteAll: "Preset: Flash Lite All",
+    preFlightTitle: "Pre-Flight Check",
+    preFlightSlots: "slots",
+    preFlightErrors: "error(s)",
+    preFlightWarnings: "warning(s)",
+    noKeyTag: "no key",
   },
   permissions: {
     title: "Permissions",
@@ -556,6 +1111,231 @@ const en: Messages = {
     statusDraft: "draft",
     statusApproved: "approved",
     statusRejected: "rejected",
+  },
+  languages: {
+    title: "Language Management",
+    subtitle: "Edit, audit coverage, and import/export system UI strings.",
+    totalKeys: "Total keys",
+    customized: "Customized",
+    missing: "Missing",
+    versionLabel: "Version",
+    searchPlaceholder: "Search by key, Vietnamese, or English…",
+    allNamespaces: "All namespaces",
+    filterAll: "All",
+    filterCustomized: "Modified",
+    filterMissing: "Missing / warn",
+    filterDefault: "Default",
+    colKey: "Key / Namespace",
+    colVi: "Vietnamese (VI)",
+    colEn: "English (EN)",
+    kindString: "string",
+    kindArray: "list",
+    kindTemplate: "template",
+    badgeModified: "Modified",
+    badgeMissing: "Missing",
+    saveRow: "Save",
+    resetRow: "Reset",
+    exportJson: "Export JSON",
+    importJson: "Import JSON",
+    resetAll: "Reset all",
+    resetLocale: "Reset locale",
+    importTitle: "Import JSON translations",
+    importHint: "Paste a JSON object like { \"nav.chat\": \"...\" }. Only valid system keys are applied.",
+    importReplaceLabel: "Replace all existing overrides for this locale",
+    applyImport: "Apply",
+    cancel: "Cancel",
+    arrayHint: "One item per line.",
+    placeholderHint: "Keep placeholders:",
+    missingPlaceholderWarn: "Missing placeholder",
+    emptyResults: "No keys match the current filter.",
+    noticeSaved: "Translation saved and applied live.",
+    noticeReset: "Reverted to built-in default.",
+    noticeImported: "Translations imported successfully.",
+    noticeConflict: "Overrides were updated elsewhere. Please reload and retry.",
+    noticeForbidden: "Only infra or admin roles can edit system translations.",
+    noticeError: "Failed to update translations. Please try again.",
+    confirmResetAll: "Delete all custom translation overrides and restore built-in defaults?",
+    activePreviewLabel: "Active locale:",
+    reload: "Reload",
+    pageSizeLabel: "Per page:",
+    showingRange: "Showing",
+    prevPage: "Prev",
+    nextPage: "Next",
+    firstPage: "First page",
+    lastPage: "Last page",
+    pageOf: "Page",
+    addLanguage: "Add language",
+    addLanguageTitle: "Configure a new language",
+    codeLabel: "Locale code",
+    codePlaceholder: "e.g. ja, ko, zh-cn, fr",
+    shortLabel: "Short label",
+    shortLabelPlaceholder: "e.g. JA",
+    nativeNameLabel: "Native name",
+    nativeNamePlaceholder: "e.g. 日本語",
+    intlLocaleLabel: "Intl locale",
+    intlLocalePlaceholder: "e.g. ja-JP",
+    fallbackLabel: "Fallback locale",
+    createLanguage: "Create language",
+    editTargetLabel: "Target locale:",
+    builtInBadge: "Built-in",
+    customBadge: "Custom",
+    disabledBadge: "Disabled",
+    enableLanguage: "Enable language",
+    disableLanguage: "Disable language",
+    deleteLanguage: "Delete language",
+    confirmDeleteLanguage: "Delete this custom language and all of its translations?",
+    noticeLanguageAdded: "Language added. You can translate inline or import JSON below.",
+    noticeLanguageUpdated: "Language status updated.",
+    noticeLanguageDeleted: "Custom language deleted.",
+    fallbackHint: "Not translated — fallback",
+    aiTranslateMissing: "AI translate missing",
+    aiTranslateRow: "Suggest translation with AI",
+    aiTranslating: "Translating…",
+    aiPreviewTitle: "Review AI translation suggestions",
+    aiPreviewSummary: "Suggested",
+    aiPreviewFailed: "Failed / manual",
+    aiPreviewSkipped: "Skipped (customized)",
+    aiApplySelected: "Apply selected",
+    aiApplying: "Applying…",
+    aiDiscard: "Discard",
+    aiNoMissing: "No missing keys found for this target locale.",
+    aiNoProvider: "No AI provider configured. Please add an API key in Models.",
+    aiError: "Failed to generate AI translations. Please try again.",
+    aiAppliedNotice: "Applied selected AI translations.",
+    aiCurrentLabel: "Current",
+    aiSuggestedLabel: "AI suggestion",
+  },
+  layout: {
+    title: "Layout & Navigation",
+    subtitle: "Reorder, show/hide sidebar menu items, and customize the workspace shell.",
+    save: "Save layout",
+    saving: "Saving…",
+    resetDefault: "Reset defaults",
+    versionLabel: "Version",
+    unsavedBadge: "Unsaved",
+    sidebarSettingsTitle: "Sidebar Layout",
+    positionLabel: "Sidebar position",
+    positionLeft: "Left",
+    positionRight: "Right",
+    widthLabel: "Sidebar width",
+    widthCompact: "Compact (icons)",
+    widthNormal: "Normal",
+    widthWide: "Wide",
+    densityLabel: "Menu density",
+    densityCompact: "Compact",
+    densityComfortable: "Comfortable",
+    footerTitle: "Visible Elements",
+    showBrandTitle: "Show brand title (Nura)",
+    showThemeToggle: "Show theme toggle (Light / Dark / System)",
+    showLanguageToggle: "Show language toggle (VI / EN)",
+    showWorkspaceStatus: "Show local workspace status",
+    menuOrderTitle: "Menu Order & Visibility",
+    menuOrderHint: "Use arrows to reorder and eye buttons to toggle items. Layout stays visible so admins cannot lock themselves out.",
+    lockedLabel: "Locked",
+    moveUp: "Move up",
+    moveDown: "Move down",
+    showItem: "Show item",
+    hideItem: "Hide item",
+    previewTitle: "Live Preview",
+    noticeSaved: "Layout saved and applied live.",
+    noticeReset: "Layout restored to defaults.",
+    noticeConflict: "Layout was updated elsewhere. Please reload and retry.",
+    noticeForbidden: "Only infra or admin roles can update system layout.",
+    noticeError: "Failed to save layout configuration. Please try again.",
+    manageLanguagesLink: "Edit menu labels in Languages",
+    reload: "Reload",
+    shellModeLabel: "Shell mode",
+    modeSidebarLeft: "Left sidebar",
+    modeSidebarRight: "Right sidebar",
+    modeCompactRail: "Compact rail",
+    enableCommandPalette: "Enable Command Palette (Ctrl+K)",
+    commandPalettePlaceholder: "Jump to a page…",
+    commandPaletteTrigger: "Quick jump",
+    commandPaletteEmpty: "No matching pages.",
+    groupCore: "Core",
+    groupOperations: "Operations",
+    groupGovernance: "Governance",
+    groupSystem: "System",
+    groupCollapseHint: "Click to collapse / expand group",
+    dragHint: "Drag items to reorder or move between groups, or use arrow buttons.",
+    rolePresetsTitle: "Default Visibility by Role",
+    rolePresetsHint: "Choose a role to toggle which menu items appear by default for that role.",
+    openMenuLabel: "Open navigation menu",
+    closeMenuLabel: "Close navigation menu",
+    themeTokensTitle: "Theme Tokens",
+    themeTokensHint: "Choose a color preset or customize individual CSS tokens for Light and Dark modes. Changes preview live and persist when saved.",
+    themePresetLabel: "Color presets",
+    themeModeLight: "Light",
+    themeModeDark: "Dark",
+    themeModeNote: "Values are strictly validated as #RRGGBB hex colors",
+    themeOverridesBadge: "overrides",
+    themeResetTokens: "Reset tokens",
+    themeResetToken: "Reset to default",
+    themeGroupAccent: "Accent",
+    themeGroupSurface: "Surface",
+    themeGroupInk: "Ink",
+    themeGroupLine: "Line",
+    themeGroupStatus: "Status",
+    studioTabStyles: "Styles",
+    studioTabTokens: "Theme Tokens",
+    studioTabLayout: "Layout & Menu",
+    styleGalleryTitle: "Style Gallery",
+    styleGalleryHint: "Each style coordinates palette, radius, border weight, elevation, typography, and surface texture.",
+    liveStageTitle: "Live Preview Stage",
+    liveStageBadge: "Active style",
+    liveStagePrimaryBtn: "Primary action",
+    liveStageSecondaryBtn: "Secondary",
+    wcagMonitorLabel: "WCAG contrast check",
+    wcagInkSurface: "Primary ink / Surface",
+    wcagMutedSurface: "Muted ink / Surface",
+    wcagAccentSurface: "Accent / Surface",
+  },
+  database: {
+    title: "Database Management",
+    subtitle: "Inspect LibSQL/SQLite health, verify schema parity, browse secret-redacted tables, and run retention maintenance.",
+    refresh: "Refresh",
+    forbidden: "Current role does not have permission to inspect or manage the database (requires infra or admin).",
+    tabOverview: "Tables & Inspector",
+    tabMaintenance: "Maintenance & Retention",
+    cardConnection: "Connection",
+    cardSize: "Estimated Size",
+    cardTotals: "Total Records",
+    cardParity: "Schema Parity",
+    parityInSync: "In Sync (100%)",
+    parityDrift: "Drift Detected",
+    fkEnabled: "FK On",
+    fkDisabled: "FK Off",
+    colTable: "Table",
+    colGroup: "Group",
+    colRows: "Rows",
+    colColumns: "Cols",
+    colRange: "Time Range",
+    colRetention: "Policy",
+    inspectBtn: "Inspect",
+    immutableTag: "Immutable",
+    prunableTag: "Prunable",
+    protectedTag: "Protected",
+    inspectorTitle: "Table Inspector",
+    searchPlaceholder: "Search by ID, content, or status…",
+    emptyRows: "No rows found or matching the filter.",
+    prevPage: "Prev",
+    nextPage: "Next",
+    maintenanceTitle: "SQLite Maintenance",
+    maintenanceHint: "Run integrity verification or query planner optimization. VACUUM requires admin.",
+    runIntegrity: "Integrity Check",
+    runOptimize: "PRAGMA Optimize",
+    runVacuum: "Compact (VACUUM)",
+    pruneTitle: "Retention Pruning",
+    pruneHint: "Always run Preview (Dry Run) before deleting records. audit_logs is hard-locked as immutable.",
+    pruneTarget: "Target table",
+    pruneDays: "Older than (days)",
+    prunePreview: "Preview (Dry Run)",
+    pruneExecute: "Execute Prune",
+    legacyDemoBanner: "Legacy simulated-mode research_runs records were detected from before demo fallback removal.",
+    legacyDemoAction: "Clean Legacy Demo Rows",
+    exportTitle: "Redacted JSON Snapshot",
+    exportHint: "Download all 15 tables as a secret-redacted JSON snapshot (admin only).",
+    exportButton: "Download Snapshot JSON",
   },
 };
 

@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Activity,
   ArrowUp,
   ArrowUpRight,
   CheckCircle2,
@@ -121,18 +123,6 @@ export function ChatWorkspace() {
     }
   }, []);
 
-  const loadAgents = useCallback(async () => {
-    const res = await fetch("/api/agents", { cache: "no-store" });
-    if (res.ok) {
-      const data = (await res.json()) as { agents: AgentOption[] };
-      const enabled = data.agents.filter((a) => a.enabled);
-      setAgents(enabled);
-      if (enabled.length > 0 && !enabled.some((a) => a.id === selectedAgentId)) {
-        setSelectedAgentId(enabled[0].id);
-      }
-    }
-  }, [selectedAgentId]);
-
   const pollThread = useCallback(
     async (threadId: string) => {
       stopPolling();
@@ -170,16 +160,42 @@ export function ChatWorkspace() {
   );
 
   useEffect(() => {
-    loadAgents();
-    loadThreads();
-    const threadParam = new URLSearchParams(window.location.search).get(
-      "thread",
-    );
-    if (threadParam) {
-      pollThread(threadParam);
-    }
-    return () => stopPolling();
-  }, [loadAgents, loadThreads, pollThread, stopPolling]);
+    let cancelled = false;
+    void (async () => {
+      const [aRes, tRes] = await Promise.all([
+        fetch("/api/agents", { cache: "no-store" }),
+        fetch("/api/threads", { cache: "no-store" }),
+      ]);
+      if (cancelled) return;
+      if (aRes.ok) {
+        const data = (await aRes.json()) as { agents: AgentOption[] };
+        const enabled = data.agents.filter((a) => a.enabled);
+        if (!cancelled) {
+          setAgents(enabled);
+          setSelectedAgentId((current) =>
+            enabled.length > 0 && !enabled.some((a) => a.id === current)
+              ? enabled[0].id
+              : current,
+          );
+        }
+      }
+      if (tRes.ok) {
+        const data = (await tRes.json()) as { threads: ThreadSummary[] };
+        if (!cancelled) setThreads(data.threads);
+      }
+      if (cancelled) return;
+      const threadParam = new URLSearchParams(window.location.search).get(
+        "thread",
+      );
+      if (threadParam) {
+        await pollThread(threadParam);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      stopPolling();
+    };
+  }, [pollThread, stopPolling]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -485,6 +501,15 @@ export function ChatWorkspace() {
                               <Copy className="h-3 w-3" />
                               {copiedId === m.id ? t.chat.copied : t.chat.copyMd}
                             </button>
+                            {m.runId ? (
+                              <Link
+                                href={`/runs/${m.runId}`}
+                                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-ink-faint hover:bg-surface-sidebar hover:text-accent"
+                              >
+                                <Activity className="h-3 w-3" />
+                                {t.chat.viewTrace}
+                              </Link>
+                            ) : null}
                           </div>
                         </div>
                       )}

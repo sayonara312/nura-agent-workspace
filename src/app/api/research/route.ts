@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import { createResearchRun } from "@/db/repository";
-import {
-  resolveAllowedMcpServers,
-  resolveRoleFromHeaders,
-} from "@/mastra/auth/scopes";
+import { resolveRunMcpScope } from "@/mastra/auth/effective-mcp";
+import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
+import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { enqueueResearchJob } from "@/worker/queue";
 
 const requestSchema = z.object({
@@ -12,14 +12,6 @@ const requestSchema = z.object({
   maxSubAgents: z.number().int().min(1).max(5).default(3),
   serverIds: z.array(z.string()).optional(),
 });
-
-function hasLiveKeys(): boolean {
-  const hasLlm =
-    Boolean(process.env.OPENAI_API_KEY) ||
-    Boolean(process.env.ANTHROPIC_API_KEY) ||
-    Boolean(process.env.GOOGLE_API_KEY);
-  return hasLlm && Boolean(process.env.TAVILY_API_KEY);
-}
 
 /**
  * Async submission endpoint:
@@ -46,13 +38,37 @@ export async function POST(request: NextRequest) {
   }
 
   const role = resolveRoleFromHeaders(request.headers);
-  const allowedMcpServers = resolveAllowedMcpServers(role, parsed.data.serverIds);
+  const allowedMcpServers = resolveRunMcpScope(role, parsed.data.serverIds);
 
-  const mode = hasLiveKeys() ? "live" : "demo";
+  const readiness = checkLiveResearchReadiness();
+  if (!readiness.ready) {
+    return NextResponse.json(
+      {
+        error: readiness.message,
+        code: "LIVE_KEYS_MISSING",
+        missing: readiness.missing,
+      },
+      { status: 503 },
+    );
+  }
+
+  const mode = "live" as const;
   const runId = await createResearchRun({
     query: parsed.data.query,
     mode,
     maxSubAgents: parsed.data.maxSubAgents,
+  });
+
+  await appendAuditLog({
+    actorRole: role,
+    action: "run.created",
+    targetType: "research_run",
+    targetId: runId,
+    detail: {
+      mode,
+      maxSubAgents: parsed.data.maxSubAgents,
+      allowedServerCount: allowedMcpServers ? allowedMcpServers.length : "all",
+    },
   });
 
   const enqueueInfo = await enqueueResearchJob({

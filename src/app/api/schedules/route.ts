@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
+import { appendAuditLog } from "@/db/governance-repository";
 import { createSchedule, listSchedules } from "@/db/repository";
+import { requireAuthorization } from "@/mastra/auth/api-guard";
 
 const createSchema = z.object({
   name: z.string().min(2).max(100),
@@ -19,6 +21,15 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuthorization(request, {
+    permission: "canManageMcp",
+    deniedAction: "schedule.create_denied",
+    targetType: "schedule",
+    targetId: "new",
+    message: "Forbidden: only infra or admin can create schedules.",
+  });
+  if (!auth.ok) return auth.response;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -34,8 +45,29 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  if (parsed.data.role === "admin" && auth.role !== "admin") {
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "schedule.create_denied",
+      targetType: "schedule",
+      targetId: "new",
+      detail: { reason: "role_escalation", requestedRole: parsed.data.role },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: only admin can create admin-scoped schedules." },
+      { status: 403 },
+    );
+  }
+
   try {
     const schedule = await createSchedule(parsed.data);
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "schedule.created",
+      targetType: "schedule",
+      targetId: schedule.id,
+      detail: { role: schedule.role, enabled: schedule.enabled },
+    });
     return NextResponse.json({ schedule }, { status: 201 });
   } catch (err) {
     return NextResponse.json(

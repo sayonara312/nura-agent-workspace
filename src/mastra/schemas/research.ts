@@ -21,25 +21,40 @@ export const researchPlanSchema = z.object({
     .describe("Independent research tracks to execute in parallel"),
 });
 
+const httpUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (val) => {
+      try {
+        const protocol = new URL(val).protocol;
+        return protocol === "https:" || protocol === "http:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "Citation URL must use http: or https: scheme" },
+  );
+
 export const citationSchema = z.object({
-  id: z.string().describe("Stable citation identifier, e.g. C1, C2"),
-  title: z.string(),
-  url: z.string().url(),
-  snippet: z.string(),
+  id: z.string().min(1).max(32).describe("Stable citation identifier, e.g. C1, C2"),
+  title: z.string().max(300),
+  url: httpUrlSchema,
+  snippet: z.string().max(2000),
   publishedDate: z.string().optional(),
 });
 
 export const findingSchema = z.object({
   subQueryId: z.string(),
-  claim: z.string().describe("Concise, factual finding"),
-  evidence: z.string().describe("Supporting detail, number, or quote summary"),
-  citationIds: z.array(z.string()).min(1),
+  claim: z.string().max(600).describe("Concise, factual finding"),
+  evidence: z.string().max(2000).describe("Supporting detail, number, or quote summary"),
+  citationIds: z.array(z.string().min(1).max(32)).min(1),
   confidence: z.enum(["high", "medium", "low"]),
 });
 
 export const researcherOutputSchema = z.object({
   subQueryId: z.string(),
-  summary: z.string(),
+  summary: z.string().max(3000),
   findings: z.array(findingSchema),
   citations: z.array(citationSchema),
 });
@@ -58,16 +73,19 @@ export const critiqueResultSchema = z.object({
 });
 
 export const reportSectionSchema = z.object({
-  heading: z.string(),
-  bodyMarkdown: z.string().describe("Markdown content citing sources using [C1], [C2] format"),
+  heading: z.string().max(300),
+  bodyMarkdown: z
+    .string()
+    .max(20000)
+    .describe("Markdown content citing sources using [C1], [C2] format"),
 });
 
 export const researchReportSchema = z.object({
-  title: z.string(),
-  executiveSummary: z.string(),
+  title: z.string().max(300),
+  executiveSummary: z.string().max(5000),
   sections: z.array(reportSectionSchema).min(1),
-  keyTakeaways: z.array(z.string()).min(1),
-  limitations: z.array(z.string()),
+  keyTakeaways: z.array(z.string().max(1000)).min(1),
+  limitations: z.array(z.string().max(1000)),
   citations: z.array(citationSchema),
 });
 

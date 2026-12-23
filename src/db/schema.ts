@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /**
  * 1) research_runs: The master state record for one Deep Research execution.
@@ -214,6 +214,73 @@ export const usageLedger = sqliteTable("usage_ledger", {
   createdAt: text("created_at").notNull(),
 });
 
+/**
+ * 13) runtime_telemetry: Durable model routing execution telemetry across restarts.
+ */
+export const runtimeTelemetry = sqliteTable("runtime_telemetry", {
+  id: text("id").primaryKey(),
+  runId: text("run_id"),
+  role: text("role").notNull(),
+  model: text("model"),
+  providerId: text("provider_id"),
+  startTier: text("start_tier").notNull(),
+  finalTier: text("final_tier"),
+  attempts: integer("attempts").notNull(),
+  fallbacksUsed: integer("fallbacks_used").notNull(),
+  latencyMs: integer("latency_ms").notNull(),
+  outcome: text("outcome").$type<"ok" | "exhausted" | "no_candidates" | "budget_blocked">().notNull(),
+  errorClass: text("error_class"),
+  skippedCount: integer("skipped_count").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+/**
+ * 14) provider_circuit_breakers: Persisted circuit breaker state per provider.
+ */
+export const providerCircuitBreakers = sqliteTable("provider_circuit_breakers", {
+  providerId: text("provider_id").primaryKey(),
+  state: text("state").$type<"closed" | "open" | "half_open">().notNull(),
+  consecutiveFailures: integer("consecutive_failures").notNull(),
+  lastErrorClass: text("last_error_class"),
+  openedAtMs: integer("opened_at_ms"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * 15) provider_probe_snapshots: Latest probe & model discovery snapshot per provider.
+ */
+export const providerProbeSnapshots = sqliteTable("provider_probe_snapshots", {
+  providerId: text("provider_id").primaryKey(),
+  status: text("status")
+    .$type<"healthy" | "degraded" | "unhealthy" | "unconfigured" | "probe_skipped">()
+    .notNull(),
+  httpStatus: integer("http_status"),
+  latencyMs: integer("latency_ms"),
+  errorClass: text("error_class"),
+  errorMessage: text("error_message"),
+  checkedAt: text("checked_at"),
+  discoveredModelsJson: text("discovered_models_json").notNull(),
+  discoverySource: text("discovery_source").$type<"live" | "static" | "unavailable">().notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+/**
+ * 16) channel_inbound_events: Durable idempotent dedup store for multi-platform
+ * channel connectors keyed by (connection_id, external_event_id) with TTL expiry.
+ */
+export const channelInboundEvents = sqliteTable(
+  "channel_inbound_events",
+  {
+    connectionId: text("connection_id").notNull(),
+    externalEventId: text("external_event_id").notNull(),
+    expiresAtMs: integer("expires_at_ms").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.connectionId, table.externalEventId] }),
+  ],
+);
+
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;
@@ -226,3 +293,7 @@ export type MessageRow = typeof messages.$inferSelect;
 export type ApprovalRequestRow = typeof approvalRequests.$inferSelect;
 export type AuditLogRow = typeof auditLogs.$inferSelect;
 export type UsageLedgerRow = typeof usageLedger.$inferSelect;
+export type RuntimeTelemetryRow = typeof runtimeTelemetry.$inferSelect;
+export type ProviderCircuitBreakerRow = typeof providerCircuitBreakers.$inferSelect;
+export type ProviderProbeSnapshotRow = typeof providerProbeSnapshots.$inferSelect;
+export type ChannelInboundEventRow = typeof channelInboundEvents.$inferSelect;
