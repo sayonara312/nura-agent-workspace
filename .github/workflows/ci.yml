@@ -18,16 +18,13 @@ jobs:
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
       - run: npx tsc --noEmit
-      - run: npm run test:rbac
-      - run: npm run test:schema
-      - run: npm run test:tools
-      - run: npm run test:queue
-      - run: npm run test:hardening
-      - run: npm run test:layout
+      - run: npm run test:contracts
       - run: npm run test:invariants
       - run: npm run test:models
       - run: npm run test:l4
       - run: npm run eval
+      - run: npm run test:channels
+      - run: npm run test:mattermost
       - run: npm run lint
       - run: npm run build
       - name: Generate CycloneDX SBOM

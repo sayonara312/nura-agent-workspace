@@ -36,6 +36,75 @@ const DEFAULT_TRIGGER_API_URL = "https://api.trigger.dev";
 const DEFAULT_TRIGGER_TASK_ID = "research-job";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_ERROR_MESSAGE_LENGTH = 400;
+const DEFAULT_LOCAL_QUEUE_CONCURRENCY = 1;
+const MAX_LOCAL_QUEUE_CONCURRENCY = 4;
+
+interface LocalQueueItem {
+  job: ResearchJobPayload;
+  runner: (payload: ResearchJobPayload) => Promise<void>;
+}
+
+let activeLocalJobs = 0;
+const activeLocalRunIds = new Set<string>();
+const pendingLocalQueue: LocalQueueItem[] = [];
+
+function resolveLocalQueueConcurrency(): number {
+  const parsed = Number.parseInt(process.env.NURA_LOCAL_QUEUE_CONCURRENCY ?? "", 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return DEFAULT_LOCAL_QUEUE_CONCURRENCY;
+  return Math.min(MAX_LOCAL_QUEUE_CONCURRENCY, parsed);
+}
+
+export function getLocalQueueSnapshot() {
+  const provider = (() => {
+    try {
+      return resolveQueueProvider();
+    } catch {
+      return "local" as const;
+    }
+  })();
+  return {
+    provider,
+    concurrencyLimit: resolveLocalQueueConcurrency(),
+    activeCount: activeLocalJobs,
+    pendingCount: pendingLocalQueue.length,
+    pendingRunIds: pendingLocalQueue.map((item) => item.job.runId),
+  };
+}
+
+export function getLocalQueuePosition(runId: string) {
+  const snap = getLocalQueueSnapshot();
+  const idx = snap.pendingRunIds.indexOf(runId);
+  return {
+    provider: snap.provider,
+    active: activeLocalRunIds.has(runId),
+    position: idx >= 0 ? idx + 1 : null,
+    activeCount: snap.activeCount,
+    pendingCount: snap.pendingCount,
+    concurrencyLimit: snap.concurrencyLimit,
+  };
+}
+
+function drainLocalQueue(): void {
+  const limit = resolveLocalQueueConcurrency();
+  while (activeLocalJobs < limit && pendingLocalQueue.length > 0) {
+    const item = pendingLocalQueue.shift()!;
+    activeLocalJobs += 1;
+    activeLocalRunIds.add(item.job.runId);
+    setImmediate(() => {
+      item
+        .runner(item.job)
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error("[queue:local] unhandled worker error:", sanitizeQueueMessage(msg));
+        })
+        .finally(() => {
+          activeLocalRunIds.delete(item.job.runId);
+          activeLocalJobs = Math.max(0, activeLocalJobs - 1);
+          drainLocalQueue();
+        });
+    });
+  }
+}
 
 function sanitizeQueueMessage(raw: string, extraSecrets: string[] = []): string {
   let out = raw;
@@ -251,12 +320,8 @@ export async function enqueueResearchJob(
   }
 
   const runner = options?.localRunner ?? executeResearchJob;
-  setImmediate(() => {
-    runner(job).catch((err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error("[queue:local] unhandled worker error:", sanitizeQueueMessage(msg));
-    });
-  });
+  pendingLocalQueue.push({ job, runner });
+  drainLocalQueue();
 
   return {
     provider: "local",

@@ -130,7 +130,8 @@ export function formatClarifyingMessage(
 ): string {
   const clean = questions.slice(0, 3).map((q) => q.trim()).filter(Boolean);
   const items = clean.length > 0 ? clean : buildDefaultClarifyingQuestions(isVietnamese);
-  const header = isVietnamese
+  const useVietnamese = isVietnamese || items.some(isVietnameseText);
+  const header = useVietnamese
     ? "Để tránh chạy nghiên cứu sai hướng, bạn làm rõ giúp tôi:"
     : "Before starting deep research, could you clarify:";
   return [header, ...items.map((q, idx) => `${idx + 1}. ${q}`)].join("\n");

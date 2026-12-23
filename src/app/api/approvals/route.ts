@@ -6,6 +6,7 @@ import {
   listApprovalRequests,
 } from "@/db/governance-repository";
 import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
+import { redactSecrets } from "@/mastra/models/registry";
 
 const createSchema = z.object({
   runId: z.string().optional().nullable(),
@@ -23,7 +24,11 @@ export async function GET(request: Request) {
     rawStatus === "pending" || rawStatus === "approved" || rawStatus === "rejected"
       ? rawStatus
       : undefined;
-  const approvals = await listApprovalRequests(status);
+  const approvals = (await listApprovalRequests(status)).map((item) => ({
+    ...item,
+    summary: redactSecrets(item.summary),
+    payloadJson: redactSecrets(item.payloadJson ?? "{}"),
+  }));
   return NextResponse.json({ approvals });
 }
 

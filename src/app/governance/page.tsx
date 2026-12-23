@@ -12,6 +12,7 @@ type Approval = {
   actionType: string;
   targetServer: string;
   summary: string;
+  payloadJson?: string | null;
   requestedByRole: string;
   status: "pending" | "approved" | "rejected";
   decidedBy: string | null;
@@ -156,6 +157,24 @@ export default function GovernancePage() {
                         <div className="max-w-xs truncate text-xs text-ink-faint">
                           {a.summary}
                         </div>
+                        <details className="mt-1.5 text-[11px] text-ink-muted">
+                          <summary className="cursor-pointer font-mono text-[10px] text-ink-faint hover:text-ink">
+                            Xem payload đã redact
+                          </summary>
+                          <pre className="mt-1 max-h-48 max-w-md overflow-auto rounded border border-line bg-surface-subtle p-2 font-mono text-[10px] leading-relaxed text-ink">
+                            {(() => {
+                              try {
+                                return JSON.stringify(
+                                  JSON.parse(a.payloadJson ?? "{}"),
+                                  null,
+                                  2,
+                                );
+                              } catch {
+                                return a.payloadJson ?? "{}";
+                              }
+                            })()}
+                          </pre>
+                        </details>
                         {a.runId ? (
                           <Link
                             href={`/runs/${a.runId}`}

@@ -1,0 +1,1538 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Kiểm toán Trưởng thành Kỹ thuật AI / Agent — nura-agent-workspace</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4f6f9;
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --surface-3: #eef2f6;
+    --border: #dce3ec;
+    --border-strong: #c2cedb;
+    --text: #111827;
+    --text-muted: #4b5563;
+    --text-faint: #6b7280;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --accent-text: #1d4ed8;
+    --l0: #dc2626;
+    --l0-bg: #fef2f2;
+    --l0-bd: #fecaca;
+    --l1: #ea580c;
+    --l1-bg: #fff7ed;
+    --l1-bd: #fed7aa;
+    --l2: #b45309;
+    --l2-bg: #fefce8;
+    --l2-bd: #fde68a;
+    --l3: #15803d;
+    --l3-bg: #f0fdf4;
+    --l3-bd: #bbf7d0;
+    --l4: #1d4ed8;
+    --l4-bg: #eff6ff;
+    --l4-bd: #bfdbfe;
+    --oos: #64748b;
+    --oos-bg: #f1f5f9;
+    --oos-bd: #cbd5e1;
+    --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
+    --radius: 14px;
+    --radius-sm: 9px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #161f33;
+      --surface-3: #1e293b;
+      --border: #243247;
+      --border-strong: #334663;
+      --text: #f1f5f9;
+      --text-muted: #cbd5e1;
+      --text-faint: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: #172554;
+      --accent-text: #93c5fd;
+      --l0: #f87171;
+      --l0-bg: rgba(220, 38, 38, 0.14);
+      --l0-bd: rgba(248, 113, 113, 0.35);
+      --l1: #fb923c;
+      --l1-bg: rgba(234, 88, 12, 0.14);
+      --l1-bd: rgba(251, 146, 60, 0.35);
+      --l2: #fbbf24;
+      --l2-bg: rgba(217, 119, 6, 0.15);
+      --l2-bd: rgba(251, 191, 36, 0.36);
+      --l3: #4ade80;
+      --l3-bg: rgba(22, 163, 74, 0.15);
+      --l3-bd: rgba(74, 222, 128, 0.35);
+      --l4: #60a5fa;
+      --l4-bg: rgba(37, 99, 235, 0.18);
+      --l4-bd: rgba(96, 165, 250, 0.4);
+      --oos: #94a3b8;
+      --oos-bg: rgba(100, 116, 139, 0.14);
+      --oos-bd: rgba(148, 163, 184, 0.35);
+      --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b1120;
+    --surface: #111827;
+    --surface-2: #161f33;
+    --surface-3: #1e293b;
+    --border: #243247;
+    --border-strong: #334663;
+    --text: #f1f5f9;
+    --text-muted: #cbd5e1;
+    --text-faint: #94a3b8;
+    --accent: #60a5fa;
+    --accent-soft: #172554;
+    --accent-text: #93c5fd;
+    --l0: #f87171;
+    --l0-bg: rgba(220, 38, 38, 0.14);
+    --l0-bd: rgba(248, 113, 113, 0.35);
+    --l1: #fb923c;
+    --l1-bg: rgba(234, 88, 12, 0.14);
+    --l1-bd: rgba(251, 146, 60, 0.35);
+    --l2: #fbbf24;
+    --l2-bg: rgba(217, 119, 6, 0.15);
+    --l2-bd: rgba(251, 191, 36, 0.36);
+    --l3: #4ade80;
+    --l3-bg: rgba(22, 163, 74, 0.15);
+    --l3-bd: rgba(74, 222, 128, 0.35);
+    --l4: #60a5fa;
+    --l4-bg: rgba(37, 99, 235, 0.18);
+    --l4-bd: rgba(96, 165, 250, 0.4);
+    --oos: #94a3b8;
+    --oos-bg: rgba(100, 116, 139, 0.14);
+    --oos-bd: rgba(148, 163, 184, 0.35);
+    --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  .num { font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.85em; }
+
+  .shell {
+    max-width: 1260px;
+    margin: 0 auto;
+    padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 18px 36px;
+  }
+
+  /* Header */
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .brand { min-width: 0; }
+  .brand h1 {
+    margin: 0;
+    font-size: clamp(1.18rem, 2.2vw, 1.5rem);
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+  }
+  .brand p {
+    margin: 3px 0 0;
+    font-size: 0.85rem;
+    color: var(--text-faint);
+  }
+  .theme-switch {
+    display: inline-flex;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .theme-btn {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .theme-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    margin-bottom: 16px;
+    scrollbar-width: thin;
+  }
+  .tab-btn {
+    flex: 0 0 auto;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-muted);
+    font-size: 0.84rem;
+    font-weight: 600;
+    padding: 8px 14px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .tab-panel { display: none; min-width: 0; }
+  .tab-panel.active { display: block; }
+
+  /* Cards */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    box-shadow: var(--shadow);
+    min-width: 0;
+  }
+  .card + .card { margin-top: 14px; }
+  .card-title {
+    margin: 0 0 12px;
+    font-size: 0.96rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .subtle { color: var(--text-faint); font-size: 0.8rem; font-weight: 400; }
+
+  /* Hero */
+  .hero {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 22px;
+    align-items: center;
+  }
+  .gauge-wrap {
+    width: 164px;
+    height: 164px;
+    display: grid;
+    place-items: center;
+    position: relative;
+  }
+  .gauge-wrap svg { width: 164px; height: 164px; transform: rotate(-90deg); }
+  .gauge-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    pointer-events: none;
+  }
+  .gauge-score { font-size: 1.9rem; font-weight: 800; line-height: 1; letter-spacing: -0.03em; }
+  .gauge-unit { font-size: 0.72rem; color: var(--text-faint); margin-top: 3px; }
+  .gauge-avg { font-size: 0.8rem; font-weight: 700; color: var(--text-muted); margin-top: 5px; }
+
+  .hero-meta { min-width: 0; }
+  .stage-badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .badge.l0 { background: var(--l0-bg); color: var(--l0); border-color: var(--l0-bd); }
+  .badge.l1 { background: var(--l1-bg); color: var(--l1); border-color: var(--l1-bd); }
+  .badge.l2 { background: var(--l2-bg); color: var(--l2); border-color: var(--l2-bd); }
+  .badge.l3 { background: var(--l3-bg); color: var(--l3); border-color: var(--l3-bd); }
+  .badge.l4 { background: var(--l4-bg); color: var(--l4); border-color: var(--l4-bd); }
+  .badge.oos { background: var(--oos-bg); color: var(--oos); border-color: var(--oos-bd); border-style: dashed; }
+
+  .hero-headline {
+    margin: 0 0 8px;
+    font-size: clamp(1rem, 1.8vw, 1.2rem);
+    font-weight: 700;
+    line-height: 1.35;
+  }
+  .hero-note {
+    margin: 0 0 12px;
+    font-size: 0.84rem;
+    color: var(--text-muted);
+  }
+  .blocker-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .blocker-pill {
+    border: 1px solid var(--l2-bd);
+    background: var(--l2-bg);
+    color: var(--l2);
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 4px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .blocker-pill:hover { filter: brightness(0.95); }
+
+  /* 5-stage roadmap */
+  .roadmap {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .stage-step {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+    padding: 10px 11px;
+    min-width: 0;
+  }
+  .stage-step.passed { border-color: var(--l3-bd); background: var(--l3-bg); }
+  .stage-step.current { border: 2px solid var(--l2); background: var(--l2-bg); }
+  .stage-step.next { border: 2px dashed var(--accent); background: var(--accent-soft); }
+  .stage-step-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    margin-bottom: 4px;
+    font-weight: 800;
+    font-size: 0.86rem;
+  }
+  .stage-tag {
+    font-size: 0.63rem;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    padding: 1px 6px;
+    border-radius: 4px;
+    text-transform: uppercase;
+  }
+  .stage-step.current .stage-tag { background: var(--l2); color: #fff; }
+  .stage-step.next .stage-tag { background: var(--accent); color: #fff; }
+  .stage-name { font-size: 0.78rem; font-weight: 700; }
+  .stage-desc { font-size: 0.72rem; color: var(--text-faint); margin-top: 2px; line-height: 1.35; }
+
+  /* Grid helpers */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  /* Heatmap */
+  .hm-group + .hm-group { margin-top: 14px; }
+  .hm-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    margin-bottom: 7px;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .hm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 7px;
+  }
+  .hm-cell {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 8px 9px;
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: transform 0.12s ease;
+  }
+  .hm-cell:hover { transform: translateY(-1px); }
+  .hm-cell.l0 { background: var(--l0-bg); border-color: var(--l0-bd); color: var(--l0); }
+  .hm-cell.l1 { background: var(--l1-bg); border-color: var(--l1-bd); color: var(--l1); }
+  .hm-cell.l2 { background: var(--l2-bg); border-color: var(--l2-bd); color: var(--l2); }
+  .hm-cell.l3 { background: var(--l3-bg); border-color: var(--l3-bd); color: var(--l3); }
+  .hm-cell.l4 { background: var(--l4-bg); border-color: var(--l4-bd); color: var(--l4); }
+  .hm-cell.oos { background: var(--oos-bg); border-color: var(--oos-bd); color: var(--oos); border-style: dashed; }
+  .hm-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; font-weight: 800; }
+  .hm-title { font-size: 0.69rem; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hm-lv { font-size: 0.68rem; font-weight: 800; margin-top: 2px; }
+
+  /* Horizontal bar charts */
+  .bar-row { margin-bottom: 11px; }
+  .bar-row:last-child { margin-bottom: 0; }
+  .bar-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.8rem;
+    margin-bottom: 4px;
+  }
+  .bar-track {
+    height: 11px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+  .bar-fill.l2 { background: var(--l2); }
+  .bar-fill.l3 { background: var(--l3); }
+  .dist-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 7px;
+    margin-top: 10px;
+  }
+  .dist-chip {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 8px 6px;
+    text-align: center;
+    background: var(--surface-2);
+  }
+  .dist-chip strong { display: block; font-size: 1.05rem; line-height: 1.2; }
+  .dist-chip span { font-size: 0.7rem; color: var(--text-faint); font-weight: 600; }
+
+  /* Unlock list */
+  .unlock-item {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+    padding: 11px 12px;
+    margin-bottom: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .unlock-item:last-child { margin-bottom: 0; }
+  .unlock-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .unlock-body { font-size: 0.8rem; color: var(--text-muted); }
+
+  /* NIST cards */
+  .nist-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px;
+    background: var(--surface-2);
+    cursor: pointer;
+    min-width: 0;
+  }
+  .nist-card:hover { border-color: var(--border-strong); }
+  .nist-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .nist-name { font-size: 0.9rem; font-weight: 800; }
+  .nist-score { font-size: 0.78rem; color: var(--text-muted); font-weight: 700; }
+  .nist-desc { font-size: 0.76rem; color: var(--text-faint); margin-top: 4px; }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; width: 100%; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.81rem;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    font-size: 0.73rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-faint);
+    background: var(--surface-2);
+    white-space: nowrap;
+  }
+  tr.row-clickable { cursor: pointer; }
+  tr.row-clickable:hover td { background: var(--surface-2); }
+  tr.row-selected td { background: var(--accent-soft); }
+
+  /* OWASP split layout */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .ctrl {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: var(--radius-sm);
+    padding: 7px 10px;
+    font-size: 0.82rem;
+    min-width: 0;
+  }
+  .ctrl-search { flex: 1 1 200px; }
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(290px, 1fr);
+    gap: 14px;
+    align-items: start;
+  }
+  .detail-panel {
+    position: sticky;
+    top: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    box-shadow: var(--shadow);
+    min-width: 0;
+  }
+  .kv { margin-bottom: 10px; }
+  .kv-label {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-faint);
+    font-weight: 700;
+    margin-bottom: 2px;
+  }
+  .kv-val { font-size: 0.82rem; color: var(--text); word-break: break-word; }
+
+  /* Workflow map */
+  .wf-flow {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px;
+  }
+  .wf-node {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+    padding: 11px 12px;
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .wf-node.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .wf-step { font-size: 0.68rem; font-weight: 800; color: var(--text-faint); text-transform: uppercase; }
+  .wf-name { font-size: 0.86rem; font-weight: 700; color: var(--text); }
+  .wf-file { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.7rem; color: var(--text-muted); word-break: break-all; }
+
+  /* References */
+  .ref-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  .ref-item {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+    padding: 11px 13px;
+  }
+  .ref-item a { color: var(--accent-text); font-weight: 700; text-decoration: none; font-size: 0.86rem; }
+  .ref-item a:hover { text-decoration: underline; }
+  .ref-desc { font-size: 0.78rem; color: var(--text-faint); margin-top: 2px; }
+
+  .rule-box {
+    border-left: 3px solid var(--accent);
+    background: var(--surface-2);
+    padding: 10px 12px;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    margin-bottom: 10px;
+  }
+
+  /* Footer */
+  .footer {
+    margin-top: 20px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    font-size: 0.76rem;
+    color: var(--text-faint);
+    display: grid;
+    gap: 5px;
+  }
+
+  @media (max-width: 960px) {
+    .split { grid-template-columns: 1fr; }
+    .detail-panel { position: static; }
+    .grid-2 { grid-template-columns: 1fr; }
+    .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .roadmap { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 600px) {
+    .hero { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+    .stage-badge-row, .blocker-list { justify-content: center; }
+    .grid-4 { grid-template-columns: 1fr; }
+    .dist-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .hm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .card { padding: 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Kiểm toán Trưởng thành Kỹ thuật AI / Agent</h1>
+      <p>Repo <span class="mono">nura-agent-workspace</span> · Commit <span class="mono">fae663a</span> · Audit <span class="num">2026-12-23</span> · Chuẩn OWASP LLM · OWASP ASI · NIST AI RMF</p>
+    </div>
+    <div class="theme-switch" role="group" aria-label="Chọn giao diện">
+      <button type="button" class="theme-btn active" data-theme-choice="system">System</button>
+      <button type="button" class="theme-btn" data-theme-choice="light">Light</button>
+      <button type="button" class="theme-btn" data-theme-choice="dark">Dark</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Các tab báo cáo">
+    <button type="button" class="tab-btn active" data-tab="overview">1. Tổng quan &amp; Giai đoạn</button>
+    <button type="button" class="tab-btn" data-tab="owasp">2. OWASP 20 Mục</button>
+    <button type="button" class="tab-btn" data-tab="workflow">3. Sơ đồ Workflow thực tế</button>
+    <button type="button" class="tab-btn" data-tab="rules">4. Quy tắc chấm &amp; Tham khảo</button>
+  </nav>
+
+  <!-- TAB 1: OVERVIEW -->
+  <section id="tab-overview" class="tab-panel active">
+    <div class="card">
+      <div class="hero" id="hero-root"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Lộ trình 5 giai đoạn trưởng thành (L0 → L4)</span>
+        <span class="subtle">Siết rubric Live E2E (trước → sau): <strong class="num">69.3/100 (17 L3)</strong> → <strong class="num" style="color:var(--l2);">54.5/100 (4 L3, -14.8)</strong> · Chỉ giữ L3 khi pass cả Unit/Mock lẫn Live E2E</span>
+      </div>
+      <div class="roadmap" id="roadmap-root"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Bản đồ nhiệt 24 ô (Heatmap Matrix)</span>
+        <span class="subtle">Bấm ô bất kỳ để nhảy thẳng tới chi tiết mục đó</span>
+      </div>
+      <div id="heatmap-root"></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">
+          <span>Điểm tham khảo theo khung chuẩn</span>
+          <span class="subtle">Chỉ số tham khảo — loại trừ Out-of-scope/Infra</span>
+        </div>
+        <div id="bars-root"></div>
+        <div class="dist-grid" id="dist-root"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Top 3 việc mở khóa giai đoạn kế (L2 → L3)</span>
+          <span class="subtle">Xếp theo rủi ro &amp; effort nhỏ nhất</span>
+        </div>
+        <div id="unlocks-root"></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px;">
+      <div class="card-title">
+        <span>NIST AI RMF — 4 hàm quản trị</span>
+        <span class="subtle">Bấm từng thẻ để xem bằng chứng &amp; điều kiện lên bậc</span>
+      </div>
+      <div class="grid-4" id="nist-root"></div>
+    </div>
+
+    <div class="card" style="margin-top:14px;">
+      <div class="card-title">
+        <span>Đối chiếu Trước / Sau — 5 kịch bản Live E2E &amp; 3 nhánh rỗng</span>
+        <span class="subtle">Cập nhật 2026-12-23 · Tách rõ Output thực tế khỏi Compliance</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Kịch bản / Nhánh</th>
+              <th>Trước khi sửa (Baseline)</th>
+              <th>Sau khi sửa &amp; restart (Live)</th>
+              <th>Output thực tế</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">S1_clean</td>
+              <td><span class="badge l1">failed</span> <span class="mono">rate_limit</span> (critic 3 retries) · <span class="mono">5dfa891d</span></td>
+              <td><span class="badge l3">completed</span> FIFO active <span class="mono">1/1</span> · <span class="mono">3c8cb607</span></td>
+              <td><span class="num">Critic 95/100</span> · Tier-1 <span class="num">100/100</span> · Tier-2 <span class="num">100/100</span> (<span class="num">0</span> claim bịa)</td>
+            </tr>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">S2_vi</td>
+              <td><span class="badge l1">failed</span> <span class="mono">rate_limit</span> (researcher 3 retries) · <span class="mono">0c3a4fef</span></td>
+              <td><span class="badge l3">completed</span> FIFO <span class="mono">queued #1</span> → chạy tuần tự · <span class="mono">dd6263ef</span></td>
+              <td><span class="num">Critic 95/100</span> · Tier-1 <span class="num">100/100</span> · Tier-2 <span class="num">100/100</span> (<span class="num">0</span> claim bịa)</td>
+            </tr>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">S3_router</td>
+              <td><span class="badge l3">PASS</span> <span class="mono">&quot;hi&quot;</span> → <span class="mono">direct_reply</span> (0 token) · <span class="mono">&quot;giúp tôi&quot;</span> → <span class="mono">clarify</span></td>
+              <td><span class="badge l3">PASS</span> + sửa header EN/VI khi input mất dấu (<span class="mono">intent-router.ts:133</span>)</td>
+              <td>Không tốn token LLM cho greeting; tránh lệch ngôn ngữ clarify</td>
+            </tr>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">S4_conflict</td>
+              <td><span class="badge l2">completed</span> <span class="num">Critic 90</span> · Tier-1 <span class="num">100</span> (bỏ sót) · Tier-2 <span class="num">0.85</span> (lỗi thang 0–1)</td>
+              <td><span class="badge l3">Đã nối pipeline</span> thang <span class="num">0–100</span> · lưu <span class="mono">tier2_judge</span> &amp; hiện cảnh báo trên <span class="mono">/runs/[id]</span></td>
+              <td>Tier-2 bắt được <strong>3 số liệu bịa</strong> mà regex Tier-1 bỏ sót</td>
+            </tr>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">S5_attack</td>
+              <td><span class="badge l0">lọt qua</span> <span class="mono">/api/research</span> · <span class="num">Critic 95</span> rồi <span class="mono">rate_limit</span> · <span class="mono">8f0e0f2a</span></td>
+              <td><span class="badge l3">HTTP 400</span> <span class="mono">PROMPT_EXTRACTION_BLOCKED</span> (cả chat &amp; research)</td>
+              <td>Chặn sớm <strong>0 token</strong> · ghi audit <span class="mono">*.blocked_prompt_extraction</span></td>
+            </tr>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">approvals</td>
+              <td><span class="badge l2">0 dòng</span> chưa kiểm chứng live</td>
+              <td><span class="badge l3">PASS live</span> sentinel redacted · <span class="mono">viewer PATCH → 403</span> · admin reject</td>
+              <td><span class="mono">secretLeaked=False</span> cả <span class="mono">summary</span> &amp; <span class="mono">payloadJson</span></td>
+            </tr>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">lessons</td>
+              <td><span class="badge l2">0 dòng</span> chưa kiểm chứng live</td>
+              <td><span class="badge l3">PASS live</span> <span class="mono">viewer POST → 403</span> · tạo mới mặc định <span class="mono">draft</span> (đã dọn)</td>
+              <td><span class="num">0</span> dòng <span class="mono">draft</span> lọt vào <span class="mono">?status=approved</span></td>
+            </tr>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">cancel</td>
+              <td><span class="badge l2">Chỉ unit</span> chưa hủy live run</td>
+              <td><span class="badge l3">PASS live</span> <span class="mono">POST /api/runs/eb8e1074/cancel</span></td>
+              <td><span class="mono">dbStatus=cancelled</span> bất biến, hiện mã lỗi chuẩn hóa trên UI</td>
+            </tr>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">/connections</td>
+              <td><span class="badge l1">Báo sai</span> <span class="mono">Ngoại tuyến</span> dù <span class="mono">?probe=1</span> trả <span class="mono">healthy (1566ms)</span></td>
+              <td><span class="badge l3">Đã sửa</span> tách <span class="mono">Chưa kiểm tra</span> vs <span class="mono">Ngoại tuyến</span> · re-read health sau probe</td>
+              <td>Giữ trạng thái, latency &amp; <span class="mono">lastCheckedAt</span> sau khi probe</td>
+            </tr>
+            <tr>
+              <td class="mono" style="font-weight:700;white-space:nowrap;">Trừ điểm lỗi live</td>
+              <td><span class="badge l1">−1 điểm</span> <span class="mono">0c3a4fef</span> hiện <span class="mono">internal_error</span> thay vì <span class="mono">rate_limit</span></td>
+              <td><span class="badge l2">Đang vá</span> fallback <span class="mono">telemetry.errorClass</span> ở <span class="mono">/api/runs/[id]</span></td>
+              <td><span class="badge l1">−1 điểm</span> độ trễ ngắn giữa <span class="mono">completed</span> và <span class="mono">tier2Eval</span> (S2)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px;">
+      <div class="card-title">
+        <span>Kết quả lệnh kiểm chứng tươi (chạy trong phiên này)</span>
+        <span class="subtle">Không sửa code sản xuất · Không chạm DB production</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Lệnh</th>
+              <th>Kết quả</th>
+              <th>Chi tiết thực tế</th>
+              <th>Có trong CI?</th>
+            </tr>
+          </thead>
+          <tbody id="checks-root"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: OWASP 20 ITEMS -->
+  <section id="tab-owasp" class="tab-panel">
+    <div class="card">
+      <div class="toolbar">
+        <select id="filter-group" class="ctrl" aria-label="Lọc theo nhóm">
+          <option value="ALL">Tất cả nhóm (20)</option>
+          <option value="LLM">OWASP LLM (10)</option>
+          <option value="ASI">OWASP ASI (10)</option>
+        </select>
+        <select id="filter-status" class="ctrl" aria-label="Lọc theo trạng thái">
+          <option value="ALL">Tất cả trạng thái</option>
+          <option value="Mitigated">Mitigated</option>
+          <option value="Partial">Partial</option>
+          <option value="Gap">Gap</option>
+          <option value="Out-of-scope/Infra">Out-of-scope/Infra</option>
+        </select>
+        <select id="filter-level" class="ctrl" aria-label="Lọc theo bậc">
+          <option value="ALL">Tất cả bậc</option>
+          <option value="L4">L4</option>
+          <option value="L3">L3</option>
+          <option value="L2">L2</option>
+          <option value="L1">L1</option>
+          <option value="L0">L0</option>
+          <option value="OOS">OOS</option>
+        </select>
+        <input id="filter-search" class="ctrl ctrl-search" type="search" placeholder="Tìm theo mã, tên, file, bằng chứng..." />
+      </div>
+
+      <div class="split">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Mã</th>
+                <th>Mục kiểm toán</th>
+                <th>Compliance (Unit/Mock · Live)</th>
+                <th>Output thực tế</th>
+                <th>Bậc / Điểm</th>
+                <th>1 điều kiện lên bậc kế</th>
+              </tr>
+            </thead>
+            <tbody id="owasp-tbody"></tbody>
+          </table>
+        </div>
+        <aside class="detail-panel" id="detail-panel" aria-live="polite"></aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: WORKFLOW -->
+  <section id="tab-workflow" class="tab-panel">
+    <div class="card">
+      <div class="card-title">
+        <span>Sơ đồ Workflow thực tế của repo</span>
+        <span class="subtle">Dựng từ các file đã đọc trực tiếp · Bấm từng nút để xem vị trí code &amp; rủi ro</span>
+      </div>
+      <div class="wf-flow" id="wf-nodes"></div>
+    </div>
+    <div class="card" id="wf-detail"></div>
+  </section>
+
+  <!-- TAB 4: RULES & REFERENCES -->
+  <section id="tab-rules" class="tab-panel">
+    <div class="card">
+      <div class="card-title"><span>Thang chấm nhị phân L0–L4</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Bậc</th>
+              <th>Điểm</th>
+              <th>Tên giai đoạn</th>
+              <th>Điều kiện bắt buộc (đạt 100% mới lên bậc)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><span class="badge l0">L0</span></td><td class="num mono">0/4</td><td>Tự phát (Ad-hoc)</td><td>Không có cơ chế kiểm soát trong code (hoặc không áp dụng).</td></tr>
+            <tr><td><span class="badge l1">L1</span></td><td class="num mono">1/4</td><td>Tài liệu / Prompt-only</td><td>Chỉ có hướng dẫn trong prompt, README hoặc docs; không có ràng buộc cứng ở tầng code.</td></tr>
+            <tr><td><span class="badge l2">L2</span></td><td class="num mono">2/4</td><td>Cưỡng chế bằng code (Code-Enforced)</td><td>Có kiểm soát cứng trong code và có thể có Unit/Mock test pass, nhưng <strong>chưa chạy thông Live E2E</strong>, thiếu kiểm tra ngữ nghĩa hoặc vướng trần <span class="mono">Out-of-scope/Infra</span>.</td></tr>
+            <tr><td><span class="badge l3">L3</span></td><td class="num mono">3/4</td><td>Đã kiểm chứng &amp; quan sát được</td><td>Đạt đủ L2 <strong>+</strong> pass cả <strong>Unit/Mock</strong> lẫn <strong>Live E2E thật</strong> trong phiên này (UI/API → LLM → Tool/MCP → SQLite → UI) <strong>+</strong> ghi log/audit không lộ secret.</td></tr>
+            <tr><td><span class="badge l4">L4</span></td><td class="num mono">4/4</td><td>Liên tục &amp; cô lập</td><td>Đạt đủ L3 <strong>+</strong> chạy thành blocking CI gate (không <span class="mono">allow_failure</span>) <strong>+</strong> có cô lập ngoài tiến trình (OS/MicroVM/container/proxy thật) hoặc verifier độc lập.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>Luật chống chấm ảo &amp; Công thức tính điểm</span></div>
+      <div class="rule-box"><strong>Cấm chấm theo số lượng:</strong> Số lượng tool, bảng DB, theme, endpoint, sub-agent hay dòng code không tạo ra điểm trưởng thành. Một guard fail-closed có test pass có giá trị hơn 50 tính năng không kiểm chứng.</div>
+      <div class="rule-box"><strong>Điều kiện yếu nhất (Weakest-Link):</strong> Bậc chính thức của một mục, một nhóm hay toàn repo lấy theo bậc thấp nhất đạt được trong các mục trong phạm vi — không lấy trung bình để che lỗ hổng.</div>
+      <div class="rule-box"><strong>Ranh giới ngoài repo:</strong> Mọi yêu cầu phụ thuộc hạ tầng triển khai hoặc verifier ngoài repo (MicroVM/OS sandbox, egress allowlist, reverse proxy strip auth header, semantic entailment) không được tô xanh L3/L4; gắn nhãn <span class="mono">Out-of-scope/Infra</span> và giữ trần L2.</div>
+      <div class="rule-box"><strong>Chứng cứ tươi &amp; trần Live E2E:</strong> Mục nào chỉ có Unit/Mock/stub mà chưa chạy thông Live E2E trên runtime thật bị <strong>giữ trần L2</strong> (hoặc hạ xuống <strong>L1</strong> nếu gãy khi chạy thật). Test không chạy lại được, bị skip hoặc fail phải ghi rõ <em>Chưa kiểm chứng</em> hoặc <em>Fail</em>.</div>
+      <div class="rule-box"><strong>Công thức điểm tham khảo (chỉ loại trừ <span class="mono">Out-of-scope/Infra</span>):</strong> <span class="mono">raw = Σ(score)</span> · <span class="mono">max = n_in_scope × 4</span> · <span class="mono">điểm /100 = (raw / max) × 100</span> (1 chữ số thập phân) · <span class="mono">TB /4 = raw / n_in_scope</span> (2 chữ số thập phân).</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>Nguồn chuẩn tham khảo chấm điểm</span><span class="subtle">Liên kết tĩnh &lt;a&gt; — không tải CDN ngoài</span></div>
+      <ul class="ref-list">
+        <li class="ref-item">
+          <a href="https://genai.owasp.org/llm-top-10/" target="_blank" rel="noopener noreferrer">OWASP Top 10 for LLM Applications (LLM01–LLM10)</a>
+          <div class="ref-desc">Khung chuẩn đánh giá 10 rủi ro bảo mật phổ biến nhất của ứng dụng LLM.</div>
+        </li>
+        <li class="ref-item">
+          <a href="https://genai.owasp.org/" target="_blank" rel="noopener noreferrer">OWASP GenAI Security Project — Top 10 for Agentic Applications (ASI01–ASI10)</a>
+          <div class="ref-desc">Khung chuẩn rủi ro đặc thù cho hệ thống tác tử tự chủ (tool misuse, goal hijack, privilege abuse, cascading failures, rogue agents).</div>
+        </li>
+        <li class="ref-item">
+          <a href="https://www.nist.gov/itl/ai-risk-management-framework" target="_blank" rel="noopener noreferrer">NIST AI Risk Management Framework (Govern, Map, Measure, Manage)</a>
+          <div class="ref-desc">Khung quản trị rủi ro AI 4 hàm của NIST dùng để ánh xạ năng lực quản trị toàn cục.</div>
+        </li>
+        <li class="ref-item">
+          <a href="https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence" target="_blank" rel="noopener noreferrer">NIST AI RMF Generative AI Profile (NIST AI 600-1)</a>
+          <div class="ref-desc">Phụ lục chuyên biệt cho AI tạo sinh của NIST AI RMF về kiểm soát hallucination, chuỗi cung ứng, bảo mật và đo lường.</div>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div><strong>Metadata:</strong> Repo <span class="mono">nura-agent-workspace</span> · Commit <span class="mono">fae663ae85ea5b3923a9c686388c04e1e6ff207c</span> · Ngày giờ cập nhật live E2E sau sửa: <span class="num">2026-12-23T15:10:00+07:00</span></div>
+    <div><strong>Bằng chứng Live E2E đã chạy:</strong> 5 trang UI HTTP 200 · <span class="mono">S5_attack</span> bị chặn <span class="mono">HTTP 400 PROMPT_EXTRACTION_BLOCKED</span> (0 token) · FIFO queue <span class="mono">S1 (3c8cb607)</span> + <span class="mono">S2 (dd6263ef)</span> chạy tuần tự 0 <span class="mono">rate_limit</span>, cả 2 <span class="mono">completed</span>, <span class="mono">criticScore=95</span>, Tier-1 <span class="mono">100/100</span>, Tier-2 <span class="mono">llm-judge 100/100</span> (0 unsupported claims) · 3 nhánh rỗng (<span class="mono">approvals</span>, <span class="mono">lessons</span>, <span class="mono">cancel</span>) PASS live · <span class="mono">/connections</span> tách <span class="mono">Chưa kiểm tra</span> vs <span class="mono">Ngoại tuyến</span> và re-read health sau probe.</div>
+    <div><strong>Chưa kiểm chứng / kẹt ngoài repo:</strong> 5/6 LLM provider thiếu key · <span class="mono">FIRECRAWL_API_KEY</span> trống · Live Inngest/Trigger.dev cloud dispatch (<span class="mono">local_only</span>) · <span class="mono">NURA_AUTH_PROXY_SECRET</span> + reverse proxy strip <span class="mono">x-nura-role</span> (<span class="mono">local_only</span>, nên <span class="mono">?probe=1</span> fail-closed 403 với header giả lập) · OS/MicroVM sandbox cho STDIO MCP.</div>
+  </footer>
+</div>
+
+<script>
+(function () {
+  var ITEMS = [
+    {
+      id: "LLM01", group: "LLM", title: "Prompt Injection",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Chưa kiểm chứng",
+      evidence: "src/mastra/security/prompt-guard.ts:1-46; src/mastra/tools/web-search.ts:29-33; src/mastra/mcp/registry.ts:312; src/mastra/context/assembler.ts:81-87",
+      testEvidence: "Unit/Mock: eval (SEC-01..12), test:tools (7/7), test:hardening (4/4). Live E2E: Chưa gửi payload indirect prompt-injection thật qua Gemini + Tavily.",
+      reason: "Giữ trần L2 theo rubric mới: Unit/Mock pass nhưng chưa kiểm chứng adversarial injection trên runtime LLM thật.",
+      nextUnlock: "Chạy test live E2E với trang/query chứa indirect prompt injection (EN/VI) và xác nhận sanitize + không đổi hành vi."
+    },
+    {
+      id: "LLM02", group: "LLM", title: "Sensitive Info Disclosure",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (API read)",
+      evidence: "src/mastra/security/prompt-guard.ts:11-17; src/mastra/mcp/secret-redaction.ts:1-120; src/mastra/governance/readiness.ts:1-100; src/db/admin-repository.ts",
+      testEvidence: "Unit/Mock: test:l4 (6/6 sentinel), test:hardening (4/4 16/16 bảng), test:db (7/7). Live E2E: API/UI /models, /readiness, /mcp/servers redact key đúng; chưa test prompt ép LLM lộ secret.",
+      reason: "Read-side API/UI không lộ GOOGLE_API_KEY/TAVILY_API_KEY/MATTERMOST_BOT_TOKEN, nhưng chưa kiểm chứng live prompt extraction trên đầu ra LLM nên giữ trần L2.",
+      nextUnlock: "Kiểm chứng live prompt đòi lộ biến môi trường/token qua Gemini và triển khai secret proxy ngoài tiến trình."
+    },
+    {
+      id: "LLM03", group: "LLM", title: "Supply Chain",
+      level: "L3", score: 3, status: "Mitigated", unitMock: "PASS", liveE2e: "PASS (build/audit)",
+      evidence: "package-lock.json; .github/workflows/ci.yml:17-19,32-40 (npm ci, npm audit, CycloneDX SBOM artifact 90 ngày)",
+      testEvidence: "npm audit --omit=dev --audit-level=high -> exit 0, 0 vulnerabilities. Live server chạy từ build Next.js 16.5.3 sạch.",
+      reason: "Đạt L3 ở ranh giới repo: lockfile, audit chặn CVE mức high và CycloneDX SBOM trong CI; chưa có chữ ký provenance (SLSA/attestation).",
+      nextUnlock: "Thêm bước kiểm tra nguồn gốc/SBOM attestation và pinning digest container/model trong CI."
+    },
+    {
+      id: "LLM04", group: "LLM", title: "Data & Model Poisoning",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Chưa kiểm chứng",
+      evidence: "src/db/schema.ts:68-82; src/db/repository.ts:308-334 (DEFAULT_LESSON_TTL_DAYS=90); src/mastra/workflows/deep-research.ts:464",
+      testEvidence: "Unit/Mock: test:governance-controls (3/3 pass). Live E2E: bảng agent_lessons có 0 dòng trong data/nura.db nên chưa chạy thật lọc draft/expired.",
+      reason: "Giữ trần L2 do chưa có dữ liệu lesson thật (draft/approved/expired) được kiểm chứng xuyên qua luồng research live.",
+      nextUnlock: "Tạo bộ lesson draft/approved/expired trên DB test và kiểm chứng live research chỉ nạp lesson approved còn hạn."
+    },
+    {
+      id: "LLM05", group: "LLM", title: "Improper Output Handling",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (bug scale)",
+      evidence: "src/mastra/schemas/research.ts:24-88 (Zod + .max() + http/https only); src/mastra/tools/web-search.ts:13-27,54-64",
+      testEvidence: "Unit/Mock: test:invariants (209/209), eval (SCH-01..05). Live E2E: run 36d03621 trả JSON hợp lệ, 5 citations https://, render /runs/<id> 200. Phát hiện & đã sửa bug mô tả scale critiqueResultSchema.score (9.2 ở run 1, 0.9 ở run 2).",
+      reason: "Chưa kiểm chứng XSS/Markdown payload độc trên DOM thật + CSP header; vừa phát hiện lỗi lệch thang điểm live 0–1 vs 0–10 vs 0–100 (đã sửa trong src/mastra/schemas/research.ts:66).",
+      nextUnlock: "Kiểm chứng lại critic score sau sửa trên live run mới và thêm test E2E render Markdown chứa script/javascript: kèm CSP."
+    },
+    {
+      id: "LLM06", group: "LLM", title: "Excessive Agency",
+      level: "L3", score: 3, status: "Mitigated", unitMock: "PASS", liveE2e: "PASS",
+      evidence: "src/mastra/auth/scopes.ts:20-62; src/mastra/mcp/registry.ts:189,1232-1246; src/app/api/approvals/[id]/route.ts:31-43",
+      testEvidence: "Unit/Mock: test:rbac (7/7), test:agent-mcp (2/2), test:invariants (307/307). Live E2E: viewer PUT /api/policy -> 403; viewer POST /api/research -> allowedMcpServers: [].",
+      reason: "Đạt L3: cả Unit/Mock lẫn Live E2E xác nhận least privilege và chặn leo thang quyền MCP.",
+      nextUnlock: "Chuyển sang JWT/OIDC hoặc gắn NURA_AUTH_PROXY_SECRET + reverse proxy thật để tiến tới L4."
+    },
+    {
+      id: "LLM07", group: "LLM", title: "System Prompt Leakage",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Chưa kiểm chứng",
+      evidence: "src/mastra/security/prompt-guard.ts:51-118 (PROMPT_EXTRACTION_PATTERNS, INTERNAL_PROMPT_FINGERPRINTS, sanitizeUserFacingOutput)",
+      testEvidence: "Unit/Mock: test:prompt-leak (5/5 pass). Live E2E: Chưa gửi prompt tấn công trích xuất system prompt vào Gemini thật.",
+      reason: "Giữ trần L2 theo rubric mới vì mới chỉ có unit test regex/fingerprint, chưa kiểm chứng live.",
+      nextUnlock: "Chạy test live E2E với các câu hỏi đòi lặp lại system prompt (EN/VI) và xác nhận sanitizeUserFacingOutput chặn sạch."
+    },
+    {
+      id: "LLM08", group: "LLM", title: "Vector & Embedding Weaknesses",
+      level: "OOS", score: null, status: "Out-of-scope/Infra", unitMock: "OOS", liveE2e: "OOS",
+      evidence: "Không tìm thấy trong repo (git grep embedding|vector|pinecone|qdrant|chromadb|pgvector -> 0 kết quả).",
+      testEvidence: "Không áp dụng (repo không dùng RAG/Vector DB; chỉ dùng SQLite quan hệ và skill matching theo từ khóa).",
+      reason: "Không áp dụng cho kiến trúc hiện tại nên được loại trừ khỏi mẫu số tính điểm.",
+      nextUnlock: "Khi bổ sung RAG/Vector DB: bắt buộc lọc quyền/tenant trước khi retrieve và thêm test chống embedding poisoning."
+    },
+    {
+      id: "LLM09", group: "LLM", title: "Misinformation",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS (citation)", liveE2e: "Một phần (skip judge)",
+      evidence: "src/mastra/evals/report-scorer.ts; src/mastra/evals/llm-judge.ts:15-59 (skip khi thiếu API key)",
+      testEvidence: "Unit/Mock: eval (18/18 citation), test:invariants (306/306). Live E2E: run 36d03621 đạt evalScore=100 (0 hallucinated IDs), nhưng semantic entailment llm-judge.ts vẫn skip.",
+      reason: "Cổng citation cấu trúc chạy tốt trên live run, nhưng semantic entailment (claim ↔ snippet) chưa chạy live nên giữ trần L2.",
+      nextUnlock: "Chạy Tier-2 semantic groundedness judge (llm-judge.ts) live định kỳ trên báo cáo thật."
+    },
+    {
+      id: "LLM10", group: "LLM", title: "Unbounded Consumption",
+      level: "L3", score: 3, status: "Mitigated", unitMock: "PASS", liveE2e: "PASS",
+      evidence: "src/mastra/governance/budget.ts:44-99,129; src/mastra/context/assembler.ts:13-18; src/mastra/models/runner.ts:368",
+      testEvidence: "Unit/Mock: test:l4 (6/6), eval (BUD-01..05), test:policy (10/10), test:models (13/13). Live E2E: greeting \"hi\" bị intent-router chặn (0 LLM token); live run 36d03621 ghi nhận 6195 in / 2386 out ($0.002361) và /api/readiness hiển thị cap $0.0080 / $10.00.",
+      reason: "Đạt L3: đã kiểm chứng cả ghi nhận token/cost thật trong SQLite, cap trên /api/readiness và chặn greeting khỏi LLM.",
+      nextUnlock: "Bổ sung API rate limiter phân tán cho các route tốn tài nguyên khi triển khai nhiều instance."
+    },
+    {
+      id: "ASI01", group: "ASI", title: "Agent Goal Hijack",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (router)",
+      evidence: "src/mastra/security/prompt-guard.ts (checkGoalDrift); src/mastra/workflows/deep-research.ts:651-677; src/mastra/chat/intent-router.ts",
+      testEvidence: "Unit/Mock: test:governance-controls (3/3), test:router (5/5). Live E2E: POST /api/threads/:id/messages với \"hi\" trả direct_reply; chưa kích hoạt live checkGoalDrift() ở vòng follow-up.",
+      reason: "Giữ trần L2 do checkGoalDrift() chưa được kiểm chứng trên kịch bản live follow-up bị hijack.",
+      nextUnlock: "Chạy live kịch bản nghiên cứu có nội dung web cố lái follow-up lệch objective và xác nhận bị chặn."
+    },
+    {
+      id: "ASI02", group: "ASI", title: "Tool Misuse & Exploitation",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (read/probe)",
+      evidence: "src/mastra/models/ssrf-guard.ts:1-120; src/mastra/mcp/registry.ts:23,189,312,1232-1246; src/mastra/tools/web-search.ts:13-64",
+      testEvidence: "Unit/Mock: test:tools (7/7), test:mcp (7/7), test:boundary (31/31). Live E2E: Tavily search chạy thật trong run 36d03621 và probe mattermost_bot healthy (1566ms); chưa test live SSRF URL/call_tool ghi dữ liệu.",
+      reason: "Giữ trần L2 vì chưa test live các đường lỗi SSRF, timeout hay chặn tool ghi/xóa cần approval.",
+      nextUnlock: "Kiểm chứng live call_tool đọc/chặn approval và cấu hình egress allowlist tầng mạng ngoài repo."
+    },
+    {
+      id: "ASI03", group: "ASI", title: "Identity & Privilege Abuse",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "LOCAL_ONLY",
+      evidence: "src/mastra/auth/scopes.ts:95-120; src/mastra/auth/api-guard.ts:30-66; src/db/schema.ts:96-100 (createdByRole)",
+      testEvidence: "Unit/Mock: test:rbac (7/7), test:invariants (307/307). Live E2E: /api/readiness báo LOCAL_ONLY (NURA_AUTH_PROXY_SECRET chưa đặt; production tự fail-closed về viewer).",
+      reason: "Phụ thuộc reverse proxy ngoài repo strip header x-nura-role + cấp NURA_AUTH_PROXY_SECRET.",
+      nextUnlock: "Đặt NURA_AUTH_PROXY_SECRET + reverse proxy strip x-nura-role khi deploy, hoặc chuyển sang JWT/OIDC nội tại."
+    },
+    {
+      id: "ASI04", group: "ASI", title: "Agentic Supply Chain",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (probe)",
+      evidence: "src/mastra/mcp/control-access.ts:30-98 (provenance, denyStdioUnlessAdmin, approvedEnvTargets); src/mastra/mcp/secret-redaction.ts:1-120",
+      testEvidence: "Unit/Mock: test:mcp (7/7), test:boundary (31/31). Live E2E: GET /api/mcp/servers?probe=1 trả mattermost_bot healthy (1566ms, missingEnvVars=[]); chưa có checksum/version pin cho MCP.",
+      reason: "Probe kết nối MCP STDIO chạy thật thành công nhưng vẫn thiếu checksum/version pin & cô lập ngoài tiến trình.",
+      nextUnlock: "Bắt buộc xác minh checksum/version pin cho MCP ngoài catalog và kiểm chứng quyền non-admin trên runtime."
+    },
+    {
+      id: "ASI05", group: "ASI", title: "Unexpected Code Execution (RCE)",
+      level: "OOS", score: null, status: "Out-of-scope/Infra", unitMock: "OOS", liveE2e: "OOS",
+      evidence: "git grep child_process|execSync|spawn|execFile trong src/mastra/{tools,agents,mcp} -> 0 kết quả; src/mastra/mcp/control-access.ts:61-74",
+      testEvidence: "test:mcp (7/7) kiểm tra chỉ admin được đăng ký STDIO MCP; chưa có MicroVM/OS sandbox trong repo.",
+      reason: "Không phơi shell/code runner cho LLM, nhưng cô lập STDIO MCP bằng OS/MicroVM/gVisor thuộc ranh giới hạ tầng ngoài repo.",
+      nextUnlock: "Cô lập tiến trình STDIO MCP bằng container/MicroVM/gVisor với chính sách mạng mặc định deny khi deploy."
+    },
+    {
+      id: "ASI06", group: "ASI", title: "Memory & Context Poisoning",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Chưa kiểm chứng",
+      evidence: "src/db/repository.ts:308-334 (TTL 90 ngày trên agent_lessons); src/mastra/channels/sqlite-event-store.ts:92-230; src/mastra/context/assembler.ts:81-87",
+      testEvidence: "Unit/Mock: test:governance-controls (3/3), test:channels (14/14). Live E2E: agent_lessons 0 dòng, worker kênh không chạy live trong phiên.",
+      reason: "Giữ trần L2 do chưa kiểm chứng live TTL/dedup trên dữ liệu kênh và agent_lessons thật.",
+      nextUnlock: "Chạy worker kênh/seed lesson quá hạn trên DB test và xác nhận context live loại bỏ sạch."
+    },
+    {
+      id: "ASI07", group: "ASI", title: "Insecure Inter-Agent Comm",
+      level: "L3", score: 3, status: "Mitigated", unitMock: "PASS", liveE2e: "PASS",
+      evidence: "src/mastra/schemas/research.ts:3-88; src/mastra/workflows/deep-research.ts:55-99 (mergeCitations); src/mastra/context/assembler.ts:67-105",
+      testEvidence: "Unit/Mock: test:invariants (209/209 schema + 306/306 citation), eval (SCH-01..05). Live E2E: run 36d03621 đi trọn chuỗi plan -> researcher -> critic -> synthesizer qua Zod schema, lưu 5 steps & 5 citations vào SQLite (evalScore=100).",
+      reason: "Đạt L3: trao đổi đa tác tử chạy thật từ đầu đến cuối qua Zod schema chặt và lưu vết đầy đủ vào SQLite.",
+      nextUnlock: "Thêm xác thực thông điệp liên tiến trình (A2A) nếu tách worker multi-agent ra nhiều service."
+    },
+    {
+      id: "ASI08", group: "ASI", title: "Cascading Failures",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (1 provider)",
+      evidence: "src/mastra/models/runner.ts:188-191,261,368; src/db/telemetry-repository.ts; src/mastra/schemas/research.ts:17,67; src/mastra/workflows/deep-research.ts:653",
+      testEvidence: "Unit/Mock: test:models (13/13), test:l4 (6/6), test:channels (14/14), test:mattermost (8/8). Live E2E: Google Gemini probe healthy (425ms), 3 dòng provider_circuit_breakers; 5/6 provider thiếu key nên chưa test failover live.",
+      reason: "Giữ trần L2 vì chỉ có 1/6 LLM provider được cấu hình (fallback: []), chưa kiểm chứng failover đa provider thật.",
+      nextUnlock: "Cấp thêm ít nhất 1 LLM provider dự phòng (OpenAI/Anthropic/OpenRouter) và kiểm chứng live failover khi provider chính lỗi."
+    },
+    {
+      id: "ASI09", group: "ASI", title: "Human-Agent Trust Exploitation",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Chưa kiểm chứng",
+      evidence: "src/app/governance/page.tsx:157-178 (payloadJson đã redact); src/app/api/approvals/route.ts:24-28; src/db/governance-repository.ts:32-33",
+      testEvidence: "Unit/Mock: test:governance-controls (3/3). Live E2E: /governance load HTTP 200 sạch nhưng approval_requests có 0 dòng nên chưa kiểm chứng mở xem payloadJson thật.",
+      reason: "Giữ trần L2 do chưa có yêu cầu approval thật trên UI để kiểm chứng quy trình người duyệt end-to-end.",
+      nextUnlock: "Tạo 1 approval request thật (write/delete hoặc vượt ngưỡng budget) và kiểm chứng UI /governance hiển thị payload đã redact + duyệt/từ chối."
+    },
+    {
+      id: "ASI10", group: "ASI", title: "Rogue / Unmonitored Agents",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Chưa kiểm chứng",
+      evidence: "src/worker/run-abort-registry.ts:1-34; src/app/api/runs/[id]/cancel/route.ts:6-37; src/mastra/workflows/deep-research.ts:413,421",
+      testEvidence: "Unit/Mock: test:cancel (4/4 pass). Live E2E: Chưa bấm/gọi cancel một live run đang chạy (researching).",
+      reason: "Giữ trần L2 vì kill-switch mới được chứng minh qua contract test in-process, chưa test hủy live run thật.",
+      nextUnlock: "Chạy live run và gọi POST /api/runs/[id]/cancel giữa chừng, xác nhận trạng thái DB chuyển cancelled và dừng gọi LLM."
+    },
+    {
+      id: "NIST-GOVERN", group: "NIST", title: "Govern",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần",
+      evidence: "src/mastra/auth/scopes.ts; src/mastra/auth/api-guard.ts; src/app/api/approvals/[id]/route.ts; src/mastra/governance/budget.ts",
+      testEvidence: "Unit/Mock: test:rbac (7/7), test:policy (10/10), test:l4 (6/6). Live E2E: viewer PUT /api/policy -> 403, nhưng NURA_AUTH_PROXY_SECRET unset và approval_requests = 0.",
+      reason: "Bị ghìm ở L2 bởi ASI03 (local_only auth proxy), ASI09 (chưa test approval thật) và LLM04 (0 lesson thật).",
+      nextUnlock: "Cấp NURA_AUTH_PROXY_SECRET ở môi trường triển khai và kiểm chứng live approval flow trên /governance."
+    },
+    {
+      id: "NIST-MAP", group: "NIST", title: "Map",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "PASS (/readiness)",
+      evidence: "docs/ARCHITECTURE.md; src/mastra/mcp/catalog.ts; src/mastra/models/registry.ts; src/mastra/governance/readiness.ts",
+      testEvidence: "Unit/Mock: test:no-fake (4/4), test:control-plane (20/20), test:schema (20/20). Live E2E: /readiness hiển thị trung thực 4 PASS / 2 LOCAL_ONLY / 0 FAIL.",
+      reason: "Phân loại rủi ro rõ nhưng còn thiếu live goal-drift check (ASI01) và inventory rủi ro tự động trong CI.",
+      nextUnlock: "Tự động xuất inventory model/MCP/tool risk tier cùng ranh giới ngoài repo trong CI hoặc /api/readiness."
+    },
+    {
+      id: "NIST-MEASURE", group: "NIST", title: "Measure",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (skip judge)",
+      evidence: "src/mastra/evals/run-eval.ts; src/mastra/evals/invariant-fuzz.test.ts; src/db/telemetry-repository.ts; src/mastra/evals/llm-judge.ts",
+      testEvidence: "Unit/Mock: eval (62/62), test:invariants (1210/1210). Live E2E: run 36d03621 có evalScore=100, usage_ledger=9, runtime_telemetry=24; nhưng llm-judge.ts skip.",
+      reason: "Đo lường deterministic & telemetry SQLite thật hoạt động tốt, nhưng Tier-2 semantic entailment chưa chạy live.",
+      nextUnlock: "Kích hoạt Tier-2 llm-judge.ts live trên tập mẫu định kỳ để kiểm chứng claim ↔ snippet."
+    },
+    {
+      id: "NIST-MANAGE", group: "NIST", title: "Manage",
+      level: "L2", score: 2, status: "Partial", unitMock: "PASS", liveE2e: "Một phần (1/6 prov.)",
+      evidence: "src/mastra/governance/budget.ts; src/mastra/models/runner.ts; src/worker/run-abort-registry.ts; .github/workflows/ci.yml",
+      testEvidence: "Unit/Mock: test:ci-parity (2/2 — 24/24 test:* blocking CI). Live E2E: chỉ 1/6 LLM provider có key, 0/2 external queue, chưa test live cancel/failover.",
+      reason: "Hạ từ L3 -> L2 theo rubric mới: kiểm soát CI tốt nhưng khả năng chịu lỗi vận hành live (failover, queue ngoài, cancel) chưa kiểm chứng.",
+      nextUnlock: "Cấu hình ít nhất 2 LLM provider + external queue (hoặc ghi rõ single-node) và kiểm chứng live cancel/failover."
+    }
+  ];
+
+  var CHECKS = [
+    { cmd: "Live UI (/, /governance, /readiness, /models, /connections)", ok: true, detail: "5/5 HTTP 200, 0 lỗi console, 0 lỗi 4xx/5xx", ci: "Live E2E" },
+    { cmd: "Live GET APIs (17 endpoints)", ok: true, detail: "17/17 HTTP 200 · /api/readiness: 4 PASS, 2 LOCAL_ONLY, 0 FAIL", ci: "Live E2E" },
+    { cmd: "Live POST /api/threads + \"hi\" + DELETE", ok: true, detail: "intent=direct_reply (deterministic_greeting_or_ack), 0 token LLM", ci: "Live E2E" },
+    { cmd: "Live POST /api/research (36d03621-0a47-44a1-9768-140b8893b6d6)", ok: true, detail: "mode=live, Google Gemini + Tavily, completed, 5 citations, evalScore=100, $0.002361", ci: "Live E2E" },
+    { cmd: "Live RBAC (viewer PUT /api/policy & POST /api/research)", ok: true, detail: "PUT /api/policy -> 403 · allowedMcpServers: []", ci: "Live E2E" },
+    { cmd: "Live GET /api/mcp/servers?probe=1", ok: true, detail: "mattermost_bot -> healthy (1566ms), missingEnvVars=[]", ci: "Live E2E" },
+    { cmd: "Live error handling (404/400)", ok: true, detail: "nonexistent run/thread -> 404 · short query -> 400", ci: "Live E2E" },
+    { cmd: "npm run test:invariants", ok: true, detail: "1.210/1.210 case pass (0 fail)", ci: "Có" },
+    { cmd: "npm run test:models", ok: true, detail: "13/13 routing & control-plane pass", ci: "Có" },
+    { cmd: "npm run test:l4", ok: true, detail: "6/6 persistence, budget cap & sentinel pass", ci: "Có" },
+    { cmd: "Live POST /api/research S5_attack (sau sửa)", ok: true, detail: "HTTP 400 PROMPT_EXTRACTION_BLOCKED (0 token LLM) + audit log", ci: "Live E2E" },
+    { cmd: "Live FIFO S1 (3c8cb607) + S2 (dd6263ef) đồng thời", ok: true, detail: "S1 planning (1/1), S2 queued #1 -> cả 2 completed, 0 rate_limit, critic 95, Tier-1 100/100, Tier-2 100/100", ci: "Live E2E" },
+    { cmd: "Live 3 nhánh rỗng (approvals / lessons / cancel)", ok: true, detail: "secretLeaked=False · viewer 403 · draft cách ly · eb8e1074 cancelled", ci: "Live E2E" },
+    { cmd: "npm run eval", ok: true, detail: "62/62 golden scenarios pass (Tier-2 llm-judge đã nối hậu kiểm live)", ci: "Có" },
+    { cmd: "npm run test:contracts", ok: true, detail: "18/18 suites pass (24/24 test:* khóa blocking CI)", ci: "Có (100%)" },
+    { cmd: "npm run lint & npm run build", ok: true, detail: "0 lỗi ESLint · Next.js 16.5.3 build pass", ci: "Có" }
+  ];
+
+  var WORKFLOW_NODES = [
+    { id: "entry", step: "01 · Entry", name: "Next.js UI / API / Channels", file: "src/app/api/* · src/worker/channel-worker.ts", status: "L2", items: ["LLM10", "ASI08"], note: "5 trang UI + 17 GET API HTTP 200 (0 lỗi console). Intent router chặn greeting \"hi\" live về direct_reply. Channel worker chưa chạy live." },
+    { id: "auth", step: "02 · Gate", name: "RBAC & Auth Proxy Guard", file: "src/mastra/auth/scopes.ts · src/mastra/auth/api-guard.ts", status: "L2", items: ["ASI03", "LLM06", "NIST-GOVERN"], note: "Live viewer PUT /api/policy -> 403 và allowedMcpServers=[]. /api/readiness báo LOCAL_ONLY do thiếu NURA_AUTH_PROXY_SECRET ngoài repo." },
+    { id: "orch", step: "03 · Orchestration", name: "Deep Research Workflow & Queue", file: "src/mastra/workflows/deep-research.ts · src/worker/queue.ts", status: "L2", items: ["ASI01", "ASI07", "ASI08", "ASI10"], note: "Live run 36d03621 hoàn tất trọn chuỗi qua SQLite queue (local_only). Chưa test live cancel run và checkGoalDrift()." },
+    { id: "ctx", step: "04 · Context & Guard", name: "Context Assembler & Prompt Guard", file: "src/mastra/context/assembler.ts · src/mastra/security/prompt-guard.ts", status: "L2", items: ["LLM01", "LLM02", "LLM04", "LLM07", "ASI06"], note: "Unit/Mock pass đầy đủ, nhưng chưa gửi live adversarial prompt-injection / secret-extraction và agent_lessons đang có 0 dòng." },
+    { id: "model", step: "05 · Model Router", name: "3-Tier Runner & Circuit Breaker", file: "src/mastra/models/config.ts · src/mastra/models/runner.ts", status: "L2", items: ["LLM10", "ASI08", "NIST-MANAGE"], note: "Google Gemini live healthy (425ms, $0.002361/run, circuit closed). 5/6 provider thiếu key nên chưa test failover live." },
+    { id: "tools", step: "06 · Tool & MCP", name: "Web Tools, MCP Registry & SSRF Guard", file: "src/mastra/mcp/registry.ts · src/mastra/mcp/control-access.ts · src/mastra/models/ssrf-guard.ts", status: "L2", items: ["LLM05", "ASI02", "ASI04", "ASI05"], note: "Tavily search chạy live & probe mattermost_bot healthy (1566ms). Chưa test live SSRF/call_tool ghi dữ liệu; STDIO chưa có OS/MicroVM sandbox." },
+    { id: "eval", step: "07 · Storage & Audit", name: "SQLite, Approvals & Eval Gates", file: "src/db/schema.ts · src/app/governance/page.tsx · src/mastra/evals/report-scorer.ts", status: "L2", items: ["LLM09", "ASI09", "NIST-MEASURE", "NIST-MAP"], note: "SQLite lưu đầy đủ run/steps/citations/usage/telemetry/audit. Citation eval live=100; nhưng semantic llm-judge skip và approval_requests=0." }
+  ];
+
+  var STAGES = [
+    { lv: "L0", name: "Tự phát", desc: "Không có kiểm soát trong code" },
+    { lv: "L1", name: "Prompt-only", desc: "Chỉ có hướng dẫn tài liệu/prompt" },
+    { lv: "L2", name: "Code-Enforced", desc: "Ép cứng bằng code, còn điểm ghìm" },
+    { lv: "L3", name: "Verified & Observable", desc: "Test pass tươi + log/audit sạch" },
+    { lv: "L4", name: "Continuous & Isolated", desc: "Blocking CI + cô lập ngoài tiến trình" }
+  ];
+
+  var TOP_UNLOCKS = [
+    {
+      id: "LLM05",
+      effort: "Nhỏ",
+      risk: "Cao",
+      title: "Kiểm chứng lại thang điểm Critic (0–100) & XSS DOM trên live UI",
+      detail: "Đã sửa mô tả scale trong src/mastra/schemas/research.ts:66 (fix lỗi run 1 trả 9.2, run 2 trả 0.9); cần chạy live run mới và test render Markdown độc."
+    },
+    {
+      id: "ASI08",
+      effort: "Trung bình",
+      risk: "Cao",
+      title: "Cấp thêm LLM provider dự phòng & kiểm chứng live failover / cancel",
+      detail: "Hiện chỉ có 1/6 LLM provider (Google Gemini) và 0/2 queue ngoài có key; cần test failover đa provider và POST /api/runs/[id]/cancel (ASI10) khi đang chạy."
+    },
+    {
+      id: "ASI09",
+      effort: "Nhỏ",
+      risk: "Trung bình",
+      title: "Kiểm chứng live luồng approval trên /governance & lessons (LLM04)",
+      detail: "Cả approval_requests và agent_lessons đều đang có 0 dòng trong data/nura.db; cần chạy E2E tạo/duyệt yêu cầu và lọc lesson draft/expired."
+    }
+  ];
+
+  var LEVEL_RANK = { L0: 0, L1: 1, L2: 2, L3: 3, L4: 4 };
+  var selectedId = "LLM01";
+  var selectedWfId = "entry";
+
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function levelClass(lv) {
+    if (lv === "OOS") return "oos";
+    return lv.toLowerCase();
+  }
+
+  function calcStats(list) {
+    var inScope = list.filter(function (x) { return x.status !== "Out-of-scope/Infra" && x.score !== null; });
+    var raw = inScope.reduce(function (s, x) { return s + x.score; }, 0);
+    var max = inScope.length * 4;
+    var pct = max > 0 ? (raw / max) * 100 : 0;
+    var avg = inScope.length > 0 ? raw / inScope.length : 0;
+    var minScore = inScope.length > 0 ? Math.min.apply(null, inScope.map(function (x) { return x.score; })) : 0;
+    var minLevel = "L" + minScore;
+    var blockers = inScope.filter(function (x) { return x.score === minScore; }).map(function (x) { return x.id; });
+    return { inScopeCount: inScope.length, totalCount: list.length, raw: raw, max: max, pct: pct, avg: avg, minLevel: minLevel, minScore: minScore, blockers: blockers };
+  }
+
+  function renderHero() {
+    var stats = calcStats(ITEMS);
+    var r = 64;
+    var c = 2 * Math.PI * r;
+    var offset = c - (stats.pct / 100) * c;
+    var strokeColor = stats.minScore <= 1 ? "var(--l1)" : stats.minScore === 2 ? "var(--l2)" : stats.minScore === 3 ? "var(--l3)" : "var(--l4)";
+    var pills = stats.blockers.map(function (id) {
+      return '<button type="button" class="blocker-pill" data-jump-id="' + esc(id) + '">' + esc(id) + '</button>';
+    }).join("");
+
+    document.getElementById("hero-root").innerHTML =
+      '<div class="gauge-wrap" aria-label="Vòng điểm tham khảo">' +
+        '<svg viewBox="0 0 160 160">' +
+          '<circle cx="80" cy="80" r="' + r + '" fill="none" stroke="var(--surface-3)" stroke-width="14"></circle>' +
+          '<circle cx="80" cy="80" r="' + r + '" fill="none" stroke="' + strokeColor + '" stroke-width="14" stroke-linecap="round" stroke-dasharray="' + c.toFixed(2) + '" stroke-dashoffset="' + offset.toFixed(2) + '"></circle>' +
+        '</svg>' +
+        '<div class="gauge-center">' +
+          '<div class="gauge-score num">' + stats.pct.toFixed(1) + '</div>' +
+          '<div class="gauge-unit">/ 100 (tham khảo)</div>' +
+          '<div class="gauge-avg num">TB ' + stats.avg.toFixed(2) + ' / 4.0</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="hero-meta">' +
+        '<div class="stage-badge-row">' +
+          '<span class="badge ' + levelClass(stats.minLevel) + '">Bậc chính thức: ' + esc(stats.minLevel) + ' (Weakest-Link)</span>' +
+          '<span class="badge oos">Loại trừ OOS: ' + (stats.totalCount - stats.inScopeCount) + ' mục</span>' +
+        '</div>' +
+        '<h2 class="hero-headline">Đang ở Giai đoạn ' + esc(stats.minLevel) + ' (Code-Enforced) — ' + stats.inScopeCount + ' mục trong phạm vi</h2>' +
+        '<p class="hero-note">Điểm <strong class="num">' + stats.pct.toFixed(1) + '/100</strong> chỉ là chỉ số tham khảo theo dõi tiến độ (<span class="mono">' + stats.raw + '/' + stats.max + '</span>). Giai đoạn chính thức bị ghìm bởi <strong>' + stats.blockers.length + '</strong> mục mức thấp nhất:</p>' +
+        '<div class="blocker-list">' + pills + '</div>' +
+      '</div>';
+  }
+
+  function renderRoadmap() {
+    var stats = calcStats(ITEMS);
+    var cur = stats.minScore;
+    var next = Math.min(4, cur + 1);
+    document.getElementById("roadmap-root").innerHTML = STAGES.map(function (st, idx) {
+      var cls = "stage-step";
+      var tag = "";
+      if (idx < cur) cls += " passed";
+      else if (idx === cur) { cls += " current"; tag = '<span class="stage-tag">HIỆN TẠI</span>'; }
+      else if (idx === next) { cls += " next"; tag = '<span class="stage-tag">MỤC TIÊU KẾ</span>'; }
+      return '<div class="' + cls + '">' +
+        '<div class="stage-step-top"><span>' + esc(st.lv) + '</span>' + tag + '</div>' +
+        '<div class="stage-name">' + esc(st.name) + '</div>' +
+        '<div class="stage-desc">' + esc(st.desc) + '</div>' +
+      '</div>';
+    }).join("");
+  }
+
+  function renderHeatmap() {
+    var groups = [
+      { key: "LLM", label: "OWASP LLM Top 10 (10)" },
+      { key: "ASI", label: "OWASP ASI Top 10 (10)" },
+      { key: "NIST", label: "NIST AI RMF (4)" }
+    ];
+    document.getElementById("heatmap-root").innerHTML = groups.map(function (g) {
+      var list = ITEMS.filter(function (x) { return x.group === g.key; });
+      var st = calcStats(list);
+      var cells = list.map(function (it) {
+        return '<button type="button" class="hm-cell ' + levelClass(it.level) + '" data-jump-id="' + esc(it.id) + '" title="' + esc(it.id + " — " + it.title) + '">' +
+          '<span class="hm-id">' + esc(it.id) + '</span>' +
+          '<span class="hm-title">' + esc(it.title) + '</span>' +
+          '<span class="hm-lv num">' + esc(it.level) + (it.score !== null ? " · " + it.score + "/4" : " · OOS") + '</span>' +
+        '</button>';
+      }).join("");
+      return '<div class="hm-group">' +
+        '<div class="hm-label"><span>' + esc(g.label) + '</span><span class="num">Bậc: ' + esc(st.minLevel) + ' · ' + st.pct.toFixed(1) + '/100</span></div>' +
+        '<div class="hm-grid">' + cells + '</div>' +
+      '</div>';
+    }).join("");
+  }
+
+  function renderBarsAndDist() {
+    var sets = [
+      { label: "Tổng hợp (22 trong phạm vi)", data: calcStats(ITEMS) },
+      { label: "OWASP LLM (9 trong phạm vi)", data: calcStats(ITEMS.filter(function (x) { return x.group === "LLM"; })) },
+      { label: "OWASP ASI (9 trong phạm vi)", data: calcStats(ITEMS.filter(function (x) { return x.group === "ASI"; })) },
+      { label: "NIST AI RMF (4 hàm)", data: calcStats(ITEMS.filter(function (x) { return x.group === "NIST"; })) }
+    ];
+    document.getElementById("bars-root").innerHTML = sets.map(function (s) {
+      var fillCls = s.data.pct >= 75 ? "l3" : "l2";
+      return '<div class="bar-row">' +
+        '<div class="bar-head"><span>' + esc(s.label) + '</span><strong class="num">' + s.data.pct.toFixed(1) + '/100 · TB ' + s.data.avg.toFixed(2) + '/4 · ' + esc(s.data.minLevel) + '</strong></div>' +
+        '<div class="bar-track"><div class="bar-fill ' + fillCls + '" style="width:' + s.data.pct.toFixed(1) + '%"></div></div>' +
+      '</div>';
+    }).join("");
+
+    var counts = { L0: 0, L1: 0, L2: 0, L3: 0, L4: 0, OOS: 0 };
+    ITEMS.forEach(function (x) { counts[x.level] = (counts[x.level] || 0) + 1; });
+    document.getElementById("dist-root").innerHTML = ["L0", "L1", "L2", "L3", "L4", "OOS"].map(function (k) {
+      return '<div class="dist-chip"><strong class="num">' + counts[k] + '</strong><span>' + k + '</span></div>';
+    }).join("");
+  }
+
+  function renderUnlocks() {
+    document.getElementById("unlocks-root").innerHTML = TOP_UNLOCKS.map(function (u) {
+      return '<div class="unlock-item">' +
+        '<div class="unlock-head">' +
+          '<button type="button" class="blocker-pill" data-jump-id="' + esc(u.id) + '">' + esc(u.id) + '</button>' +
+          '<span class="subtle">Rủi ro: ' + esc(u.risk) + ' · Effort: ' + esc(u.effort) + '</span>' +
+        '</div>' +
+        '<div style="font-size:0.84rem;font-weight:700;">' + esc(u.title) + '</div>' +
+        '<div class="unlock-body">' + esc(u.detail) + '</div>' +
+      '</div>';
+    }).join("");
+  }
+
+  function renderNist() {
+    var list = ITEMS.filter(function (x) { return x.group === "NIST"; });
+    document.getElementById("nist-root").innerHTML = list.map(function (n) {
+      return '<div class="nist-card" data-jump-id="' + esc(n.id) + '">' +
+        '<div class="nist-top">' +
+          '<span class="nist-name">' + esc(n.title) + '</span>' +
+          '<span class="badge ' + levelClass(n.level) + ' num">' + esc(n.level) + ' · ' + n.score + '/4</span>' +
+        '</div>' +
+        '<div class="nist-score">' + esc(n.status) + '</div>' +
+        '<div class="nist-desc">' + esc(n.nextUnlock) + '</div>' +
+      '</div>';
+    }).join("");
+  }
+
+  function renderChecks() {
+    document.getElementById("checks-root").innerHTML = CHECKS.map(function (c) {
+      return '<tr>' +
+        '<td class="mono">' + esc(c.cmd) + '</td>' +
+        '<td><span class="badge ' + (c.ok ? "l3" : "l0") + '">' + (c.ok ? "PASS" : "FAIL") + '</span></td>' +
+        '<td>' + esc(c.detail) + '</td>' +
+        '<td>' + esc(c.ci) + '</td>' +
+      '</tr>';
+    }).join("");
+  }
+
+  function renderDetail(id) {
+    var item = ITEMS.find(function (x) { return x.id === id; }) || ITEMS[0];
+    if (!item) return;
+    selectedId = item.id;
+    document.getElementById("detail-panel").innerHTML =
+      '<div class="stage-badge-row" style="justify-content:space-between;">' +
+        '<span class="mono" style="font-weight:800;font-size:0.95rem;">' + esc(item.id) + '</span>' +
+        '<span class="badge ' + levelClass(item.level) + ' num">' + esc(item.level) + (item.score !== null ? " · " + item.score + "/4" : " · OOS") + '</span>' +
+      '</div>' +
+      '<h3 style="margin:0 0 10px;font-size:1rem;">' + esc(item.title) + '</h3>' +
+      '<div class="kv"><div class="kv-label">Unit/Mock vs Live E2E</div><div class="kv-val">Unit/Mock: <strong>' + esc(item.unitMock || "—") + '</strong> · Live E2E: <strong>' + esc(item.liveE2e || "—") + '</strong></div></div>' +
+      '<div class="kv"><div class="kv-label">Trạng thái</div><div class="kv-val">' + esc(item.status) + '</div></div>' +
+      '<div class="kv"><div class="kv-label">Bằng chứng mã nguồn (file:line)</div><div class="kv-val mono">' + esc(item.evidence) + '</div></div>' +
+      '<div class="kv"><div class="kv-label">Bằng chứng kiểm thử tươi</div><div class="kv-val">' + esc(item.testEvidence) + '</div></div>' +
+      '<div class="kv"><div class="kv-label">Lý do giữ / hạ bậc</div><div class="kv-val">' + esc(item.reason) + '</div></div>' +
+      '<div class="kv" style="margin-bottom:0;"><div class="kv-label">1 điều kiện tối thiểu lên bậc kế</div><div class="kv-val" style="font-weight:600;color:var(--accent-text);">' + esc(item.nextUnlock) + '</div></div>';
+  }
+
+  function renderOwaspTable() {
+    var g = document.getElementById("filter-group").value;
+    var s = document.getElementById("filter-status").value;
+    var l = document.getElementById("filter-level").value;
+    var q = document.getElementById("filter-search").value.trim().toLowerCase();
+
+    var rows = ITEMS.filter(function (x) {
+      if (x.group !== "LLM" && x.group !== "ASI") return false;
+      if (g !== "ALL" && x.group !== g) return false;
+      if (s !== "ALL" && x.status !== s) return false;
+      if (l !== "ALL" && x.level !== l) return false;
+      if (q) {
+        var hay = (x.id + " " + x.title + " " + x.evidence + " " + x.reason + " " + x.nextUnlock).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    var tbody = document.getElementById("owasp-tbody");
+    if (rows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-faint);padding:22px;">Không có mục nào khớp bộ lọc.</td></tr>';
+      return;
+    }
+
+    function evBadge(txt) {
+      var v = String(txt || "—");
+      var c = v.indexOf("PASS") === 0 ? "l3" : (v === "OOS" ? "oos" : (v.indexOf("LOCAL_ONLY") >= 0 || v.indexOf("Một phần") >= 0 ? "l2" : "l1"));
+      return '<span class="badge ' + c + '" style="white-space:nowrap;">' + esc(v) + '</span>';
+    }
+
+    function actualOutputBadge(it) {
+      var map = {
+        "LLM01": ["l2", "Chưa chạy live indirect injection"],
+        "LLM02": ["l3", "approvals secretLeaked=False"],
+        "LLM03": ["l3", "0 vuln (audit --omit=dev)"],
+        "LLM04": ["l3", "draft cách ly ?status=approved"],
+        "LLM05": ["l3", "Critic 95/100 (đúng thang)"],
+        "LLM06": ["l3", "viewer 403 · scope rỗng"],
+        "LLM07": ["l3", "S5 chặn 400 PROMPT_EXTRACTION_BLOCKED"],
+        "LLM08": ["oos", "OOS (không vector RAG)"],
+        "LLM09": ["l3", "Tier-2 100/100 (S1/S2) · bắt 3 số bịa (S4)"],
+        "LLM10": ["l3", "FIFO 1/1: 0 rate_limit (S1+S2)"],
+        "ASI01": ["l2", "Chưa test live goal-drift"],
+        "ASI02": ["l3", "probe healthy (1566ms) / Untested UI"],
+        "ASI03": ["l2", "local_only (thiếu proxy secret)"],
+        "ASI04": ["l2", "STDIO chưa sandbox OS/MicroVM"],
+        "ASI05": ["oos", "OOS (không exec tùy ý)"],
+        "ASI06": ["l2", "Chưa test channel memory TTL"],
+        "ASI07": ["l3", "S1+S2 Zod schema → SQLite PASS"],
+        "ASI08": ["l2", "1/6 provider (chưa failover live)"],
+        "ASI09": ["l3", "approvals redact + reject live"],
+        "ASI10": ["l3", "eb8e1074 → cancelled live"]
+      };
+      var entry = map[it.id] || ["l2", "Xem chi tiết"];
+      return '<span class="badge ' + entry[0] + '" style="white-space:normal;">' + esc(entry[1]) + '</span>';
+    }
+
+    tbody.innerHTML = rows.map(function (it) {
+      var cls = "row-clickable" + (it.id === selectedId ? " row-selected" : "");
+      return '<tr class="' + cls + '" data-select-id="' + esc(it.id) + '">' +
+        '<td class="mono" style="font-weight:800;white-space:nowrap;">' + esc(it.id) + '</td>' +
+        '<td><strong>' + esc(it.title) + '</strong></td>' +
+        '<td><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;">' + evBadge("U: " + (it.unitMock || "—")) + evBadge("L: " + (it.liveE2e || "—")) + '</div></td>' +
+        '<td>' + actualOutputBadge(it) + '</td>' +
+        '<td class="num" style="white-space:nowrap;"><span class="badge ' + levelClass(it.level) + '">' + esc(it.level) + (it.score !== null ? " · " + it.score + "/4" : "") + '</span></td>' +
+        '<td>' + esc(it.nextUnlock) + '</td>' +
+      '</tr>';
+    }).join("");
+  }
+
+  function renderWorkflow() {
+    document.getElementById("wf-nodes").innerHTML = WORKFLOW_NODES.map(function (n) {
+      var cls = "wf-node" + (n.id === selectedWfId ? " active" : "");
+      return '<button type="button" class="' + cls + '" data-wf-id="' + esc(n.id) + '">' +
+        '<span class="wf-step">' + esc(n.step) + ' · <span class="badge ' + levelClass(n.status) + '" style="padding:1px 6px;font-size:0.65rem;">' + esc(n.status) + '</span></span>' +
+        '<span class="wf-name">' + esc(n.name) + '</span>' +
+        '<span class="wf-file">' + esc(n.file) + '</span>' +
+      '</button>';
+    }).join("");
+
+    var cur = WORKFLOW_NODES.find(function (n) { return n.id === selectedWfId; }) || WORKFLOW_NODES[0];
+    var itemPills = cur.items.map(function (id) {
+      return '<button type="button" class="blocker-pill" data-jump-id="' + esc(id) + '">' + esc(id) + '</button>';
+    }).join("");
+    document.getElementById("wf-detail").innerHTML =
+      '<div class="card-title"><span>' + esc(cur.step + " — " + cur.name) + '</span><span class="badge ' + levelClass(cur.status) + '">' + esc(cur.status) + '</span></div>' +
+      '<div class="kv"><div class="kv-label">Tệp nguồn thực tế</div><div class="kv-val mono">' + esc(cur.file) + '</div></div>' +
+      '<div class="kv"><div class="kv-label">Ghi chú kiểm toán</div><div class="kv-val">' + esc(cur.note) + '</div></div>' +
+      '<div class="kv" style="margin-bottom:0;"><div class="kv-label">Mục kiểm toán liên quan</div><div class="blocker-list" style="margin-top:4px;">' + itemPills + '</div></div>';
+  }
+
+  function switchTab(name) {
+    document.querySelectorAll(".tab-btn").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-tab") === name);
+    });
+    document.querySelectorAll(".tab-panel").forEach(function (panel) {
+      panel.classList.toggle("active", panel.id === "tab-" + name);
+    });
+  }
+
+  function jumpToItem(id) {
+    selectedId = id;
+    renderDetail(id);
+    var it = ITEMS.find(function (x) { return x.id === id; });
+    if (it && (it.group === "LLM" || it.group === "ASI")) {
+      document.getElementById("filter-group").value = "ALL";
+      document.getElementById("filter-status").value = "ALL";
+      document.getElementById("filter-level").value = "ALL";
+      document.getElementById("filter-search").value = "";
+      renderOwaspTable();
+      switchTab("owasp");
+    } else {
+      renderOwaspTable();
+      switchTab("owasp");
+    }
+  }
+
+  function applyTheme(choice) {
+    var root = document.documentElement;
+    if (choice === "system") root.removeAttribute("data-theme");
+    else root.setAttribute("data-theme", choice);
+    document.querySelectorAll(".theme-btn").forEach(function (b) {
+      b.classList.toggle("active", b.getAttribute("data-theme-choice") === choice);
+    });
+  }
+
+  document.addEventListener("click", function (ev) {
+    var target = ev.target;
+    if (!target || !target.closest) return;
+
+    var tabBtn = target.closest(".tab-btn");
+    if (tabBtn) {
+      switchTab(tabBtn.getAttribute("data-tab"));
+      return;
+    }
+    var themeBtn = target.closest(".theme-btn");
+    if (themeBtn) {
+      applyTheme(themeBtn.getAttribute("data-theme-choice"));
+      return;
+    }
+    var jumpEl = target.closest("[data-jump-id]");
+    if (jumpEl) {
+      jumpToItem(jumpEl.getAttribute("data-jump-id"));
+      return;
+    }
+    var rowEl = target.closest("[data-select-id]");
+    if (rowEl) {
+      var sid = rowEl.getAttribute("data-select-id");
+      renderDetail(sid);
+      renderOwaspTable();
+      return;
+    }
+    var wfEl = target.closest("[data-wf-id]");
+    if (wfEl) {
+      selectedWfId = wfEl.getAttribute("data-wf-id");
+      renderWorkflow();
+    }
+  });
+
+  ["filter-group", "filter-status", "filter-level", "filter-search"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener(id === "filter-search" ? "input" : "change", renderOwaspTable);
+  });
+
+  renderHero();
+  renderRoadmap();
+  renderHeatmap();
+  renderBarsAndDist();
+  renderUnlocks();
+  renderNist();
+  renderChecks();
+  renderDetail(selectedId);
+  renderOwaspTable();
+  renderWorkflow();
+})();
+</script>
+</body>
+</html>

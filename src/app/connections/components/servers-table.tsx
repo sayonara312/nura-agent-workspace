@@ -53,6 +53,7 @@ export function ServersTable({
                 key={s.id}
                 server={s}
                 online={probe?.activeIds.includes(s.id)}
+                probed={probe !== null}
                 toolCount={probe?.tools.filter((tool) => tool.serverId === s.id).length ?? 0}
                 busy={busyId === s.id}
                 {...actions}

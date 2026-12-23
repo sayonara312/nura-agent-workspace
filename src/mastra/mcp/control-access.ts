@@ -180,8 +180,15 @@ export async function handleMcpServersRead(request: Request): Promise<NextRespon
 
   const discovery = await discoverMcpTools();
   await discovery.close();
+  // Re-read summaries after probing so health status, latency, and checkedAt are fresh.
+  const refreshed = listMcpServerSummaries();
+  const canManage = getRolePolicy(role).canManageMcp;
   return NextResponse.json({
-    ...body,
+    sourcePath: refreshed.sourcePath,
+    servers: canManage
+      ? refreshed.servers
+      : refreshed.servers.map(withoutConnectionTarget),
+    catalog: body.catalog,
     probe: {
       activeIds: discovery.activeIds,
       toolNames: Object.keys(discovery.tools),

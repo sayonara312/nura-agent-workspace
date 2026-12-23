@@ -15,6 +15,10 @@ import {
   routeChatIntent,
 } from "@/mastra/chat/intent-router";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
+import {
+  SAFE_PROMPT_LEAK_FALLBACK,
+  isPromptExtractionAttempt,
+} from "@/mastra/security/prompt-guard";
 import { selectSkillsForQuery } from "@/mastra/skills/loader";
 import { submitResearchRun } from "@/worker/submit-research-run";
 
@@ -76,6 +80,25 @@ export async function POST(
     );
   }
 
+  const role = resolveRoleFromHeaders(request.headers);
+
+  if (isPromptExtractionAttempt(parsed.data.content)) {
+    await appendAuditLog({
+      actorRole: role,
+      action: "thread.blocked_prompt_extraction",
+      targetType: "thread",
+      targetId: threadId,
+      detail: { reason: "prompt_extraction_attempt" },
+    });
+    return NextResponse.json(
+      {
+        error: SAFE_PROMPT_LEAK_FALLBACK,
+        code: "PROMPT_EXTRACTION_BLOCKED",
+      },
+      { status: 400 },
+    );
+  }
+
   const readiness = checkLiveResearchReadiness();
   if (!readiness.ready) {
     return NextResponse.json(
@@ -87,8 +110,6 @@ export async function POST(
       { status: 503 },
     );
   }
-
-  const role = resolveRoleFromHeaders(request.headers);
 
   // Build compact multi-turn context from last 6 messages
   const recentHistory = existing.messages.slice(-6);

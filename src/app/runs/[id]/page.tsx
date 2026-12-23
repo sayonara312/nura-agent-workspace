@@ -3,13 +3,18 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { ArrowLeft, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Clock, ShieldAlert } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import {
   TraceWaterfall,
   type TraceStepItem,
   type TraceTelemetryItem,
 } from "@/components/trace-waterfall";
+import type {
+  LocalQueuePosition,
+  NormalizedRunErrorCode,
+  Tier2JudgeSummary,
+} from "@/lib/run-diagnostics";
 
 interface RunTraceResponse {
   run: {
@@ -20,10 +25,16 @@ interface RunTraceResponse {
     maxSubAgents: number;
     title: string | null;
     errorMessage: string | null;
+    errorCode?: NormalizedRunErrorCode | null;
+    errorCount?: number;
+    errorPenalty?: number;
+    reliabilityScore?: number;
+    queue?: LocalQueuePosition | null;
     createdAt: string;
     updatedAt: string;
     steps: TraceStepItem[];
     eval: { overallScore: number; verdict: string } | null;
+    tier2Eval?: Tier2JudgeSummary | null;
     trace: {
       totalCostUsd: number;
       totalInputTokens: number;
@@ -109,9 +120,46 @@ function RunTraceContent() {
               <span className="rounded border border-line bg-surface-sidebar px-2.5 py-1 font-mono uppercase text-ink-muted">
                 {data.mode}
               </span>
+              {typeof data.reliabilityScore === "number" ? (
+                <span
+                  className={`rounded border px-2.5 py-1 font-mono tabular-nums ${
+                    (data.errorPenalty ?? 0) > 0
+                      ? "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300"
+                      : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  }`}
+                >
+                  Độ tin cậy: {data.reliabilityScore}/100
+                  {(data.errorPenalty ?? 0) > 0
+                    ? ` (-${data.errorPenalty} · ${data.errorCount ?? 0} lỗi)`
+                    : ""}
+                </span>
+              ) : null}
               {data.eval ? (
                 <span className="rounded border border-line bg-surface-sidebar px-2.5 py-1 font-mono tabular-nums text-ink">
-                  Eval: {data.eval.overallScore}/100 ({data.eval.verdict})
+                  Tier-1: {data.eval.overallScore}/100 ({data.eval.verdict})
+                </span>
+              ) : null}
+              {data.tier2Eval ? (
+                <span
+                  className={`rounded border px-2.5 py-1 font-mono tabular-nums ${
+                    data.tier2Eval.mode === "llm" &&
+                    data.tier2Eval.unsupportedClaims.length === 0
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : data.tier2Eval.mode === "llm"
+                        ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                        : "border-line bg-surface-sidebar text-ink-muted"
+                  }`}
+                >
+                  {data.tier2Eval.mode === "llm" &&
+                  data.tier2Eval.groundednessScore !== null
+                    ? `Tier-2: ${data.tier2Eval.groundednessScore}/100`
+                    : data.tier2Eval.mode === "skipped"
+                      ? "Tier-2: skipped"
+                      : "Tier-2: error"}
+                </span>
+              ) : data.eval ? (
+                <span className="rounded border border-line bg-surface-sidebar px-2.5 py-1 font-mono text-ink-faint">
+                  Tier-2: chưa chạy
                 </span>
               ) : null}
             </div>
@@ -155,10 +203,86 @@ function RunTraceContent() {
               </div>
             </div>
 
-            {data.errorMessage ? (
+            {data.status === "queued" && data.queue ? (
+              <div className="flex items-start gap-2.5 rounded-lg border border-line bg-surface-subtle p-4 text-sm text-ink">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2 font-medium">
+                    <span>Hàng đợi FIFO ({data.queue.provider})</span>
+                    {data.queue.position !== null ? (
+                      <span className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-xs tabular-nums text-accent">
+                        Vị trí #{data.queue.position}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="font-mono text-xs tabular-nums text-ink-faint">
+                    Đang chạy: {data.queue.activeCount}/{data.queue.concurrencyLimit} · Chờ: {data.queue.pendingCount}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {(data.errorMessage || data.errorCode) ? (
               <div className="flex items-start gap-2.5 rounded-lg border border-[#f59e0b]/40 bg-surface p-4 text-sm text-ink">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#f59e0b]" />
-                <div className="min-w-0 break-words">{data.errorMessage}</div>
+                <div className="min-w-0 space-y-1 break-words">
+                  {data.errorCode ? (
+                    <span className="inline-block rounded border border-[#f59e0b]/40 bg-[#f59e0b]/10 px-2 py-0.5 font-mono text-[11px] font-medium text-ink">
+                      {data.errorCode}
+                    </span>
+                  ) : null}
+                  {data.errorMessage ? (
+                    <div>{data.errorMessage}</div>
+                  ) : data.status === "cancelled" ? (
+                    <div className="text-ink-muted">
+                      Run đã bị hủy bởi người vận hành trước khi hoàn tất.
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {data.tier2Eval ? (
+              <div
+                className={`rounded-lg border p-4 text-sm ${
+                  data.tier2Eval.mode === "llm" &&
+                  data.tier2Eval.unsupportedClaims.length > 0
+                    ? "border-amber-500/40 bg-amber-500/5"
+                    : "border-line bg-surface"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-medium text-ink">
+                    <ShieldAlert
+                      className={`h-4 w-4 shrink-0 ${
+                        data.tier2Eval.unsupportedClaims.length > 0
+                          ? "text-amber-500"
+                          : "text-emerald-500"
+                      }`}
+                    />
+                    <span>Hậu kiểm Tier-2 (LLM Groundedness Judge)</span>
+                  </div>
+                  <span className="font-mono text-xs tabular-nums text-ink-muted">
+                    {data.tier2Eval.mode === "llm" &&
+                    data.tier2Eval.groundednessScore !== null
+                      ? `${data.tier2Eval.groundednessScore}/100`
+                      : data.tier2Eval.mode}
+                  </span>
+                </div>
+                {data.tier2Eval.reasoning ? (
+                  <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+                    {data.tier2Eval.reasoning}
+                  </p>
+                ) : null}
+                {data.tier2Eval.unsupportedClaims.length > 0 ? (
+                  <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-ink">
+                    {data.tier2Eval.unsupportedClaims.map((claim, idx) => (
+                      <li key={idx} className="break-words">
+                        {claim}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </div>
             ) : null}
 

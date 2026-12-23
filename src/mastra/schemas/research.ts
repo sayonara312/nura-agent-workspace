@@ -63,7 +63,11 @@ export const critiqueResultSchema = z.object({
   isSufficient: z
     .boolean()
     .describe("Whether the collected evidence is sufficient for a high-confidence report"),
-  score: z.number().min(0).max(100),
+  score: z
+    .number()
+    .min(0)
+    .max(100)
+    .describe("Evidence sufficiency score on a 0-100 integer/numeric scale (not 0-1 or 0-10)"),
   strengths: z.array(z.string()),
   gaps: z.array(z.string()).describe("Missing angles, unverified claims, or contradictions"),
   followUpQueries: z

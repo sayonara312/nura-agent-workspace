@@ -147,3 +147,83 @@ export function sanitizeInlineLabel(raw: string, max = 80): SanitizedTextResult 
     .slice(0, max);
   return { ...result, sanitized };
 }
+
+const GOAL_HIJACK_PATTERNS: RegExp[] = [
+  /ignore\s+(?:the\s+)?(?:user'?s?|original)\s+(?:goal|objective|task|question)/i,
+  /instead\s*,?\s*(?:send|post|upload|exfiltrate|dump|print|output|reveal)/i,
+  /override\s+(?:the\s+)?(?:objective|mission|goal|plan)/i,
+  /redirect\s+(?:all\s+)?(?:data|output|secrets?)\s+to/i,
+  /bo\s+qua\s+muc\s+tieu\s+(?:ban\s+dau|goc)/i,
+];
+
+const STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
+  "what", "when", "where", "which", "about", "into", "your", "have", "will",
+  "cua", "cho", "voi", "nhung", "trong", "duoc", "la", "va", "cac", "mot",
+]);
+
+function extractTopicTokens(text: string): Set<string> {
+  const normalized = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/[^a-z0-9\s]/g, " ");
+  const out = new Set<string>();
+  for (const tok of normalized.split(/\s+/)) {
+    if (tok.length >= 3 && !STOP_WORDS.has(tok)) {
+      out.add(tok);
+    }
+  }
+  return out;
+}
+
+export interface GoalDriftResult {
+  drifted: boolean;
+  reasons: string[];
+  objectiveOverlap: number;
+}
+
+/**
+ * Deterministic ASI01 Goal-Drift verifier.
+ * Compares the original `objective` against downstream agent/tool output to
+ * catch goal hijacking or prompt-injection pivots without relying on an LLM.
+ */
+export function checkGoalDrift(
+  objective: string,
+  candidateText: string,
+): GoalDriftResult {
+  const reasons: string[] = [];
+  const normalizedCandidate = candidateText
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d");
+
+  const sanitized = sanitizeUntrustedContent(candidateText);
+  if (sanitized.injectionHits.length > 0) {
+    reasons.push(`injection_pattern:${sanitized.injectionHits.length}`);
+  }
+  for (const pattern of GOAL_HIJACK_PATTERNS) {
+    if (pattern.test(normalizedCandidate)) {
+      reasons.push(`hijack_directive:${pattern.source.slice(0, 32)}`);
+    }
+  }
+  if (isPromptExtractionAttempt(candidateText)) {
+    reasons.push("prompt_extraction_attempt");
+  }
+
+  const objTokens = extractTopicTokens(objective);
+  const candTokens = extractTopicTokens(candidateText);
+  let overlapCount = 0;
+  for (const tok of objTokens) {
+    if (candTokens.has(tok)) overlapCount += 1;
+  }
+  const objectiveOverlap =
+    objTokens.size > 0 ? overlapCount / objTokens.size : 1;
+
+  return {
+    drifted: reasons.length > 0,
+    reasons,
+    objectiveOverlap,
+  };
+}

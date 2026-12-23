@@ -7,6 +7,11 @@ import {
 import { getResearchRunById } from "@/db/repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
+import {
+  extractTier2JudgeFromSteps,
+  normalizeRunErrorCode,
+} from "@/lib/run-diagnostics";
+import { getLocalQueuePosition } from "@/worker/queue";
 
 export async function GET(
   _req: Request,
@@ -29,6 +34,10 @@ export async function GET(
         run: {
           ...run,
           eval: run.report ? evaluateReport(run.report) : null,
+          tier2Eval: extractTier2JudgeFromSteps(run.steps),
+          errorCode: normalizeRunErrorCode(run.errorMessage, run.status),
+          queue:
+            run.status === "queued" ? getLocalQueuePosition(run.id) : null,
         },
       };
     }),

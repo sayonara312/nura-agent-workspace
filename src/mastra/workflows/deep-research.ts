@@ -9,7 +9,10 @@ import {
 } from "../agents";
 import { executeWithRoutingChain } from "../models/runner";
 import { AGENT_ROLES, type AgentRoleKey } from "../models/config";
-import { sanitizeUntrustedContent } from "../security/prompt-guard";
+import {
+  checkGoalDrift,
+  sanitizeUntrustedContent,
+} from "../security/prompt-guard";
 import { getApprovedLessonsForContext } from "@/db/repository";
 import {
   CONTEXT_BUDGETS,
@@ -650,7 +653,32 @@ export async function runDeepResearchWithEvents(
         critiqueRes.object.followUpQueries.length > 0
       ) {
         await ensureNotCancelled();
-        const followUps = critiqueRes.object.followUpQueries.slice(0, 2);
+        const followUps = critiqueRes.object.followUpQueries
+          .slice(0, 2)
+          .filter((sq) => {
+            const drift = checkGoalDrift(
+              plan.objective,
+              `${sq.question} ${sq.rationale} ${sq.searchQueries.join(" ")}`,
+            );
+            if (drift.drifted) {
+              emit({
+                type: "status",
+                step: "goal_guard",
+                message: `Blocked follow-up query "${sq.id}" due to goal-drift/injection signal (${drift.reasons.join(", ")}).`,
+                timestamp: now(),
+              });
+              return false;
+            }
+            return true;
+          });
+        if (followUps.length === 0) {
+          emit({
+            type: "status",
+            step: "goal_guard",
+            message: "No safe follow-up queries remained after goal-drift check.",
+            timestamp: now(),
+          });
+        } else {
         emit({
           type: "status",
           step: "refine",
@@ -688,6 +716,7 @@ export async function runDeepResearchWithEvents(
         );
 
         store = mergeCitations(round2Results, store.citations, store.findings);
+        }
       }
     }
 

@@ -9,6 +9,8 @@ import {
 import { BudgetExceededError } from "@/mastra/governance/budget";
 import type { AgentRoleKey } from "@/mastra/models/config";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
+import { judgeReportGroundedness } from "@/mastra/evals/llm-judge";
+import type { Tier2JudgeSummary } from "@/lib/run-diagnostics";
 import { estimateCostUsd } from "@/mastra/models/pricing";
 import { sanitizeUserFacingOutput } from "@/mastra/security/prompt-guard";
 import { RunCancelledError, runDeepResearchWithEvents } from "@/mastra/workflows/deep-research";
@@ -106,6 +108,44 @@ async function persistEvent(
           citationsCount: event.data.citations.length,
           evalScore: evalResult.overallScore,
           evalVerdict: evalResult.verdict,
+        },
+      });
+      // Tier-2 semantic groundedness audit (non-blocking for completed report status).
+      let tier2Summary: Tier2JudgeSummary;
+      let tier2Status: "done" | "failed" = "done";
+      try {
+        const judgeResult = await judgeReportGroundedness(event.data);
+        tier2Summary = {
+          mode: judgeResult.mode,
+          groundednessScore:
+            judgeResult.mode === "llm"
+              ? Math.max(0, Math.min(100, Math.round(judgeResult.groundednessScore)))
+              : null,
+          unsupportedClaims: judgeResult.unsupportedClaims,
+          reasoning: sanitizeUserFacingOutput(judgeResult.reasoning, {
+            fallback: "",
+          }).sanitized,
+        };
+      } catch (err) {
+        tier2Status = "failed";
+        tier2Summary = {
+          mode: "error",
+          groundednessScore: null,
+          unsupportedClaims: [],
+          reasoning: sanitizeUserFacingOutput(
+            err instanceof Error ? err.message : "Tier-2 judge failed.",
+            { fallback: "Tier-2 groundedness judge failed." },
+          ).sanitized,
+        };
+      }
+      await logResearchStep({
+        runId,
+        stepName: "synthesize",
+        status: tier2Status,
+        idempotencyKey: `${runId}:synthesize:tier2-judge:${tier2Status}`,
+        payload: {
+          kind: "tier2_judge",
+          ...tier2Summary,
         },
       });
       if (evalResult.hallucinatedIds.length > 0) {

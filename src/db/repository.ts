@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Cron } from "croner";
-import { and, asc, desc, eq, lte, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lte, ne } from "drizzle-orm";
 import type { AgentRole } from "@/mastra/auth/scopes";
 import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
 import type {
@@ -305,18 +305,35 @@ export async function listAgentLessons(
     .limit(limit);
 }
 
+export const DEFAULT_LESSON_TTL_DAYS = 90;
+
 /**
- * Progressive Disclosure: returns ONLY human-approved lessons, capped at `limit`
- * so context windows never bloat or suffer from poisoned drafts.
+ * Progressive Disclosure: returns ONLY human-approved, non-expired lessons,
+ * capped at `limit` so context windows never bloat or suffer from poisoned
+ * drafts or stale rules (LLM04 / ASI06).
  */
 export async function getApprovedLessonsForContext(
   limit = 5,
+  maxAgeDays = DEFAULT_LESSON_TTL_DAYS,
+  now: Date = new Date(),
 ): Promise<AgentLessonRow[]> {
   await ensureDbInitialized();
+  const safeTtlDays =
+    Number.isFinite(maxAgeDays) && maxAgeDays > 0
+      ? maxAgeDays
+      : DEFAULT_LESSON_TTL_DAYS;
+  const cutoffIso = new Date(
+    now.getTime() - safeTtlDays * 24 * 60 * 60 * 1000,
+  ).toISOString();
   return db
     .select()
     .from(agentLessons)
-    .where(eq(agentLessons.status, "approved"))
+    .where(
+      and(
+        eq(agentLessons.status, "approved"),
+        gte(agentLessons.updatedAt, cutoffIso),
+      ),
+    )
     .orderBy(desc(agentLessons.updatedAt))
     .limit(limit);
 }

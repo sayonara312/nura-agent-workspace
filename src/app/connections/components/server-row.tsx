@@ -5,13 +5,29 @@ import { useI18n } from "@/i18n/context";
 import type { McpServerSummary } from "../types";
 import { PlatformLogo } from "./platform-logo";
 
-function healthDotClass(server: McpServerSummary, online?: boolean): string {
+function healthDotClass(
+  server: McpServerSummary,
+  online?: boolean,
+  probed?: boolean,
+): string {
   if (server.health.status === "healthy" || online) return "bg-emerald-500";
   if (server.health.status === "unhealthy") return "bg-red-500";
   if (server.health.status === "degraded" || server.missingEnvVars.length > 0) {
     return "bg-amber-500";
   }
+  if (probed && server.enabled && online === false) return "bg-red-500";
   return "bg-zinc-400";
+}
+
+function formatProbeTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 export interface ServerRowActions {
@@ -24,6 +40,7 @@ export interface ServerRowActions {
 interface ServerRowProps extends ServerRowActions {
   server: McpServerSummary;
   online?: boolean;
+  probed?: boolean;
   toolCount: number;
   busy: boolean;
 }
@@ -31,6 +48,7 @@ interface ServerRowProps extends ServerRowActions {
 export function ServerRow({
   server: s,
   online,
+  probed,
   toolCount,
   busy,
   onToggle,
@@ -40,6 +58,17 @@ export function ServerRow({
 }: ServerRowProps) {
   const { t } = useI18n();
   const ready = s.missingEnvVars.length === 0;
+  const checkedTime = formatProbeTime(s.health.lastCheckedAt);
+
+  const statusLabel = !ready
+    ? t.connections.missingEnv(s.missingEnvVars.length)
+    : s.health.status !== "unknown"
+      ? s.health.status
+      : online
+        ? t.connections.online
+        : probed && s.enabled && online === false
+          ? t.connections.offline
+          : t.connections.untested;
 
   return (
     <tr className="hover:bg-surface-subtle">
@@ -59,18 +88,22 @@ export function ServerRow({
         {s.transport}
       </td>
       <td className="px-4 py-3.5">
-        <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-          <span
-            className={`h-2 w-2 rounded-full ${healthDotClass(s, online)}`}
-          />
-          {s.health.status !== "unknown"
-            ? s.health.status
-            : online
-              ? t.connections.online
-              : ready
-                ? t.connections.offline
-                : t.connections.missingEnv(s.missingEnvVars.length)}
-        </span>
+        <div
+          className="inline-flex flex-col gap-0.5"
+          title={s.health.lastError ?? undefined}
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+            <span
+              className={`h-2 w-2 rounded-full ${healthDotClass(s, online, probed)}`}
+            />
+            {statusLabel}
+          </span>
+          {checkedTime && (
+            <span className="font-mono text-[10px] tabular-nums text-ink-faint">
+              {t.connections.lastChecked}: {checkedTime}
+            </span>
+          )}
+        </div>
       </td>
       <td className="px-4 py-3.5 font-mono text-xs tabular-nums text-ink-subtle">
         {s.health.lastLatencyMs !== null

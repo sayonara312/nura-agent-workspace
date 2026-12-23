@@ -118,6 +118,8 @@ const vi = {
     empty: "Chưa tìm thấy kết nối nào.",
     online: "Trực tuyến",
     offline: "Ngoại tuyến",
+    untested: "Chưa kiểm tra",
+    lastChecked: "Kiểm tra lúc",
     missingEnv: (count: number) => `Thiếu ${count} biến env`,
     probeSummary: (active: number, tools: number) =>
       `Kiểm tra: ${active} đang hoạt động · ${tools} tool đã phát hiện`,
@@ -556,6 +558,8 @@ export type Messages = {
     empty: string;
     online: string;
     offline: string;
+    untested: string;
+    lastChecked: string;
     missingEnv: (count: number) => string;
     probeSummary: (active: number, tools: number) => string;
   };
@@ -997,6 +1001,8 @@ const en: Messages = {
     empty: "No connections found.",
     online: "Online",
     offline: "Offline",
+    untested: "Untested",
+    lastChecked: "Last checked",
     missingEnv: (count: number) => `Missing ${count} env`,
     probeSummary: (active: number, tools: number) =>
       `Probe: ${active} active · ${tools} tools discovered`,

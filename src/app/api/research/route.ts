@@ -4,6 +4,10 @@ import { appendAuditLog } from "@/db/governance-repository";
 import { resolveRunMcpScope } from "@/mastra/auth/effective-mcp";
 import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
+import {
+  SAFE_PROMPT_LEAK_FALLBACK,
+  isPromptExtractionAttempt,
+} from "@/mastra/security/prompt-guard";
 import { submitResearchRun } from "@/worker/submit-research-run";
 
 const requestSchema = z.object({
@@ -37,6 +41,22 @@ export async function POST(request: NextRequest) {
   }
 
   const role = resolveRoleFromHeaders(request.headers);
+  if (isPromptExtractionAttempt(parsed.data.query)) {
+    await appendAuditLog({
+      actorRole: role,
+      action: "run.blocked_prompt_extraction",
+      targetType: "research_run",
+      targetId: "blocked",
+      detail: { reason: "prompt_extraction_attempt" },
+    });
+    return NextResponse.json(
+      {
+        error: SAFE_PROMPT_LEAK_FALLBACK,
+        code: "PROMPT_EXTRACTION_BLOCKED",
+      },
+      { status: 400 },
+    );
+  }
   const allowedMcpServers = resolveRunMcpScope(role, parsed.data.serverIds);
 
   const readiness = checkLiveResearchReadiness();

@@ -3,7 +3,11 @@ import { criticAgent } from "@/mastra/agents";
 import type { ResearchReport } from "@/mastra/schemas/research";
 
 export const groundednessJudgeSchema = z.object({
-  groundednessScore: z.number().min(0).max(100),
+  groundednessScore: z
+    .number()
+    .min(0)
+    .max(100)
+    .describe("Semantic groundedness score on a 0-100 scale (e.g. 100 = all claims supported; do NOT use 0-1 or 0-10)"),
   unsupportedClaims: z.array(z.string()),
   reasoning: z.string(),
 });

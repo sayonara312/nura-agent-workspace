@@ -11,6 +11,11 @@ import { listPersistedTelemetry } from "@/db/telemetry-repository";
 import { appendAuditLog } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
+import {
+  extractTier2JudgeFromSteps,
+  normalizeRunErrorCode,
+} from "@/lib/run-diagnostics";
+import { getLocalQueuePosition } from "@/worker/queue";
 
 export async function GET(
   _req: Request,
@@ -46,6 +51,32 @@ export async function GET(
   ]);
 
   const evalResult = run.report ? evaluateReport(run.report) : null;
+  const tier2Eval = extractTier2JudgeFromSteps(run.steps);
+  const telemetryErrorClass =
+    telemetryRows.find((t) => Boolean(t.errorClass))?.errorClass ?? null;
+  const errorCode = normalizeRunErrorCode(
+    run.errorMessage,
+    run.status,
+    telemetryErrorClass,
+  );
+  const failedTelemetryCount = telemetryRows.filter(
+    (t) => t.outcome !== "ok" || Boolean(t.errorClass),
+  ).length;
+  const failedStepCount = run.steps.filter((s) => s.status === "failed").length;
+  const errorCount = failedTelemetryCount + failedStepCount;
+  const errorPenalty = Math.min(
+    100,
+    errorCount > 0
+      ? errorCount * 15
+      : run.status === "failed"
+        ? 30
+        : 0,
+  );
+  const reliabilityScore = Math.max(0, 100 - errorPenalty);
+  const queue =
+    run.status === "queued" || run.status === "planning" || run.status === "researching" || run.status === "critiquing" || run.status === "synthesizing"
+      ? getLocalQueuePosition(run.id)
+      : null;
   const totalCostUsd = usageRows.reduce(
     (sum, r) => sum + (Number(r.estimatedCostUsd) || 0),
     0,
@@ -57,6 +88,12 @@ export async function GET(
     run: {
       ...run,
       eval: evalResult,
+      tier2Eval,
+      errorCode,
+      errorCount,
+      errorPenalty,
+      reliabilityScore,
+      queue,
       trace: {
         totalCostUsd: Number(totalCostUsd.toFixed(6)),
         totalInputTokens,

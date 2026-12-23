@@ -14,6 +14,12 @@ import {
 } from "lucide-react";
 import type { ResearchReport } from "@/mastra/schemas/research";
 import type { ReportEvalResult } from "@/mastra/evals/report-scorer";
+import {
+  normalizeRunErrorCode,
+  type LocalQueuePosition,
+  type NormalizedRunErrorCode,
+  type Tier2JudgeSummary,
+} from "@/lib/run-diagnostics";
 import { useI18n } from "@/i18n/context";
 
 type AgentOption = {
@@ -37,6 +43,9 @@ type LinkedRun = {
   mode: "live" | "demo";
   report: ResearchReport | null;
   eval: ReportEvalResult | null;
+  tier2Eval?: Tier2JudgeSummary | null;
+  errorCode?: NormalizedRunErrorCode | null;
+  queue?: LocalQueuePosition | null;
   errorMessage: string | null;
 };
 
@@ -104,6 +113,7 @@ export function ChatWorkspace() {
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<NormalizedRunErrorCode | null>(null);
 
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -208,6 +218,7 @@ export function ChatWorkspace() {
 
     setSending(true);
     setError(null);
+    setErrorCode(null);
     setInput("");
 
     try {
@@ -240,7 +251,12 @@ export function ChatWorkspace() {
         }),
       });
       if (!msgRes.ok) {
-        const body = (await msgRes.json().catch(() => ({}))) as { error?: string };
+        const body = (await msgRes.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+        };
+        const code = normalizeRunErrorCode(body.error, "failed", body.code);
+        setErrorCode(code);
         throw new Error(body.error ?? t.chat.errSendMessage);
       }
 
@@ -256,6 +272,7 @@ export function ChatWorkspace() {
   function handleSelectThread(threadId: string) {
     window.history.replaceState(null, "", `?thread=${threadId}`);
     setError(null);
+    setErrorCode(null);
     pollThread(threadId);
   }
 
@@ -264,6 +281,7 @@ export function ChatWorkspace() {
     setActiveThread(null);
     setMessages([]);
     setError(null);
+    setErrorCode(null);
     window.history.replaceState(null, "", "/");
   }
 
@@ -437,6 +455,13 @@ export function ChatWorkspace() {
                             skill:{sid}
                           </span>
                         ))}
+                        {m.run?.status === "queued" && m.run.queue && (
+                          <span className="rounded border border-line bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-muted">
+                            {m.run.queue.position !== null
+                              ? `FIFO #${m.run.queue.position}`
+                              : `FIFO ${m.run.queue.activeCount}/${m.run.queue.concurrencyLimit}`}
+                          </span>
+                        )}
                         {m.run?.eval && (
                           <span
                             className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase ${
@@ -450,12 +475,38 @@ export function ChatWorkspace() {
                             eval {m.run.eval.overallScore}
                           </span>
                         )}
+                        {m.run?.tier2Eval && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
+                              m.run.tier2Eval.mode === "llm" &&
+                              m.run.tier2Eval.unsupportedClaims.length === 0
+                                ? "bg-accent-soft text-accent"
+                                : m.run.tier2Eval.mode === "llm"
+                                  ? "bg-warn-soft text-warn-text"
+                                  : "bg-surface-subtle text-ink-muted"
+                            }`}
+                          >
+                            {m.run.tier2Eval.mode === "llm" &&
+                            m.run.tier2Eval.groundednessScore !== null
+                              ? `judge ${m.run.tier2Eval.groundednessScore}`
+                              : `judge ${m.run.tier2Eval.mode}`}
+                          </span>
+                        )}
                       </div>
 
-                      {m.run?.errorMessage && (
-                        <p className="rounded-lg border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger-text">
-                          {m.run.errorMessage}
-                        </p>
+                      {(m.run?.errorMessage || m.run?.errorCode) && (
+                        <div className="space-y-1 rounded-lg border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger-text">
+                          {m.run.errorCode && (
+                            <span className="inline-block rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+                              {m.run.errorCode}
+                            </span>
+                          )}
+                          {m.run.errorMessage ? (
+                            <p>{m.run.errorMessage}</p>
+                          ) : m.run.status === "cancelled" ? (
+                            <p>Run đã bị hủy.</p>
+                          ) : null}
+                        </div>
                       )}
 
                       {!m.run?.report && m.content.trim().length > 0 && (
@@ -567,8 +618,13 @@ export function ChatWorkspace() {
             </button>
           </form>
           {error && (
-            <p className="mx-auto mt-2 max-w-2xl text-xs text-danger-text">
-              {error}
+            <p className="mx-auto mt-2 flex max-w-2xl flex-wrap items-center gap-2 text-xs text-danger-text">
+              {errorCode && (
+                <span className="rounded border border-danger-border bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+                  {errorCode}
+                </span>
+              )}
+              <span>{error}</span>
             </p>
           )}
         </div>

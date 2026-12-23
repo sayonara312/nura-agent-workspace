@@ -31,7 +31,9 @@
     "test:boundary": "tsx src/mastra/governance/boundary-contract.test.ts",
     "test:router": "tsx src/mastra/chat/intent-router.test.ts",
     "test:prompt-leak": "tsx src/mastra/security/prompt-leak-contract.test.ts",
-    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:cancel && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy && npm run test:no-fake && npm run test:mcp && npm run test:agent-mcp && npm run test:db && npm run test:boundary && npm run test:router && npm run test:prompt-leak"
+    "test:ci-parity": "tsx src/mastra/governance/ci-parity-contract.test.ts",
+    "test:governance-controls": "tsx src/mastra/security/governance-controls-contract.test.ts",
+    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:cancel && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy && npm run test:no-fake && npm run test:mcp && npm run test:agent-mcp && npm run test:db && npm run test:boundary && npm run test:router && npm run test:prompt-leak && npm run test:ci-parity && npm run test:governance-controls"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.142",
