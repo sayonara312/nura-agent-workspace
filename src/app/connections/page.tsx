@@ -69,6 +69,9 @@ export default function ConnectionsPage() {
         setServers(data.servers);
         if (data.catalog) setCatalog(data.catalog);
         if (data.probe) setProbe(data.probe);
+      } else {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setNotice({ kind: "err", text: err.error ?? "Không thể tải kết nối MCP." });
       }
     } finally {
       setLoading(false);

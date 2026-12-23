@@ -47,3 +47,17 @@ export function sanitizeUntrustedContent(raw: string): SanitizedTextResult {
 
   return { sanitized, redactedCount, injectionHits };
 }
+
+/**
+ * Sanitizes a short untrusted label (team, channel, sender) before it is placed
+ * inside a `[source ...]` tag: no line breaks or brackets, bounded length.
+ */
+export function sanitizeInlineLabel(raw: string, max = 80): SanitizedTextResult {
+  const result = sanitizeUntrustedContent(raw);
+  const sanitized = result.sanitized
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029[\]]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+  return { ...result, sanitized };
+}

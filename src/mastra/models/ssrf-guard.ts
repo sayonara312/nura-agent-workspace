@@ -2,17 +2,21 @@ const BLOCKED_METADATA_HOSTS = new Set([
   "169.254.169.254",
   "169.254.170.2",
   "100.100.100.200",
+  "metadata",
   "metadata.google.internal",
   "metadata.goog",
   "metadata.internal",
-  "fd00:ec2::254",
 ]);
+
+type Ipv4Octets = [number, number, number, number];
+/** `blocked` is never reachable; `private` only with `allowLocal`. */
+type HostClass = "blocked" | "private" | "public";
 
 function normalizeHost(hostname: string): string {
   return hostname.replace(/^\[|\]$/g, "").trim().toLowerCase().replace(/\.+$/, "");
 }
 
-function parseIpv4Octets(host: string): [number, number, number, number] | null {
+function parseIpv4Octets(host: string): Ipv4Octets | null {
   const parts = host.split(".");
   if (parts.length !== 4) return null;
   const nums: number[] = [];
@@ -25,44 +29,78 @@ function parseIpv4Octets(host: string): [number, number, number, number] | null 
   return [nums[0], nums[1], nums[2], nums[3]];
 }
 
-function isLinkLocalIpv4(octets: [number, number, number, number]): boolean {
-  return octets[0] === 169 && octets[1] === 254;
+/** Expands an IPv6 literal (without brackets) into eight 16-bit groups. */
+function parseIpv6Groups(host: string): number[] | null {
+  if (!host.includes(":")) return null;
+  let text = host.split("%")[0];
+
+  const dotted = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (dotted) {
+    const v4 = parseIpv4Octets(dotted[2]);
+    if (!v4) return null;
+    const high = ((v4[0] << 8) | v4[1]).toString(16);
+    const low = ((v4[2] << 8) | v4[3]).toString(16);
+    text = `${dotted[1]}${high}:${low}`;
+  }
+
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves[1] ? halves[1].split(":") : [];
+  const gap = 8 - head.length - tail.length;
+  if (halves.length === 1 ? gap !== 0 : gap < 1) return null;
+
+  const groups = [...head, ...Array<string>(gap).fill("0"), ...tail];
+  if (!groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.map((g) => Number.parseInt(g, 16));
 }
 
-function isLoopbackOrPrivateIpv4(octets: [number, number, number, number]): boolean {
+function classifyIpv4(octets: Ipv4Octets): HostClass {
   const [a, b] = octets;
-  if (a === 127) return true; // Loopback
-  if (a === 10) return true; // RFC1918
-  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
-  if (a === 192 && b === 168) return true; // RFC1918
-  if (a === 0) return true; // 0.0.0.0/8
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-  return false;
+  if (a === 169 && b === 254) return "blocked"; // Link-local
+  if (a === 0) return "blocked"; // 0.0.0.0/8
+  if (BLOCKED_METADATA_HOSTS.has(octets.join("."))) return "blocked";
+  if (a === 127) return "private"; // Loopback
+  if (a === 10) return "private"; // RFC1918
+  if (a === 172 && b >= 16 && b <= 31) return "private"; // RFC1918
+  if (a === 192 && b === 168) return "private"; // RFC1918
+  if (a === 100 && b >= 64 && b <= 127) return "private"; // CGNAT
+  return "public";
 }
 
-function isBlockedMetadataHost(host: string): boolean {
-  if (BLOCKED_METADATA_HOSTS.has(host)) return true;
-  if (host.startsWith("fe80:")) return true; // IPv6 link-local
-  if (host.startsWith("::ffff:")) {
-    const mapped = parseIpv4Octets(host.slice("::ffff:".length));
-    if (mapped && isLinkLocalIpv4(mapped)) return true;
+function classifyIpv6(g: number[]): HostClass {
+  const zeros = (from: number, to: number) => g.slice(from, to).every((x) => x === 0);
+  if (zeros(0, 7) && g[7] === 0) return "blocked"; // ::
+  if (zeros(0, 7) && g[7] === 1) return "private"; // ::1
+
+  // IPv4 embedded in ::ffff:0:0/96, ::/96 or 64:ff9b::/96 follows the IPv4 rules.
+  const mapped = zeros(0, 5) && g[5] === 0xffff;
+  const compatible = zeros(0, 6);
+  const nat64 = g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6);
+  if (mapped || compatible || nat64) {
+    return classifyIpv4([g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff]);
   }
-  const v4 = parseIpv4Octets(host);
-  if (v4 && isLinkLocalIpv4(v4)) return true;
-  return false;
+
+  if ((g[0] & 0xffc0) === 0xfe80) return "blocked"; // fe80::/10 link-local
+  if (g[0] === 0xfd00 && g[1] === 0x0ec2 && zeros(2, 7) && g[7] === 0x254) {
+    return "blocked"; // AWS IPv6 metadata
+  }
+  if ((g[0] & 0xfe00) === 0xfc00) return "private"; // fc00::/7 ULA
+  return "public";
 }
 
-function isLoopbackOrPrivateHost(host: string): boolean {
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
-  if (host === "::1" || host === "::") return true;
-  if (host.startsWith("fc") || host.startsWith("fd")) return true; // IPv6 ULA
-  if (host.startsWith("::ffff:")) {
-    const mapped = parseIpv4Octets(host.slice("::ffff:".length));
-    if (mapped && isLoopbackOrPrivateIpv4(mapped)) return true;
-  }
+function classifyHost(host: string): HostClass {
+  const v6 = parseIpv6Groups(host);
+  if (v6) return classifyIpv6(v6);
+  // A colon that does not parse as IPv6 is not a hostname: fail closed.
+  if (host.includes(":")) return "blocked";
   const v4 = parseIpv4Octets(host);
-  if (v4 && isLoopbackOrPrivateIpv4(v4)) return true;
-  return false;
+  if (v4) return classifyIpv4(v4);
+  if (BLOCKED_METADATA_HOSTS.has(host) || host.endsWith(".metadata.google.internal")) {
+    return "blocked";
+  }
+  if (host === "localhost" || host.endsWith(".localhost")) return "private";
+  return "public";
 }
 
 export type BaseUrlValidationResult =
@@ -80,8 +118,9 @@ export type BaseUrlValidationResult =
 
 /**
  * Validates provider base URLs against SSRF and unsafe schemes.
- * - Cloud metadata and link-local hosts (169.254.0.0/16, fe80::/10,
- *   metadata.google.internal, fd00:ec2::254, etc.) are ALWAYS blocked.
+ * - Cloud metadata, link-local and unspecified hosts (169.254.0.0/16, fe80::/10,
+ *   0.0.0.0/8, ::, metadata.google.internal, fd00:ec2::254) are ALWAYS blocked,
+ *   including when the IPv4 address is embedded in an IPv6 literal.
  * - Loopback/RFC1918/ULA private hosts are blocked unless `allowLocal` is true.
  * - Embedded URL credentials (`user:pass@host`) are rejected.
  */
@@ -142,7 +181,8 @@ export function validateProviderBaseUrl(
     };
   }
 
-  if (isBlockedMetadataHost(host)) {
+  const hostClass = classifyHost(host);
+  if (hostClass === "blocked") {
     return {
       ok: false,
       reason: "ssrf_blocked",
@@ -150,7 +190,7 @@ export function validateProviderBaseUrl(
     };
   }
 
-  if (!options?.allowLocal && isLoopbackOrPrivateHost(host)) {
+  if (!options?.allowLocal && hostClass === "private") {
     return {
       ok: false,
       reason: "ssrf_blocked",

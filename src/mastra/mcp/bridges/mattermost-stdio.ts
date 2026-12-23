@@ -9,19 +9,11 @@
  * Stdout is strictly reserved for newline-delimited JSON-RPC 2.0 MCP messages.
  */
 import readline from "node:readline";
+import { validateProviderBaseUrl } from "../../models/ssrf-guard";
 
 const PROTOCOL_VERSION = "2024-11-05";
 const MAX_TEXT_CHARS = 10_000;
 const REQUEST_TIMEOUT_MS = 12_000;
-
-const BLOCKED_HOSTS = new Set([
-  "169.254.169.254",
-  "metadata.google.internal",
-  "metadata.goog",
-  "metadata",
-  "100.100.100.200",
-  "0.0.0.0",
-]);
 
 function resolveConfig(): { baseUrl: string; token: string } {
   const rawUrl = (process.env.MATTERMOST_URL ?? "").trim().replace(/\/+$/, "");
@@ -42,14 +34,13 @@ function resolveConfig(): { baseUrl: string; token: string } {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(`Unsupported MATTERMOST_URL protocol: ${parsed.protocol}`);
   }
-  const host = parsed.hostname.toLowerCase();
-  if (
-    BLOCKED_HOSTS.has(host) ||
-    host.endsWith(".metadata.google.internal") ||
-    /^169\.254\./.test(host) ||
-    host.startsWith("[fe80:")
-  ) {
-    throw new Error(`Blocked MATTERMOST_URL host: ${host}`);
+  const checked = validateProviderBaseUrl(rawUrl, { allowLocal: true });
+  if (!checked.ok) {
+    throw new Error(
+      checked.reason === "ssrf_blocked"
+        ? `Blocked MATTERMOST_URL host: ${parsed.hostname.toLowerCase()}`
+        : `Invalid MATTERMOST_URL: ${checked.error}`,
+    );
   }
 
   return { baseUrl: rawUrl, token };

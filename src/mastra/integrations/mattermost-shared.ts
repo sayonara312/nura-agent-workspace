@@ -3,7 +3,7 @@
  * idempotent post deduplication, rate limiting, and REST API v4 helpers.
  *
  * Reused by:
- * - `src/app/api/integrations/mattermost/webhook/route.ts`
+ * - `src/app/api/integrations/mattermost/webhook/route.ts` (limits, rate limiter)
  * - `src/worker/mattermost-ws-worker.ts`
  */
 import {
@@ -12,7 +12,11 @@ import {
   type AgentRole,
 } from "@/mastra/auth/scopes";
 import { redactSecrets } from "@/mastra/models/registry";
-import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
+import { validateProviderBaseUrl } from "@/mastra/models/ssrf-guard";
+import {
+  sanitizeInlineLabel,
+  sanitizeUntrustedContent,
+} from "@/mastra/security/prompt-guard";
 
 export const MATTERMOST_REQUEST_TIMEOUT_MS = 12_000;
 export const DEFAULT_DEDUP_TTL_MS = 15 * 60 * 1000;
@@ -20,15 +24,6 @@ export const DEFAULT_DEDUP_MAX_ENTRIES = 10_000;
 export const DEFAULT_RATE_LIMIT_MAX_REQUESTS = 10;
 export const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
 export const DEFAULT_MAX_QUERY_CHARS = 1_000;
-
-const BLOCKED_HOSTS = new Set([
-  "169.254.169.254",
-  "metadata.google.internal",
-  "metadata.goog",
-  "metadata",
-  "100.100.100.200",
-  "0.0.0.0",
-]);
 
 export interface MattermostConfig {
   baseUrl: string;
@@ -85,14 +80,13 @@ export function resolveMattermostConfig(
     );
   }
 
-  const host = parsed.hostname.toLowerCase();
-  if (
-    BLOCKED_HOSTS.has(host) ||
-    host.endsWith(".metadata.google.internal") ||
-    /^169\.254\./.test(host) ||
-    host.startsWith("[fe80:")
-  ) {
-    throw new MattermostConfigError(`Blocked MATTERMOST_URL host: ${host}`);
+  const checked = validateProviderBaseUrl(rawUrl, { allowLocal: true });
+  if (!checked.ok) {
+    throw new MattermostConfigError(
+      checked.reason === "ssrf_blocked"
+        ? `Blocked MATTERMOST_URL host: ${parsed.hostname.toLowerCase()}`
+        : `Invalid MATTERMOST_URL: ${checked.error}`,
+    );
   }
 
   const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
@@ -326,7 +320,7 @@ export interface MattermostDispatchContext {
 }
 
 /**
- * Shared RBAC + prompt sanitization helper used by both webhook and WS worker.
+ * Shared RBAC + prompt sanitization helper of the legacy WS worker.
  * Always maps teamDomain through `resolveRoleFromMattermost` (zero escalation)
  * and runs `sanitizeUntrustedContent()` before passing text to the agent queue.
  */
@@ -343,13 +337,16 @@ export function resolveMattermostDispatchContext(input: {
   const role = resolveRoleFromMattermost(input.teamDomain);
   const allowedMcpServers = resolveAllowedMcpServers(role);
 
-  const safeUser = (input.userName ?? "mattermost-user").replace(/^@/, "").slice(0, 80);
-  const sourceTag = [input.teamDomain.trim(), (input.channelName ?? "").trim()]
-    .filter(Boolean)
-    .join("/");
+  const user = sanitizeInlineLabel(
+    (input.userName ?? "mattermost-user").replace(/^@/, ""),
+  );
+  const team = sanitizeInlineLabel(input.teamDomain);
+  const channel = sanitizeInlineLabel(input.channelName ?? "");
+  const labels = [user, team, channel];
+  const sourceTag = [team.sanitized, channel.sanitized].filter(Boolean).join("/");
 
   const enrichedQuery = sourceTag
-    ? `[Mattermost:${sourceTag} · @${safeUser} · role:${role}] ${sanitized.sanitized}`
+    ? `[Mattermost:${sourceTag} · @${user.sanitized} · role:${role}] ${sanitized.sanitized}`
     : sanitized.sanitized;
 
   return {
@@ -358,8 +355,8 @@ export function resolveMattermostDispatchContext(input: {
     cleanedQuery: stripped,
     sanitizedQuery: sanitized.sanitized,
     enrichedQuery,
-    redactedCount: sanitized.redactedCount,
-    injectionHits: sanitized.injectionHits,
+    redactedCount: labels.reduce((n, l) => n + l.redactedCount, sanitized.redactedCount),
+    injectionHits: [...sanitized.injectionHits, ...labels.flatMap((l) => l.injectionHits)],
   };
 }
 

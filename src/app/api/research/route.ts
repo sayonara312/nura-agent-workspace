@@ -2,10 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import { createResearchRun } from "@/db/repository";
-import {
-  resolveAllowedMcpServers,
-  resolveRoleFromHeaders,
-} from "@/mastra/auth/scopes";
+import { resolveRunMcpScope } from "@/mastra/auth/effective-mcp";
+import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { enqueueResearchJob } from "@/worker/queue";
 
@@ -40,7 +38,7 @@ export async function POST(request: NextRequest) {
   }
 
   const role = resolveRoleFromHeaders(request.headers);
-  const allowedMcpServers = resolveAllowedMcpServers(role, parsed.data.serverIds);
+  const allowedMcpServers = resolveRunMcpScope(role, parsed.data.serverIds);
 
   const readiness = checkLiveResearchReadiness();
   if (!readiness.ready) {

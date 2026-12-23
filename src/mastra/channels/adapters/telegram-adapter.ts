@@ -445,6 +445,7 @@ export class TelegramChannelAdapter implements ChannelAdapter {
       userId: String(validMessage.from?.id ?? "unknown"),
       userName,
       teamDomain,
+      roleScopeKey: String(validMessage.chat.id),
       channelName: (validMessage.chat.title || validMessage.chat.username || "").trim() || undefined,
       text: validMessage.text ?? "",
       isDirectMessage: isDm,

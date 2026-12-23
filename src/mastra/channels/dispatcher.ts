@@ -25,7 +25,10 @@ import {
   checkLiveResearchReadiness,
   type LiveResearchReadiness,
 } from "@/mastra/models/credentials";
-import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
+import {
+  sanitizeInlineLabel,
+  sanitizeUntrustedContent,
+} from "@/mastra/security/prompt-guard";
 import { enqueueResearchJob } from "@/worker/queue";
 import type { ResearchJobPayload } from "@/worker/research-worker";
 import {
@@ -47,6 +50,8 @@ export interface DispatchOutcome {
   externalEventId: string;
   role?: AgentRole;
   runId?: string;
+  /** Missing env var names when `status` is `live_keys_missing`. */
+  missing?: string[];
 }
 
 export interface ChannelDispatcherDeps {
@@ -83,7 +88,8 @@ export function resolveChannelRole(
   event: NormalizedInboundEvent,
   adapter: Pick<ChannelAdapter, "platform" | "config">,
 ): AgentRole {
-  const normalizedTeam = event.teamDomain.trim().toLowerCase();
+  const scopeKey = event.roleScopeKey ?? event.teamDomain;
+  const normalizedTeam = scopeKey.trim().toLowerCase();
   const teamMap = adapter.config?.teamRoleMap;
   if (teamMap && normalizedTeam) {
     const lowerMap = new Map<string, ExternalChannelRole>();
@@ -97,7 +103,7 @@ export function resolveChannelRole(
   }
 
   if (adapter.platform === "mattermost" && !teamMap) {
-    const mmRole = resolveRoleFromMattermost(event.teamDomain);
+    const mmRole = resolveRoleFromMattermost(scopeKey);
     return mmRole === "admin" ? "viewer" : mmRole;
   }
 
@@ -208,13 +214,16 @@ export class ChannelDispatcher {
         connectionId: event.connectionId,
         externalEventId: event.externalEventId,
         role,
+        missing: readiness.missing,
       };
     }
 
-    const safeUser = event.userName.replace(/^@/, "").slice(0, 80);
-    const sourceTag = [event.teamDomain.trim(), (event.channelName ?? "").trim()]
-      .filter(Boolean)
-      .join("/");
+    const user = sanitizeInlineLabel(event.userName.replace(/^@/, ""));
+    const team = sanitizeInlineLabel(event.teamDomain);
+    const channel = sanitizeInlineLabel(event.channelName ?? "");
+    const labels = [user, team, channel];
+    const safeUser = user.sanitized;
+    const sourceTag = [team.sanitized, channel.sanitized].filter(Boolean).join("/");
     const enrichedQuery = sourceTag
       ? `[${event.platform}:${event.connectionId}:${sourceTag} · @${safeUser} · role:${role}] ${sanitized.sanitized}`
       : `[${event.platform}:${event.connectionId} · @${safeUser} · role:${role}] ${sanitized.sanitized}`;
@@ -236,9 +245,12 @@ export class ChannelDispatcher {
         platform: event.platform,
         externalEventId: event.externalEventId,
         channelId: event.channelId,
-        teamDomain: event.teamDomain,
-        redactedCount: sanitized.redactedCount,
-        injectionHitCount: sanitized.injectionHits.length,
+        teamDomain: team.sanitized,
+        redactedCount: labels.reduce((n, l) => n + l.redactedCount, sanitized.redactedCount),
+        injectionHitCount: labels.reduce(
+          (n, l) => n + l.injectionHits.length,
+          sanitized.injectionHits.length,
+        ),
       },
     });
 

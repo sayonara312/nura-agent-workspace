@@ -1,4 +1,5 @@
 import { redactSecrets } from "@/mastra/models/registry";
+import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
 import {
   executeResearchJob,
   type ResearchJobPayload,
@@ -232,18 +233,23 @@ export async function enqueueResearchJob(
   const provider = resolveQueueProvider();
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // Single choke point: every run query is sanitized before any provider sees it.
+  const job: ResearchJobPayload = {
+    ...payload,
+    query: sanitizeUntrustedContent(payload.query).sanitized,
+  };
 
   if (provider === "inngest") {
-    return dispatchInngest(payload, fetchImpl, timeoutMs);
+    return dispatchInngest(job, fetchImpl, timeoutMs);
   }
 
   if (provider === "trigger") {
-    return dispatchTrigger(payload, fetchImpl, timeoutMs);
+    return dispatchTrigger(job, fetchImpl, timeoutMs);
   }
 
   const runner = options?.localRunner ?? executeResearchJob;
   setImmediate(() => {
-    runner(payload).catch((err) => {
+    runner(job).catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);
       console.error("[queue:local] unhandled worker error:", sanitizeQueueMessage(msg));
     });

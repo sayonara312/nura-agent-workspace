@@ -607,7 +607,7 @@ async function main() {
           tokenEnv: "TG_TOKEN",
           webhookTokenEnv: "TG_WEBHOOK_SECRET",
           defaultRole: "viewer",
-          teamRoleMap: { ops: "product" },
+          teamRoleMap: { "-10012345": "product" },
         },
         env: { TG_TOKEN: tgToken, TG_WEBHOOK_SECRET: "hook-secret-1" },
         fetchImpl: tgFetch,

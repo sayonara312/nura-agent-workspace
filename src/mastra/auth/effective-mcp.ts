@@ -1,4 +1,4 @@
-import { getRolePolicy, type AgentRole } from "./scopes";
+import { getRolePolicy, resolveAllowedMcpServers, type AgentRole } from "./scopes";
 
 export type McpBlockReason =
   | "unknown_server"
@@ -24,6 +24,27 @@ export interface EffectiveMcpAccess {
   hasWildcard: boolean;
 }
 
+/** The single answer to "may this role use this MCP server?". */
+export function isServerInRoleScope(role: AgentRole, serverId: string): boolean {
+  const allowed = getRolePolicy(role).allowedMcpServers;
+  return allowed.includes("*") || allowed.includes(serverId);
+}
+
+/**
+ * MCP scope of one run. `undefined` or `"*"` means the role's full scope, while
+ * an explicit empty list means no server at all.
+ */
+export function resolveRunMcpScope(
+  role: AgentRole,
+  requested: string[] | undefined,
+): string[] | undefined {
+  if (requested === undefined || requested.some((id) => id.trim() === "*")) {
+    return resolveAllowedMcpServers(role);
+  }
+  const clean = Array.from(new Set(requested.map((id) => id.trim()).filter(Boolean)));
+  return clean.length === 0 ? [] : resolveAllowedMcpServers(role, clean);
+}
+
 /**
  * Computes the effective MCP server access as the strict intersection of:
  *   (Registered & enabled & env-ready Connections)
@@ -36,9 +57,6 @@ export function computeEffectiveMcpAccess(params: {
   role: AgentRole;
 }): EffectiveMcpAccess {
   const { requestedServers, registeredServers, role } = params;
-  const policy = getRolePolicy(role);
-  const roleWildcard = policy.allowedMcpServers.includes("*");
-  const roleSet = new Set(policy.allowedMcpServers);
   const serverMap = new Map(registeredServers.map((s) => [s.id, s]));
 
   const cleanRequested = Array.from(
@@ -56,7 +74,7 @@ export function computeEffectiveMcpAccess(params: {
   for (const id of candidateIds) {
     if (id === "*") continue;
 
-    if (!roleWildcard && !roleSet.has(id)) {
+    if (!isServerInRoleScope(role, id)) {
       blocked.push({ id, reason: "blocked_by_role" });
       continue;
     }
@@ -127,21 +145,15 @@ export function validateAgentServerAssignment(
   }
 
   const nonWildcard = sanitized.filter((id) => id !== "*");
-  const policy = getRolePolicy(role);
-  const roleWildcard = policy.allowedMcpServers.includes("*");
-  const roleSet = new Set(policy.allowedMcpServers);
-
-  if (!roleWildcard) {
-    const forbidden = nonWildcard.filter((id) => !roleSet.has(id));
-    if (forbidden.length > 0) {
-      return {
-        ok: false,
-        status: 403,
-        reason: "exceeds_role_scope",
-        message: `Forbidden: role "${role}" cannot assign MCP server(s): ${forbidden.join(", ")}.`,
-        invalidIds: forbidden,
-      };
-    }
+  const forbidden = nonWildcard.filter((id) => !isServerInRoleScope(role, id));
+  if (forbidden.length > 0) {
+    return {
+      ok: false,
+      status: 403,
+      reason: "exceeds_role_scope",
+      message: `Forbidden: role "${role}" cannot assign MCP server(s): ${forbidden.join(", ")}.`,
+      invalidIds: forbidden,
+    };
   }
 
   const registeredSet = new Set(registeredServerIds);

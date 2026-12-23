@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { Cron } from "croner";
 import { and, asc, desc, eq, lte } from "drizzle-orm";
 import type { AgentRole } from "@/mastra/auth/scopes";
+import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
 import type {
   Citation,
   CritiqueResult,
@@ -70,7 +71,7 @@ export async function createResearchRun(input: {
 
   await db.insert(researchRuns).values({
     id,
-    query: input.query,
+    query: sanitizeUntrustedContent(input.query).sanitized,
     mode: input.mode,
     status: "queued",
     maxSubAgents: input.maxSubAgents,

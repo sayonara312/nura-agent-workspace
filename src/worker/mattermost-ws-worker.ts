@@ -13,6 +13,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { appendAuditLog } from "@/db/governance-repository";
 import { createResearchRun } from "@/db/repository";
+import { loadChannelRegistryConfig } from "@/mastra/channels/registry";
+import { SqliteChannelEventStore } from "@/mastra/channels/sqlite-event-store";
 import {
   computeReconnectDelayMs,
   MattermostConfigError,
@@ -33,6 +35,31 @@ import {
 } from "@/mastra/models/credentials";
 import { enqueueResearchJob } from "@/worker/queue";
 import type { ResearchJobPayload } from "@/worker/research-worker";
+
+export interface PostDeduplicatorLike {
+  tryAcquire(postId: string): boolean;
+}
+
+/**
+ * Durable deduplicator for the legacy single-instance worker. Refuses to start
+ * when a channel registry file exists, because that file (enabled flags, role
+ * maps) is only honoured by `npm run worker:channels`.
+ */
+export function createLegacyWorkerDeduplicator(options?: {
+  configPath?: string;
+  env?: Record<string, string | undefined>;
+}): PostDeduplicatorLike {
+  const registry = loadChannelRegistryConfig(options);
+  if (registry.source === "file" || registry.source === "malformed") {
+    throw new MattermostConfigError(
+      "A channel registry config is present. Run `npm run worker:channels` instead of the legacy Mattermost worker.",
+    );
+  }
+  const store = new SqliteChannelEventStore({ env: options?.env });
+  return {
+    tryAcquire: (postId) => store.tryAcquire("mattermost_default", postId),
+  };
+}
 
 /** Minimal WebSocket-like interface compatible with Node 24 global WebSocket and test fakes. */
 export interface WebSocketLike {
@@ -72,7 +99,7 @@ export interface MattermostWsWorkerDeps {
     targetId: string;
     detail?: Record<string, unknown>;
   }) => Promise<unknown>;
-  deduplicator?: PostDeduplicator;
+  deduplicator?: PostDeduplicatorLike;
   rateLimiter?: MattermostRateLimiter;
   backoffBaseMs?: number;
   backoffMaxMs?: number;
@@ -126,7 +153,7 @@ export class MattermostWsWorker {
   private readonly createRun: MattermostWsWorkerDeps["createRun"] & object;
   private readonly enqueueJob: MattermostWsWorkerDeps["enqueueJob"] & object;
   private readonly auditLog: MattermostWsWorkerDeps["auditLog"] & object;
-  private readonly deduplicator: PostDeduplicator;
+  private readonly deduplicator: PostDeduplicatorLike;
   private readonly rateLimiter: MattermostRateLimiter;
   private readonly backoffBaseMs: number;
   private readonly backoffMaxMs: number;
@@ -506,7 +533,8 @@ export class MattermostWsWorker {
 async function main(): Promise<void> {
   // Fail-closed immediately if required env vars are missing or blocked.
   const config = resolveMattermostConfig();
-  const worker = new MattermostWsWorker({ config });
+  const deduplicator = createLegacyWorkerDeduplicator();
+  const worker = new MattermostWsWorker({ config, deduplicator });
 
   const shutdown = (signal: string) => {
     process.stdout.write(`[mattermost-ws] Received ${signal}, shutting down...\n`);

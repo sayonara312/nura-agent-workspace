@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
+import { isServerInRoleScope } from "@/mastra/auth/effective-mcp";
+import { denyStdioUnlessAdmin } from "@/mastra/mcp/control-access";
 import {
   MCP_PLATFORMS,
   deleteMcpServer,
   invokeMcpToolSafe,
+  loadMcpRegistryConfig,
   mcpToolPolicySchema,
   setMcpToolPolicy,
   updateMcpServer,
@@ -87,6 +90,19 @@ export async function PATCH(
     }
 
     if (data.action === "call_tool") {
+      if (!isServerInRoleScope(auth.role, id)) {
+        await appendAuditLog({
+          actorRole: auth.role,
+          action: "mcp.tool_call_denied",
+          targetType: "mcp_server",
+          targetId: id,
+          detail: { reason: "blocked_by_role", toolName: data.toolName },
+        });
+        return NextResponse.json(
+          { error: `Forbidden: role "${auth.role}" cannot use MCP server "${id}".` },
+          { status: 403 },
+        );
+      }
       const result = await invokeMcpToolSafe(id, data.toolName, data.args);
       await appendAuditLog({
         actorRole: auth.role,
@@ -108,6 +124,16 @@ export async function PATCH(
     void _ignored;
     const isToggleOnly =
       Object.keys(patch).length === 1 && typeof patch.enabled === "boolean";
+    const touchesLaunch = [patch.transport, patch.command, patch.args, patch.env].some(
+      (value) => value !== undefined,
+    );
+    if (
+      touchesLaunch &&
+      (patch.transport ?? loadMcpRegistryConfig().servers[id]?.transport) === "stdio"
+    ) {
+      const denied = await denyStdioUnlessAdmin(auth.role, id);
+      if (denied) return denied;
+    }
     const server = updateMcpServer(id, patch);
     await appendAuditLog({
       actorRole: auth.role,

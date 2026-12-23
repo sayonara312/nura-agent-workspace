@@ -2,13 +2,13 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
-import { listMcpPlatformCatalog } from "@/mastra/mcp/catalog";
+import {
+  denyStdioUnlessAdmin,
+  handleMcpServersRead,
+} from "@/mastra/mcp/control-access";
 import {
   createMcpServer,
-  discoverMcpTools,
-  exportRedactedMcpConfig,
   importMcpConfig,
-  listMcpServerSummaries,
   mcpConfigSchema,
   mcpServerEntrySchema,
   probeMcpServerDraft,
@@ -39,47 +39,15 @@ const importBodySchema = z.object({
 const postSchema = z.union([probeDraftBodySchema, importBodySchema, createBodySchema]);
 
 /**
- * Lists configured MCP servers (without exposing tokens/headers) plus the static
- * platform catalog for the "Add Connection" flow.
- * - `?probe=1` runs live tool discovery across enabled servers.
- * - `?export=1` returns a redacted JSON export (`__REDACTED__` for literal secrets).
+ * Lists configured MCP servers (secrets redacted) plus the static platform
+ * catalog for the "Add Connection" flow. Connection targets (url, command,
+ * args, header/env keys) are only shown to roles with `canManageMcp`.
+ * - `?probe=1` runs live tool discovery across enabled servers (`canManageMcp`).
+ * - `?export=1` returns a redacted JSON export (`canManageMcp`).
  */
 export async function GET(request: Request) {
   await connection();
-  const { searchParams } = new URL(request.url);
-
-  if (searchParams.get("export") === "1") {
-    const exported = exportRedactedMcpConfig();
-    return NextResponse.json(exported, {
-      headers: {
-        "Content-Disposition": 'attachment; filename="mcp.servers.redacted.json"',
-      },
-    });
-  }
-
-  const shouldProbe = searchParams.get("probe") === "1";
-  const registry = listMcpServerSummaries();
-  const catalog = listMcpPlatformCatalog();
-
-  if (!shouldProbe) {
-    return NextResponse.json({
-      ...registry,
-      catalog,
-    });
-  }
-
-  const discovery = await discoverMcpTools();
-  return NextResponse.json({
-    ...registry,
-    catalog,
-    probe: {
-      activeIds: discovery.activeIds,
-      toolNames: Object.keys(discovery.tools),
-      tools: discovery.toolDetails,
-      skipped: discovery.skipped,
-      errors: discovery.errors,
-    },
-  });
+  return handleMcpServersRead(request);
 }
 
 /**
@@ -87,6 +55,8 @@ export async function GET(request: Request) {
  * - `action: "create"` — add a new MCP server to the local registry
  * - `action: "probe_draft"` — dry-run connection test without writing to disk
  * - `action: "import"` — import JSON config (preserves existing secrets on `__REDACTED__`)
+ *
+ * Any STDIO definition in these actions additionally requires `admin`.
  */
 export async function POST(request: NextRequest) {
   const auth = await requireAuthorization(request, {
@@ -117,6 +87,16 @@ export async function POST(request: NextRequest) {
   }
 
   const data = parsed.data;
+
+  const entries =
+    data.action === "import" ? Object.values(data.config.servers) : [data.server];
+  if (entries.some((entry) => entry.transport === "stdio")) {
+    const denied = await denyStdioUnlessAdmin(
+      auth.role,
+      data.action === "import" ? "registry" : (data.id ?? "draft_probe"),
+    );
+    if (denied) return denied;
+  }
 
   if (data.action === "probe_draft") {
     const result = await probeMcpServerDraft(data.server, data.id ?? "draft_probe");

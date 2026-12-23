@@ -27,7 +27,8 @@
     "test:mcp": "tsx src/mastra/mcp/mcp-control-plane.test.ts",
     "test:agent-mcp": "tsx src/mastra/auth/agent-mcp-contract.test.ts",
     "test:db": "tsx src/db/admin-repository.test.ts",
-    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy && npm run test:no-fake && npm run test:mcp && npm run test:agent-mcp && npm run test:db"
+    "test:boundary": "tsx src/mastra/governance/boundary-contract.test.ts",
+    "test:contracts": "npm run test:rbac && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy && npm run test:no-fake && npm run test:mcp && npm run test:agent-mcp && npm run test:db && npm run test:boundary"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.142",

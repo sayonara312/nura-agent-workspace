@@ -8,10 +8,8 @@ import {
   listSkills,
 } from "@/db/platform-repository";
 import { createResearchRun } from "@/db/repository";
-import {
-  resolveAllowedMcpServers,
-  resolveRoleFromHeaders,
-} from "@/mastra/auth/scopes";
+import { resolveRunMcpScope } from "@/mastra/auth/effective-mcp";
+import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { selectSkillsForQuery } from "@/mastra/skills/loader";
 import { enqueueResearchJob } from "@/worker/queue";
@@ -55,6 +53,24 @@ export async function POST(
     );
   }
 
+  const selectedAgentId =
+    parsed.data.agentProfileId ??
+    existing.thread.agentProfileId ??
+    "deep-researcher";
+  const agentProfile = await getAgentProfileById(selectedAgentId);
+  if (!agentProfile) {
+    return NextResponse.json(
+      { error: "Agent not found", code: "AGENT_NOT_FOUND" },
+      { status: 404 },
+    );
+  }
+  if (!agentProfile.enabled) {
+    return NextResponse.json(
+      { error: "Agent is disabled", code: "AGENT_DISABLED" },
+      { status: 409 },
+    );
+  }
+
   const readiness = checkLiveResearchReadiness();
   if (!readiness.ready) {
     return NextResponse.json(
@@ -68,25 +84,16 @@ export async function POST(
   }
 
   const role = resolveRoleFromHeaders(request.headers);
-  const selectedAgentId =
-    parsed.data.agentProfileId ??
-    existing.thread.agentProfileId ??
-    "deep-researcher";
-  const agentProfile = await getAgentProfileById(selectedAgentId);
   const allSkills = await listSkills();
 
   const skillMatch = selectSkillsForQuery(
     parsed.data.content,
     allSkills,
-    agentProfile?.skillIds ?? [],
+    agentProfile.skillIds,
   );
 
   // Zero privilege escalation: agent servers ∩ caller RBAC role
-  const agentRequestedServers =
-    agentProfile && !agentProfile.allowedMcpServers.includes("*")
-      ? agentProfile.allowedMcpServers
-      : undefined;
-  const allowedMcpServers = resolveAllowedMcpServers(role, agentRequestedServers);
+  const allowedMcpServers = resolveRunMcpScope(role, agentProfile.allowedMcpServers);
 
   const userMessage = await addThreadMessage({
     threadId,
@@ -104,11 +111,9 @@ export async function POST(
       : "";
 
   const composedQueryParts: string[] = [];
-  if (agentProfile) {
-    composedQueryParts.push(
-      `[Agent:${agentProfile.name} v${agentProfile.promptVersion}]`,
-    );
-  }
+  composedQueryParts.push(
+    `[Agent:${agentProfile.name} v${agentProfile.promptVersion}]`,
+  );
   if (skillMatch.promptBlock) {
     composedQueryParts.push(skillMatch.promptBlock);
   }
@@ -130,9 +135,9 @@ export async function POST(
     content: "",
     runId,
     meta: {
-      agentId: agentProfile?.id ?? "deep-researcher",
-      agentName: agentProfile?.name ?? "Deep Researcher",
-      promptVersion: agentProfile?.promptVersion ?? 1,
+      agentId: agentProfile.id,
+      agentName: agentProfile.name,
+      promptVersion: agentProfile.promptVersion,
       skillsLoaded: skillMatch.loaded.map((s) => s.id),
       role,
     },
@@ -145,7 +150,7 @@ export async function POST(
     targetId: threadId,
     detail: {
       runId,
-      agentId: agentProfile?.id ?? "deep-researcher",
+      agentId: agentProfile.id,
       allowedServerCount: allowedMcpServers ? allowedMcpServers.length : "all",
     },
   });

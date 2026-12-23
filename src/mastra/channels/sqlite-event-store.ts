@@ -8,7 +8,6 @@
  * same SQLite database file as Drizzle/LibSQL (`channel_inbound_events` table).
  */
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import type { ChannelEventStore } from "./types";
 
@@ -35,8 +34,8 @@ const DEFAULT_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_MAX_ENTRIES = 50_000;
 
 function loadDatabaseSync(): new (filename: string) => DatabaseSyncLike {
-  const req = createRequire(import.meta.url);
-  const mod = req("node:sqlite") as NodeSqliteModule;
+  // `getBuiltinModule` also works inside bundled (Next.js) server builds.
+  const mod = process.getBuiltinModule?.("node:sqlite") as NodeSqliteModule | undefined;
   if (!mod || typeof mod.DatabaseSync !== "function") {
     throw new Error(
       "Built-in node:sqlite (DatabaseSync) is unavailable in this Node.js runtime. Upgrade to Node 22.5+ or use InMemoryChannelEventStore.",
@@ -75,7 +74,7 @@ export function resolveChannelEventStoreDbPath(options?: {
     if (!raw) {
       throw new Error(`Invalid SQLite file URL: "${candidate}"`);
     }
-    return path.resolve(process.cwd(), raw);
+    return path.resolve(/*turbopackIgnore: true*/ process.cwd(), raw);
   }
 
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
@@ -84,7 +83,7 @@ export function resolveChannelEventStoreDbPath(options?: {
     );
   }
 
-  return path.resolve(process.cwd(), candidate);
+  return path.resolve(/*turbopackIgnore: true*/ process.cwd(), candidate);
 }
 
 export interface SqliteChannelEventStoreOptions {
@@ -120,8 +119,8 @@ export class SqliteChannelEventStore implements ChannelEventStore {
 
     if (this.dbPath !== ":memory:") {
       const dir = path.dirname(this.dbPath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
+      if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) {
+        fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
       }
     }
 

@@ -58,7 +58,7 @@ export function loadChannelRegistryConfig(options?: {
   const env = options?.env ?? process.env;
   const warnings: string[] = [];
   const filePath = path.resolve(
-    process.cwd(),
+    /*turbopackIgnore: true*/ process.cwd(),
     options?.configPath ??
       env.CHANNEL_CONNECTIONS_CONFIG_PATH ??
       DEFAULT_CHANNELS_CONFIG_PATH,

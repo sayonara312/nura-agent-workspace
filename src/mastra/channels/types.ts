@@ -84,6 +84,11 @@ export interface NormalizedInboundEvent {
   userId: string;
   userName: string;
   teamDomain: string;
+  /**
+   * Platform-issued scope ID used for `teamRoleMap` lookups when `teamDomain`
+   * is a user-editable display name (e.g. a Telegram chat ID).
+   */
+  roleScopeKey?: string;
   channelName?: string;
   text: string;
   isDirectMessage: boolean;
