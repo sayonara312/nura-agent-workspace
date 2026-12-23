@@ -35,6 +35,12 @@ import {
   type ResearchStreamEvent,
   type SubQuery,
 } from "../schemas/research";
+import {
+  collectToolSources,
+  detectRecencyHours,
+  reconcileSources,
+  restoreCitations,
+} from "./source-reconcile";
 
 const workflowInputSchema = z.object({
   query: z.string().min(3),
@@ -154,6 +160,7 @@ async function runSingleResearcher(
     onUsage?: (usage: StepUsageReport) => void;
     rolePrompt?: string;
     modelRole?: AgentRoleKey;
+    recencyHours?: number;
   },
 ) {
   const hasMcp = mcpTools && Object.keys(mcpTools).length > 0;
@@ -163,6 +170,9 @@ async function runSingleResearcher(
     `Question: ${subQuery.question}`,
     `Suggested Search Queries: ${subQuery.searchQueries.join(" | ")}`,
     `Rationale: ${subQuery.rationale}`,
+    ...(runtimeCtx?.recencyHours
+      ? [`Only sources published in the last ${runtimeCtx.recencyHours} hours are accepted: search with topic="news" and days=1.`]
+      : []),
     hasMcp
       ? `Internal MCP tools available: ${Object.keys(mcpTools).join(", ")}. Use them when internal Mattermost/GitLab context is relevant.`
       : `Execute up to 3 focused searches and return distilled findings with verified URLs.`,
@@ -200,7 +210,16 @@ async function runSingleResearcher(
     ...researcherUsage,
   });
 
-  return response.object;
+  const checked = reconcileSources(response.object, collectToolSources(response), {
+    recencyHours: runtimeCtx?.recencyHours,
+  });
+  if (checked.rewritten + checked.unverified + checked.stale > 0) {
+    console.warn(
+      `[sources] ${subQuery.id}: restored ${checked.rewritten}, unverified ${checked.unverified}, outside window ${checked.stale}`,
+    );
+  }
+
+  return checked.output;
 }
 
 const planStep = createStep({
@@ -248,7 +267,11 @@ const parallelResearchStep = createStep({
   outputSchema: researchStoreSchema,
   execute: async ({ inputData }) => {
     const settled = await Promise.all(
-      inputData.plan.subQueries.map((sq) => runSingleResearcher(sq)),
+      inputData.plan.subQueries.map((sq) =>
+        runSingleResearcher(sq, undefined, {
+          recencyHours: detectRecencyHours(inputData.query),
+        }),
+      ),
     );
     const merged = mergeCitations(settled);
     return {
@@ -298,7 +321,11 @@ const critiqueStep = createStep({
 
     if (!critique.isSufficient && critique.followUpQueries.length > 0) {
       const extraResults = await Promise.all(
-        critique.followUpQueries.slice(0, 2).map((sq) => runSingleResearcher(sq)),
+        critique.followUpQueries.slice(0, 2).map((sq) =>
+          runSingleResearcher(sq, undefined, {
+            recencyHours: detectRecencyHours(inputData.query),
+          }),
+        ),
       );
       const merged = mergeCitations(
         extraResults,
@@ -434,6 +461,7 @@ export async function runDeepResearchWithEvents(
   // The payload may arrive from an external queue, so check what it carries.
   const rolePrompt = sanitizeUntrustedContent(options?.rolePrompt?.trim() ?? "").sanitized;
   const modelRole = AGENT_ROLES.find((r) => r === options?.modelRole);
+  const recencyHours = detectRecencyHours(query);
   const budgetFor = (step: AgentRoleBudgetKey) => {
     const cap = options?.tokenBudget;
     return typeof cap === "number" && cap > 0
@@ -570,6 +598,7 @@ export async function runDeepResearchWithEvents(
           onUsage: options?.onUsage,
           rolePrompt,
           modelRole,
+          recencyHours,
         });
         emit({
           type: "researcher_done",
@@ -702,6 +731,7 @@ export async function runDeepResearchWithEvents(
               onUsage: options?.onUsage,
               rolePrompt,
               modelRole,
+              recencyHours,
             });
             emit({
               type: "researcher_done",
@@ -718,6 +748,12 @@ export async function runDeepResearchWithEvents(
         store = mergeCitations(round2Results, store.citations, store.findings);
         }
       }
+    }
+
+    if (recencyHours && store.citations.length === 0) {
+      throw new Error(
+        `No verified source published in the last ${recencyHours} hours.`,
+      );
     }
 
     const synthFindings = compactFindingsForBudget(
@@ -805,9 +841,9 @@ export async function runDeepResearchWithEvents(
       ...synthUsage,
     });
 
-    const allowedUrls = new Set(store.citations.map((c) => c.url));
-    const verifiedCitations = reportRes.object.citations.filter((c) =>
-      allowedUrls.has(c.url),
+    const verifiedCitations = restoreCitations(
+      reportRes.object.citations,
+      store.citations,
     );
 
     const finalReport: ResearchReport = {

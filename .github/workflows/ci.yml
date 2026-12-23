@@ -20,6 +20,8 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run test:contracts
       - run: npm run test:invariants
+      - run: npm run test:source-label
+      - run: npm run test:source-reconcile
       - run: npm run test:models
       - run: npm run test:l4
       - run: npm run eval

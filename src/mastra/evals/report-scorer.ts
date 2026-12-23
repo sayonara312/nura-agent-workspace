@@ -1,6 +1,7 @@
 import { loadPolicyConfig, type QualityPolicyConfig } from "@/mastra/governance/policy";
 import type { ResearchReport } from "@/mastra/schemas/research";
 import { isShallowOrHomepageUrl } from "@/mastra/tools/web-search";
+import { checkSingleSourceLabels } from "./single-source-label";
 
 export type EvalStatus = "pass" | "warn" | "fail";
 
@@ -29,6 +30,8 @@ export interface ReportEvalResult {
   invalidUrls: string[];
   duplicateUrls: string[];
   shallowUrls: string[];
+  /** Advisory: news items with one source and no cross-check label. */
+  unlabeledSingleSourceItems: string[];
 }
 
 // Matches single or grouped citations: [C1], [c1], [C1, C2], [C1; C2]
@@ -345,5 +348,6 @@ export function evaluateReport(
     invalidUrls,
     duplicateUrls,
     shallowUrls,
+    unlabeledSingleSourceItems: checkSingleSourceLabels(report).unlabeled,
   };
 }
