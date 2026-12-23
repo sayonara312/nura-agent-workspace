@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { ArrowLeft, Clock, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Clock, ExternalLink, FileText, ShieldAlert } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import {
   TraceWaterfall,
@@ -35,6 +35,15 @@ interface RunTraceResponse {
     steps: TraceStepItem[];
     eval: { overallScore: number; verdict: string } | null;
     tier2Eval?: Tier2JudgeSummary | null;
+    report?: {
+      title: string;
+      executiveSummary: string;
+      sections: Array<{ heading: string; bodyMarkdown: string }>;
+      keyTakeaways: string[];
+      limitations: string[];
+      citations?: Array<{ id: string; title: string; url: string; snippet?: string }>;
+    } | null;
+    citations?: Array<{ id: string; title: string; url: string; snippet?: string }>;
     trace: {
       totalCostUsd: number;
       totalInputTokens: number;
@@ -66,6 +75,124 @@ interface RunTraceResponse {
       }>;
     };
   };
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function renderInlineCitations(text: string) {
+  return text.split(/(\[C\d+\])/g).map((part, i) => {
+    const match = part.match(/^\[(C\d+)\]$/);
+    if (match) {
+      return (
+        <a
+          key={i}
+          href={`#citation-${match[1]}`}
+          className="mx-0.5 inline-flex rounded bg-accent-soft px-1 py-0.5 font-mono text-[10px] font-medium text-accent hover:underline"
+        >
+          {match[1]}
+        </a>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+function renderMarkdownBlock(markdown: string) {
+  const lines = markdown.split(/\r?\n/);
+  const blocks: Array<
+    | { type: "table"; headers: string[]; rows: string[][] }
+    | { type: "text"; content: string }
+  > = [];
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    const nextLine = lines[i + 1]?.trim() ?? "";
+    const isTableHeader =
+      line.startsWith("|") &&
+      line.endsWith("|") &&
+      /^\|[\s:|-]+\|$/.test(nextLine);
+
+    if (isTableHeader) {
+      const parseRow = (row: string) =>
+        row
+          .slice(1, -1)
+          .split("|")
+          .map((cell) => cell.trim());
+      const headers = parseRow(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        rows.push(parseRow(lines[i].trim()));
+        i += 1;
+      }
+      blocks.push({ type: "table", headers, rows });
+      continue;
+    }
+
+    const buf: string[] = [];
+    while (i < lines.length) {
+      const cur = lines[i].trim();
+      const nxt = lines[i + 1]?.trim() ?? "";
+      if (
+        cur.startsWith("|") &&
+        cur.endsWith("|") &&
+        /^\|[\s:|-]+\|$/.test(nxt)
+      ) {
+        break;
+      }
+      buf.push(lines[i]);
+      i += 1;
+    }
+    const content = buf.join("\n").trim();
+    if (content) blocks.push({ type: "text", content });
+  }
+
+  return blocks.map((block, idx) =>
+    block.type === "table" ? (
+      <div
+        key={idx}
+        className="my-2 overflow-x-auto rounded-md border border-line"
+      >
+        <table className="w-full text-left text-xs">
+          <thead>
+            <tr className="border-b border-line bg-surface-subtle text-[11px] font-medium text-ink-faint">
+              {block.headers.map((h, hi) => (
+                <th key={hi} className="px-3 py-2 whitespace-nowrap">
+                  {renderInlineCitations(h)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line-subtle">
+            {block.rows.map((row, ri) => (
+              <tr key={ri}>
+                {row.map((cell, ci) => (
+                  <td key={ci} className="px-3 py-2 text-ink tabular-nums">
+                    {renderInlineCitations(cell)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ) : (
+      <div
+        key={idx}
+        className="whitespace-pre-line text-sm leading-relaxed text-ink"
+      >
+        {renderInlineCitations(block.content)}
+      </div>
+    ),
+  );
 }
 
 function RunTraceContent() {
@@ -284,6 +411,110 @@ function RunTraceContent() {
                   </ul>
                 ) : null}
               </div>
+            ) : null}
+
+            {data.report ? (
+              <section className="space-y-4 rounded-lg border border-line bg-surface p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                    <FileText className="h-4 w-4 text-accent" />
+                    <span>Báo cáo tổng hợp</span>
+                  </div>
+                  <span className="font-mono text-xs tabular-nums text-ink-faint">
+                    {data.report.sections.length} mục ·{" "}
+                    {(data.citations ?? data.report.citations ?? []).length} nguồn
+                  </span>
+                </div>
+
+                <div className="rounded-md bg-surface-subtle p-3.5 text-sm leading-relaxed text-ink">
+                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
+                    Tóm tắt điều hành
+                  </div>
+                  {renderInlineCitations(data.report.executiveSummary)}
+                </div>
+
+                <div className="space-y-4">
+                  {data.report.sections.map((section, idx) => (
+                    <div key={idx} className="min-w-0 space-y-1.5">
+                      <h2 className="text-sm font-semibold text-ink">
+                        {section.heading}
+                      </h2>
+                      {renderMarkdownBlock(section.bodyMarkdown)}
+                    </div>
+                  ))}
+                </div>
+
+                {data.report.keyTakeaways.length > 0 ? (
+                  <div className="space-y-1.5 border-t border-line pt-3">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-faint">
+                      Điểm rút ra & Hành động
+                    </h3>
+                    <ul className="list-disc space-y-1 pl-5 text-sm text-ink">
+                      {data.report.keyTakeaways.map((item, idx) => (
+                        <li key={idx}>{renderInlineCitations(item)}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {data.report.limitations.length > 0 ? (
+                  <div className="space-y-1 border-t border-line pt-3">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-faint">
+                      Giới hạn kiểm chứng
+                    </h3>
+                    <ul className="list-disc space-y-1 pl-5 text-xs text-ink-muted">
+                      {data.report.limitations.map((item, idx) => (
+                        <li key={idx}>{renderInlineCitations(item)}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {(data.citations ?? data.report.citations ?? []).length > 0 ? (
+                  <div className="space-y-2 border-t border-line pt-3">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-faint">
+                      Nguồn trích dẫn (
+                      {(data.citations ?? data.report.citations ?? []).length})
+                    </h3>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {(data.citations ?? data.report.citations ?? []).map(
+                        (cite) => (
+                          <div
+                            key={cite.id}
+                            id={`citation-${cite.id}`}
+                            className="min-w-0 rounded-md border border-line bg-surface-subtle p-2.5 text-xs"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <span className="mr-1.5 inline-flex rounded bg-accent-soft px-1 py-0.5 font-mono text-[10px] font-semibold text-accent">
+                                  {cite.id}
+                                </span>
+                                <span className="font-medium text-ink break-words">
+                                  {cite.title}
+                                </span>
+                              </div>
+                              {isSafeHttpUrl(cite.url) ? (
+                                <a
+                                  href={cite.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="shrink-0 text-accent hover:text-accent-hover"
+                                  title="Mở nguồn"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </a>
+                              ) : null}
+                            </div>
+                            <div className="mt-1 truncate font-mono text-[11px] text-ink-faint">
+                              {cite.url}
+                            </div>
+                          </div>
+                        ),
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+              </section>
             ) : null}
 
             <TraceWaterfall

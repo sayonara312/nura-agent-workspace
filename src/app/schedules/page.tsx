@@ -231,11 +231,16 @@ export default function SchedulesPage() {
                       {s.role}
                     </td>
                     <td className="px-5 py-3.5 font-mono text-xs text-ink-faint">
-                      {s.nextRunAt
-                        ? new Date(s.nextRunAt).toLocaleString(intlLocale, {
-                            timeZone: s.timeZone,
-                          })
-                        : "—"}
+                      <div>
+                        {s.nextRunAt
+                          ? new Date(s.nextRunAt).toLocaleString(intlLocale, {
+                              timeZone: s.timeZone,
+                            })
+                          : "—"}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-ink-placeholder">
+                        {s.timeZone}
+                      </div>
                     </td>
                     <td className="px-5 py-3.5">
                       <div className="flex items-center justify-end gap-2">
