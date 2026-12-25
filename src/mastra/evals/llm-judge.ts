@@ -76,6 +76,13 @@ const MAX_ITEM_CHARS = 4000;
 const MIN_SENTENCE_WORDS = 3;
 const CITATION = /\[\s*(c\d+(?:\s*[,;]\s*c\d+)*)\s*\]/gi;
 
+/**
+ * The brief's "why it matters" line is the writer's assessment, which no excerpt
+ * states; the judge flagged it despite the prompt (run 7bbdd907), so code cuts
+ * it, from the label to the end of that line. A fabrication there goes unchecked.
+ */
+const ASSESSMENT = /(?:lý do|vì sao)[^:.\n]{0,30}(?:đáng chú ý|quan trọng)[*_ \t]*:.*$/gim;
+
 export const newsItemJudgeSchema = z.object({
   unsupportedSentences: z
     .array(z.string().max(600))
@@ -173,11 +180,12 @@ export async function judgeNewsItems(
   const results = await Promise.all(
     items.map(async (item, index) => {
       const sources = citedSources(item, report.citations);
+      const facts = item.replace(ASSESSMENT, "");
       if (index >= MAX_JUDGED_ITEMS || sources.length === 0) return null;
       try {
-        const parsed = newsItemJudgeSchema.parse(await run(itemPrompt(item, sources)));
+        const parsed = newsItemJudgeSchema.parse(await run(itemPrompt(facts, sources)));
         return Array.from(new Set(parsed.unsupportedSentences))
-          .filter((sentence) => isSentenceInItem(sentence, item))
+          .filter((sentence) => isSentenceInItem(sentence, facts))
           .map((sentence) => `Tin #${index + 1}: ${sentence.trim()}`);
       } catch (err) {
         console.warn(`[judge] news item #${index + 1} was not checked:`, err);
