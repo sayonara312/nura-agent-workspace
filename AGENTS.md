@@ -16,6 +16,16 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 <!-- END:nextjs-agent-upgrade -->
 
+## Shift-left before every push
+
+Never `git push` until the CI gates in `.github/workflows/ci.yml` pass locally on the exact commit being pushed. Run every check that job runs, in its order (skip `npm ci` and the SBOM steps):
+
+- `npm audit --omit=dev --audit-level=high`
+- `npx tsc --noEmit`
+- every `npm run test:*`, `eval`, `lint` and `build` step listed there
+
+If any step fails, do not push: fix it or report it. `ci.yml` is the source of truth when this list and the workflow differ.
+
 ## Project Architecture & Hard Invariants
 
 Canonical architecture doc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (6-layer 2026 Agent framework + Deep Research Multi-Agent flow).
