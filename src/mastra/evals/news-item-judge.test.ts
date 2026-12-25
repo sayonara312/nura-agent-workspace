@@ -70,6 +70,17 @@ async function main() {
   assert.ok(prompts[0].includes("SNIPPET-ONE") && !prompts[0].includes("SNIPPET-TWO"));
   assert.ok(prompts[1].includes("SNIPPET-TWO") && !prompts[1].includes("SNIPPET-ONE"));
 
+  // Run 7bbdd907: the "why it matters" assessment is neither sent nor flaggable.
+  for (const label of ["Lý do đáng chú ý:", "- **Lý do quan trọng:**", "Vì sao quan trọng:"]) {
+    const assessed = report();
+    assessed.sections[1].bodyMarkdown = `1. Lãi suất tăng 0,5 điểm [C1].\n${label} Tác động lớn đến kinh tế.`;
+    const result = await judgeNewsItems(assessed, async (prompt) => {
+      assert.ok(prompt.includes("Lãi suất tăng") && !prompt.includes("Tác động lớn"));
+      return { unsupportedSentences: ["Tác động lớn đến kinh tế", "Lãi suất tăng 0,5 điểm"] };
+    });
+    assert.deepEqual(result?.flagged, ["Tin #1: Lãi suất tăng 0,5 điểm"]);
+  }
+
   // Markdown, citation marks and NFD do not break a real quote; partial words do.
   assert.ok(isSentenceInItem("minh chứng thực tế đầu tiên".normalize("NFD"), FABRICATED));
   assert.ok(isSentenceInItem("- cho xu hướng này [C2].", FABRICATED));
