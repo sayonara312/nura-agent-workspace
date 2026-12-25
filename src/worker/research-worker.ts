@@ -9,7 +9,7 @@ import {
 import { BudgetExceededError } from "@/mastra/governance/budget";
 import type { AgentRoleKey } from "@/mastra/models/config";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
-import { judgeReportGroundedness } from "@/mastra/evals/llm-judge";
+import { judgeNewsItems, judgeReportGroundedness } from "@/mastra/evals/llm-judge";
 import type { Tier2JudgeSummary } from "@/lib/run-diagnostics";
 import { estimateCostUsd } from "@/mastra/models/pricing";
 import { sanitizeUserFacingOutput } from "@/mastra/security/prompt-guard";
@@ -136,6 +136,22 @@ async function persistEvent(
             err instanceof Error ? err.message : "Tier-2 judge failed.",
             { fallback: "Tier-2 groundedness judge failed." },
           ).sanitized,
+        };
+      }
+      // News brief only (null otherwise); runs even when the whole-report judge failed.
+      const newsItemCheck = await judgeNewsItems(event.data);
+      if (newsItemCheck) {
+        const { checkedItems, totalItems, flagged } = newsItemCheck;
+        tier2Summary = {
+          ...tier2Summary,
+          unsupportedClaims: [...tier2Summary.unsupportedClaims, ...flagged],
+          reasoning: [
+            tier2Summary.reasoning,
+            `Kiểm từng tin: đã chấm ${checkedItems}/${totalItems} tin, ${flagged.length} câu không thấy trong đoạn trích nguồn (judge có thể sót hoặc báo nhầm; đoạn trích bị cắt ngắn).`,
+          ]
+            .filter(Boolean)
+            .join(" "),
+          newsItemCheck,
         };
       }
       await logResearchStep({

@@ -17,6 +17,40 @@ export interface Tier2JudgeSummary {
   groundednessScore: number | null;
   unsupportedClaims: string[];
   reasoning: string;
+  /** News brief only: the per-item fabrication check. */
+  newsItemCheck?: NewsItemCheckSummary;
+}
+
+export interface NewsItemCheckSummary {
+  totalItems: number;
+  /** Items without a citation, over the cap, or with a failed judge call are not counted. */
+  checkedItems: number;
+  /** "Tin #n: sentence", each confirmed by code to be in that item. */
+  flagged: string[];
+}
+
+/**
+ * A flagged sentence can only take a PASS down to WARN: the judge is fallible,
+ * so it never fails a report, and the score stays as computed.
+ */
+export function capVerdictForNewsItems<T extends { verdict: "pass" | "warn" | "fail" }>(
+  evalResult: T,
+  tier2: Tier2JudgeSummary | null,
+): T {
+  return evalResult.verdict === "pass" && tier2?.newsItemCheck?.flagged.length
+    ? { ...evalResult, verdict: "warn" }
+    : evalResult;
+}
+
+function parseNewsItemCheck(raw: unknown): NewsItemCheckSummary | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const rec = raw as Record<string, unknown>;
+  if (!Array.isArray(rec.flagged)) return undefined;
+  return {
+    totalItems: Number(rec.totalItems) || 0,
+    checkedItems: Number(rec.checkedItems) || 0,
+    flagged: rec.flagged.filter((c): c is string => typeof c === "string"),
+  };
 }
 
 export interface LocalQueuePosition {
@@ -103,11 +137,14 @@ export function extractTier2JudgeFromSteps(
     const reasoning =
       typeof rec.reasoning === "string" ? rec.reasoning : "";
 
+    const newsItemCheck = parseNewsItemCheck(rec.newsItemCheck);
+
     return {
       mode,
       groundednessScore,
       unsupportedClaims,
       reasoning,
+      ...(newsItemCheck ? { newsItemCheck } : {}),
     };
   }
   return null;

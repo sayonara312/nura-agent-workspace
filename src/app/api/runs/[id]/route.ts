@@ -12,6 +12,7 @@ import { appendAuditLog } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
 import {
+  capVerdictForNewsItems,
   extractTier2JudgeFromSteps,
   normalizeRunErrorCode,
 } from "@/lib/run-diagnostics";
@@ -50,8 +51,10 @@ export async function GET(
       .limit(20),
   ]);
 
-  const evalResult = run.report ? evaluateReport(run.report) : null;
   const tier2Eval = extractTier2JudgeFromSteps(run.steps);
+  const evalResult = run.report
+    ? capVerdictForNewsItems(evaluateReport(run.report), tier2Eval)
+    : null;
   const telemetryErrorClass =
     telemetryRows.find((t) => Boolean(t.errorClass))?.errorClass ?? null;
   const errorCode = normalizeRunErrorCode(

@@ -62,6 +62,18 @@ function hostOf(url: string): string | undefined {
   }
 }
 
+/** Text of every news item (NFC), in report order. */
+export function extractNewsItems(report: ResearchReport): string[] {
+  const items: string[] = [];
+  for (const section of report.sections) {
+    const heading = section.heading.normalize("NFC").trim();
+    const body = section.bodyMarkdown.normalize("NFC");
+    if (SINGLE_ITEM_SECTION.test(heading)) items.push(`${heading}\n${body}`);
+    else if (NEWS_SECTION.test(heading)) items.push(...splitItems(body));
+  }
+  return items;
+}
+
 /**
  * Advisory check: every news item backed by fewer than two independent sources
  * must carry `[Chưa kiểm chứng chéo]`. Looks only at news sections, so reports
@@ -76,14 +88,7 @@ export function checkSingleSourceLabels(
     if (host) hostById.set(c.id.trim().toUpperCase(), host);
   }
 
-  const items: string[] = [];
-  for (const section of report.sections) {
-    const heading = section.heading.normalize("NFC").trim();
-    const body = section.bodyMarkdown.normalize("NFC");
-    if (SINGLE_ITEM_SECTION.test(heading)) items.push(`${heading}\n${body}`);
-    else if (NEWS_SECTION.test(heading)) items.push(...splitItems(body));
-  }
-
+  const items = extractNewsItems(report);
   const single = items.filter((item) => countSources(item, hostById) < 2);
   const unlabeled = single
     .filter((item) => !LABEL.test(item))

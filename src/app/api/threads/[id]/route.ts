@@ -8,6 +8,7 @@ import { getResearchRunById } from "@/db/repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
 import {
+  capVerdictForNewsItems,
   extractTier2JudgeFromSteps,
   normalizeRunErrorCode,
 } from "@/lib/run-diagnostics";
@@ -29,12 +30,15 @@ export async function GET(
       if (!m.runId) return { ...m, run: null };
       const run = await getResearchRunById(m.runId);
       if (!run) return { ...m, run: null };
+      const tier2Eval = extractTier2JudgeFromSteps(run.steps);
       return {
         ...m,
         run: {
           ...run,
-          eval: run.report ? evaluateReport(run.report) : null,
-          tier2Eval: extractTier2JudgeFromSteps(run.steps),
+          eval: run.report
+            ? capVerdictForNewsItems(evaluateReport(run.report), tier2Eval)
+            : null,
+          tier2Eval,
           errorCode: normalizeRunErrorCode(run.errorMessage, run.status),
           queue:
             run.status === "queued" ? getLocalQueuePosition(run.id) : null,
