@@ -59,7 +59,14 @@ function isBacked(name: string, keys: string[]): boolean {
     folded.replace(/(?<=.{3})(online|international|tiengviet|vietnamese)$/, ""),
     ...(OUTLET_ALIASES[folded] ?? []),
   ];
-  return variants.some((v) => keys.some((key) => key.includes(v)));
+  // "Yahoo Tech" is tech.yahoo.com: every word in one key, in any order.
+  const words = name.split(/\s+/).map(fold).filter(Boolean);
+  return (
+    variants.some((v) => keys.some((key) => key.includes(v))) ||
+    (words.length > 1 &&
+      words.every((w) => w.length >= 3) &&
+      keys.some((key) => words.every((w) => key.includes(w))))
+  );
 }
 
 function cells(row: string): string[] {

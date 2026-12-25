@@ -21,3 +21,17 @@ Nhãn 5/5 tin đơn nguồn · URL khớp kết quả tìm kiếm 9/9 · trong 2
 - `news-brief-contract.ts`: bản tin thiếu mục bắt buộc hoặc có tên nguồn trong bảng không khớp trích dẫn thì verdict tối đa `warn`. Chỉ áp dụng cho bản tin.
 - Người dùng chọn lấy mọi bài đăng mạng xã hội: prompt v5 đã publish, query schedule đã sửa (DB local ở checkout chính, bản trước đó: `data/nura.db.bak-before-v5`). Mạng xã hội không tính là nguồn kiểm chứng.
 - Chưa làm: kiểm ý bịa trong tin. Đề xuất: LLM judge (`llm-judge.ts`) theo từng tin với đoạn trích của nguồn được dẫn, tối đa `warn`; dò từ khoá không đủ (C2 có "first quarter").
+
+## Run live `ce842479` (2026-12-25, prompt v5, 55s, trên bản sao DB trong worktree)
+- 94 / `warn`. Đủ mục bắt buộc (có "Hành động đề xuất"). 3 trong 10 citation là bài Facebook.
+- Tin #2 (TikTok) chỉ có một trang báo cộng một bài Facebook nhưng thiếu nhãn: gate bắt đúng, model không làm theo prompt.
+- Nguồn "24h" trong bảng bị báo lạ: URL được dẫn là `tin.skydoor.net`, snippet ghi "Đọc tin gốc tại 24h.com.vn".
+- LLM judge có chạy (100, không có claim nào bị nêu).
+- Đã sửa báo nhầm "Yahoo Tech" với `tech.yahoo.com`.
+- Chạy live ở worktree cần chép từ checkout chính (đều ngoài git): `.env.local`, `data/nura.db`, `models.config.json`, `mcp.servers.json`.
+
+## Việc kế tiếp
+1. Kiểm ý bịa theo từng tin bằng LLM judge (chưa làm).
+2. `POST /api/agents` không qua publish gate (lỗi bảo mật còn mở).
+3. Lọc 24h đưa thành trường cấu hình của schedule.
+4. Merge nhánh `claude/competent-bose-58c2bb` vào `main` (DB local đã ở v5).

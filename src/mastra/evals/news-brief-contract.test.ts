@@ -113,6 +113,11 @@ const facebook = [cite("C1", "https://www.facebook.com/vtv24/posts/123456")];
 assert.deepEqual(unknown("| AI | 1 | VTV, Facebook [C1] | Cao |", facebook), []);
 assert.deepEqual(unknown("| AI | 1 | VnExpress [C1] | Cao |", facebook), ["VnExpress"]);
 
+// Outlet words in subdomain order are the same outlet; one wrong word is not.
+const yahoo = [cite("C1", "https://tech.yahoo.com/social-media/articles/a-long-slug-here")];
+assert.deepEqual(unknown("| AI | 1 | Yahoo Tech [C1] | Cao |", yahoo), []);
+assert.deepEqual(unknown("| AI | 1 | Yahoo Finance [C1] | Cao |", yahoo), ["Yahoo Finance"]);
+
 // General Deep Research: same defects, identical score, nothing reported.
 const general = evaluateReport(
   report(
