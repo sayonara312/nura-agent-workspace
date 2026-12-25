@@ -15,6 +15,7 @@
     "test:models": "tsx src/mastra/models/routing.test.ts",
     "test:invariants": "tsx src/mastra/evals/invariant-fuzz.test.ts",
     "test:source-label": "tsx src/mastra/evals/single-source-label.test.ts",
+    "test:news-brief": "tsx src/mastra/evals/news-brief-contract.test.ts",
     "test:source-reconcile": "tsx src/mastra/workflows/source-reconcile.test.ts",
     "test:l4": "tsx src/mastra/governance/l4-persistence.test.ts",
     "test:rbac": "tsx src/mastra/auth/api-rbac-contract.test.ts",

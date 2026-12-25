@@ -69,3 +69,13 @@ assert.equal(bare.overallScore, labeled.overallScore);
 assert.equal(bare.verdict, labeled.verdict);
 
 process.stdout.write("single-source-label: all assertions passed\n");
+
+// Social posts never confirm anything, alone or in numbers.
+const social = report(HEADING, "1. A [C1, C2]\n2. B [C3, C4]");
+social.citations = [
+  cite("C1", "https://a.example.com/news/one-long-article-slug"),
+  cite("C2", "https://m.facebook.com/page/posts/123456"),
+  cite("C3", "https://www.tiktok.com/@someone/video/123456"),
+  cite("C4", "https://www.reddit.com/r/vietnam/comments/abc123/title"),
+];
+assert.equal(checkSingleSourceLabels(social).singleSourceItems, 2);

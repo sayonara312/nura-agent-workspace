@@ -11,8 +11,8 @@ export interface SingleSourceLabelCheck {
   unlabeled: string[];
 }
 
-const NEWS_SECTION = /tin\s+(nổi bật|đáng chú ý)|top\s*\d+\s*tin/i;
-const SINGLE_ITEM_SECTION = /^(tin\s*(số\s*)?#?\s*\d+|\d+[.)]\s)/i;
+export const NEWS_SECTION = /tin\s+(nổi bật|đáng chú ý)|top\s*\d+\s*tin/i;
+export const SINGLE_ITEM_SECTION = /^(tin\s*(số\s*)?#?\s*\d+|\d+[.)]\s)/i;
 const LABEL = /\[\s*chưa kiểm chứng chéo\s*\]/i;
 const CITATION = /\[\s*(c\d+(?:\s*[,;]\s*c\d+)*)\s*\]/gi;
 // Tried in order: the first marker present in a section delimits its items.
@@ -31,13 +31,24 @@ function splitItems(body: string): string[] {
   return items.map((item) => item.join("\n"));
 }
 
-/** Two citations from one host are one source, not independent confirmation. */
+const SOCIAL_HOST =
+  /(^|\.)(facebook\.com|fb\.watch|tiktok\.com|instagram\.com|threads\.(net|com)|x\.com|twitter\.com|reddit\.com|youtube\.com|youtu\.be)$/;
+
+export function isSocialHost(host: string): boolean {
+  return SOCIAL_HOST.test(host);
+}
+
+/**
+ * Two citations from one host are one source, not independent confirmation.
+ * Social posts count as none: reposts of one rumour look like several sources.
+ */
 function countSources(item: string, hostById: Map<string, string>): number {
   const sources = new Set<string>();
   for (const match of item.matchAll(CITATION)) {
     for (const part of match[1].split(/[,;]/)) {
       const id = part.trim().toUpperCase();
-      sources.add(hostById.get(id) ?? id);
+      const host = hostById.get(id) ?? id;
+      if (!isSocialHost(host)) sources.add(host);
     }
   }
   return sources.size;

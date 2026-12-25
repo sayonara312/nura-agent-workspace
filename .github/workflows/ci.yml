@@ -22,6 +22,7 @@ jobs:
       - run: npm run test:invariants
       - run: npm run test:source-label
       - run: npm run test:source-reconcile
+      - run: npm run test:news-brief
       - run: npm run test:models
       - run: npm run test:l4
       - run: npm run eval

@@ -16,3 +16,8 @@ Nhãn 5/5 tin đơn nguồn · URL khớp kết quả tìm kiếm 9/9 · trong 2
 - Lọc 24h dựa vào câu chữ trong query (`detectRecencyHours`), chưa phải trường cấu hình của schedule.
 - Kiểm tra nhãn không phát hiện tin ghép hai sự kiện khác nhau.
 - Mới có 1 run sau khi sửa; chưa biết độ ổn định.
+
+## Cập nhật 2026-12-25: gate bản tin và mạng xã hội
+- `news-brief-contract.ts`: bản tin thiếu mục bắt buộc hoặc có tên nguồn trong bảng không khớp trích dẫn thì verdict tối đa `warn`. Chỉ áp dụng cho bản tin.
+- Người dùng chọn lấy mọi bài đăng mạng xã hội: prompt v5 đã publish, query schedule đã sửa (DB local ở checkout chính, bản trước đó: `data/nura.db.bak-before-v5`). Mạng xã hội không tính là nguồn kiểm chứng.
+- Chưa làm: kiểm ý bịa trong tin. Đề xuất: LLM judge (`llm-judge.ts`) theo từng tin với đoạn trích của nguồn được dẫn, tối đa `warn`; dò từ khoá không đủ (C2 có "first quarter").

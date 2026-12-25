@@ -1,6 +1,7 @@
 import { loadPolicyConfig, type QualityPolicyConfig } from "@/mastra/governance/policy";
 import type { ResearchReport } from "@/mastra/schemas/research";
 import { isShallowOrHomepageUrl } from "@/mastra/tools/web-search";
+import { checkNewsBrief } from "./news-brief-contract";
 import { checkSingleSourceLabels } from "./single-source-label";
 
 export type EvalStatus = "pass" | "warn" | "fail";
@@ -32,6 +33,9 @@ export interface ReportEvalResult {
   shallowUrls: string[];
   /** Advisory: news items with one source and no cross-check label. */
   unlabeledSingleSourceItems: string[];
+  /** News brief only: empty for every other report. Either one blocks a PASS. */
+  missingSections: string[];
+  unknownSources: string[];
 }
 
 // Matches single or grouped citations: [C1], [c1], [C1, C2], [C1; C2]
@@ -240,6 +244,11 @@ export function evaluateReport(
     report.keyTakeaways.length >= 1,
     report.limitations.length >= 1,
   ];
+  // News briefs only, so other reports keep their score.
+  const brief = checkNewsBrief(report);
+  if (brief.isNewsBrief) {
+    checks.push(brief.missingSections.length === 0, brief.unknownSources.length === 0);
+  }
   const structureScore = Math.round(
     (checks.filter(Boolean).length / checks.length) * 100,
   );
@@ -312,7 +321,17 @@ export function evaluateReport(
       score: structureScore,
       weight: 0.1,
       status: statusFromScore(structureScore, quality),
-      detail: `${checks.filter(Boolean).length}/${checks.length} thành phần báo cáo đầy đủ.`,
+      detail: [
+        `${checks.filter(Boolean).length}/${checks.length} thành phần báo cáo đầy đủ.`,
+        brief.missingSections.length > 0
+          ? `Thiếu mục bắt buộc: ${brief.missingSections.join(", ")}.`
+          : "",
+        brief.unknownSources.length > 0
+          ? `Tên nguồn trong bảng không khớp trích dẫn: ${brief.unknownSources.join(", ")}.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
     },
   ];
 
@@ -337,6 +356,14 @@ export function evaluateReport(
     verdict = "warn";
   }
 
+  // News brief gate: the weighted score barely moves, so the verdict must.
+  if (
+    verdict === "pass" &&
+    (brief.missingSections.length > 0 || brief.unknownSources.length > 0)
+  ) {
+    verdict = "warn";
+  }
+
   return {
     overallScore,
     verdict,
@@ -349,5 +376,7 @@ export function evaluateReport(
     duplicateUrls,
     shallowUrls,
     unlabeledSingleSourceItems: checkSingleSourceLabels(report).unlabeled,
+    missingSections: brief.missingSections,
+    unknownSources: brief.unknownSources,
   };
 }
