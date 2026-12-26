@@ -410,6 +410,113 @@ async function main() {
     );
     assert.equal(createRes.status, 201);
 
+    // Duplicate ID returns 409 with clean error message (no raw SQLite text)
+    const dupRes = await channelGrantsRoute.POST(
+      new NextRequest("http://localhost/api/channel-grants", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-nura-role": "infra",
+        },
+        body: JSON.stringify({
+          id: "tg_api_test",
+          name: "Telegram Duplicate",
+          platform: "telegram",
+          defaultRole: "product",
+          allowedAgents: ["deep-researcher"],
+          allowedMcpServers: [],
+          allowedTools: ["web-search"],
+          allowedSkills: [],
+        }),
+      }),
+    );
+    assert.equal(dupRes.status, 409);
+    const dupBody = (await dupRes.json()) as { error: string; code?: string };
+    assert.equal(dupBody.code, "CONFLICT");
+    assert.ok(!/SQLITE_CONSTRAINT/i.test(dupBody.error));
+
+    // infra cannot assign out-of-scope MCP server on POST/PATCH
+    const outOfScopeCreate = await channelGrantsRoute.POST(
+      new NextRequest("http://localhost/api/channel-grants", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-nura-role": "infra",
+        },
+        body: JSON.stringify({
+          id: "tg_scope_violation",
+          name: "Telegram Out Of Scope",
+          platform: "telegram",
+          defaultRole: "product",
+          allowedAgents: ["deep-researcher"],
+          allowedMcpServers: ["secret_prod_db_mcp"],
+          allowedTools: ["web-search"],
+          allowedSkills: [],
+        }),
+      }),
+    );
+    assert.equal(outOfScopeCreate.status, 403);
+
+    // infra cannot modify or delete a grant whose existing defaultRole is admin
+    const adminGrantRes = await channelGrantsRoute.POST(
+      new NextRequest("http://localhost/api/channel-grants", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-nura-role": "admin",
+        },
+        body: JSON.stringify({
+          id: "admin_protected_grant",
+          name: "Admin Protected",
+          platform: "custom",
+          defaultRole: "admin",
+          allowedAgents: ["*"],
+          allowedMcpServers: [],
+          allowedTools: ["*"],
+          allowedSkills: [],
+        }),
+      }),
+    );
+    assert.equal(adminGrantRes.status, 201);
+
+    const infraPatchAdmin = await channelGrantIdRoute.PATCH(
+      new NextRequest("http://localhost/api/channel-grants/admin_protected_grant", {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          "x-nura-role": "infra",
+        },
+        body: JSON.stringify({ expectedVersion: 1, enabled: false }),
+      }),
+      { params: Promise.resolve({ id: "admin_protected_grant" }) },
+    );
+    assert.equal(infraPatchAdmin.status, 403);
+
+    const infraDeleteAdmin = await channelGrantIdRoute.DELETE(
+      new NextRequest("http://localhost/api/channel-grants/admin_protected_grant", {
+        method: "DELETE",
+        headers: { "x-nura-role": "infra" },
+      }),
+      { params: Promise.resolve({ id: "admin_protected_grant" }) },
+    );
+    assert.equal(infraDeleteAdmin.status, 403);
+
+    await deleteChannelGrant("admin_protected_grant");
+
+    // built-in default identity fields are locked
+    const lockIdentityRes = await channelGrantIdRoute.PATCH(
+      new NextRequest("http://localhost/api/channel-grants/web_default", {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          "x-nura-role": "admin",
+        },
+        body: JSON.stringify({ expectedVersion: 1, platform: "telegram" }),
+      }),
+      { params: Promise.resolve({ id: "web_default" }) },
+    );
+    assert.equal(lockIdentityRes.status, 400);
+
     // infra cannot escalate defaultRole to admin
     const escalateRes = await channelGrantIdRoute.PATCH(
       new NextRequest("http://localhost/api/channel-grants/tg_api_test", {
@@ -787,6 +894,10 @@ async function main() {
       [
         "src/mastra/workflows/deep-research.ts",
         ["resolveEffectiveCapabilities", "CapabilityDeniedError", "attenuateSubAgentCapabilities"],
+      ],
+      [
+        "src/app/api/runs/[id]/replay/route.ts",
+        ["resolveActorFromHeaders", "ownerUserId: actor.userId", "visibility: \"private\""],
       ],
     ] as const) {
       const text = fs.readFileSync(path.join(rootDir, rel), "utf8");

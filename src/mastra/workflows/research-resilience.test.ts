@@ -124,6 +124,40 @@ async function testEmptyStructuredOutputFallsBackWithoutTrippingBreaker() {
     });
     assert.equal(validatedExec.fallbacksUsed, 1);
     assert.equal(validatedExec.history[0]?.errorClass, "invalid_output");
+
+    // When only 1 candidate exists, InvalidStructuredOutputError retries once instead of failing straight
+    const singleCandidateRouting: ModelRoutingConfig = {
+      ...routing,
+      researcher: {
+        defaultTier: "standard",
+        tiers: {
+          fast: { model: "openai/gpt-6.2-sol", maxRetries: 1, fallback: [] },
+          standard: { model: "openai/gpt-6.2-sol", maxRetries: 1, fallback: [] },
+          deep: { model: "openai/gpt-6.2-sol", maxRetries: 1, fallback: [] },
+        },
+      },
+    };
+    let singleCalls = 0;
+    const retriedSingle = await executeStructuredWithRoutingChain<{
+      object?: { ok: boolean } | null;
+    }>({
+      role: "researcher",
+      label: "Researcher single_candidate",
+      routing: singleCandidateRouting,
+      startTier: "standard",
+      escalate: false,
+      enforceBudget: false,
+      baseDelayMs: 0,
+      sleep: async () => {},
+      execute: async () => {
+        singleCalls += 1;
+        if (singleCalls === 1) return { object: undefined };
+        return { object: { ok: true } };
+      },
+    });
+    assert.equal(singleCalls, 2);
+    assert.equal(retriedSingle.value.object.ok, true);
+    assert.equal(retriedSingle.fallbacksUsed, 0);
   } finally {
     if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = prevOpenAi;

@@ -5,10 +5,18 @@ import {
   ChannelGrantVersionConflictError,
   deleteChannelGrant,
   getChannelGrantById,
+  isSqliteUniqueConstraintError,
   updateChannelGrant,
 } from "@/db/channel-grants-repository";
 import { appendAuditLog } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
+import { isServerInRoleScope } from "@/mastra/auth/effective-mcp";
+
+function normOptIdentity(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 const PLATFORM_ENUM = z.enum([
   "web",
@@ -83,7 +91,50 @@ export async function PATCH(
     );
   }
 
+  const existing = await getChannelGrantById(id);
+  if (!existing) {
+    return NextResponse.json({ error: "Channel grant not found" }, { status: 404 });
+  }
+
+  if (CORE_DEFAULT_CHANNEL_GRANT_IDS.has(id)) {
+    const platformChanged =
+      parsed.data.platform !== undefined &&
+      parsed.data.platform.trim().toLowerCase() !== existing.platform.toLowerCase();
+    const connectionChanged =
+      parsed.data.connectionId !== undefined &&
+      normOptIdentity(parsed.data.connectionId) !== normOptIdentity(existing.connectionId);
+    const userChanged =
+      parsed.data.userId !== undefined &&
+      normOptIdentity(parsed.data.userId) !== normOptIdentity(existing.userId);
+    const teamChanged =
+      parsed.data.teamId !== undefined &&
+      normOptIdentity(parsed.data.teamId) !== normOptIdentity(existing.teamId);
+
+    if (platformChanged || connectionChanged || userChanged || teamChanged) {
+      return NextResponse.json(
+        {
+          error:
+            "Cannot modify identity fields (platform, connectionId, userId, teamId) of a built-in default channel grant.",
+        },
+        { status: 400 },
+      );
+    }
+  }
+
   if (auth.role !== "admin") {
+    if (existing.defaultRole === "admin") {
+      await appendAuditLog({
+        actorRole: auth.role,
+        action: "channel_grant.update_denied",
+        targetType: "channel_grant",
+        targetId: id,
+        detail: { reason: "cannot_modify_admin_grant" },
+      });
+      return NextResponse.json(
+        { error: "Forbidden: only admin can modify a channel grant with admin default role." },
+        { status: 403 },
+      );
+    }
     if (parsed.data.defaultRole === "admin") {
       await appendAuditLog({
         actorRole: auth.role,
@@ -107,6 +158,24 @@ export async function PATCH(
       });
       return NextResponse.json(
         { error: "Forbidden: only admin can grant wildcard MCP server access." },
+        { status: 403 },
+      );
+    }
+    const outOfScopeServers = (parsed.data.allowedMcpServers ?? [])
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && s !== "*" && !isServerInRoleScope(auth.role, s));
+    if (outOfScopeServers.length > 0) {
+      await appendAuditLog({
+        actorRole: auth.role,
+        action: "channel_grant.update_denied",
+        targetType: "channel_grant",
+        targetId: id,
+        detail: { reason: "exceeds_role_scope", invalidIds: outOfScopeServers },
+      });
+      return NextResponse.json(
+        {
+          error: `Forbidden: role "${auth.role}" cannot grant MCP server(s): ${outOfScopeServers.join(", ")}.`,
+        },
         { status: 403 },
       );
     }
@@ -142,9 +211,15 @@ export async function PATCH(
         { status: 409 },
       );
     }
+    if (isSqliteUniqueConstraintError(err)) {
+      return NextResponse.json(
+        { error: "Channel grant update conflicts with an existing record.", code: "CONFLICT" },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update channel grant" },
-      { status: 400 },
+      { error: "Failed to update channel grant" },
+      { status: 500 },
     );
   }
 }
@@ -167,6 +242,24 @@ export async function DELETE(
     return NextResponse.json(
       { error: "Cannot delete a built-in default channel grant. Disable it instead." },
       { status: 400 },
+    );
+  }
+
+  const existing = await getChannelGrantById(id);
+  if (!existing) {
+    return NextResponse.json({ error: "Channel grant not found" }, { status: 404 });
+  }
+  if (auth.role !== "admin" && existing.defaultRole === "admin") {
+    await appendAuditLog({
+      actorRole: auth.role,
+      action: "channel_grant.delete_denied",
+      targetType: "channel_grant",
+      targetId: id,
+      detail: { reason: "cannot_delete_admin_grant" },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: only admin can delete a channel grant with admin default role." },
+      { status: 403 },
     );
   }
 

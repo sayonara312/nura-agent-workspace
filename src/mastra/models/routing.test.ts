@@ -647,6 +647,82 @@ async function runTests() {
     }
   });
 
+  // 15. rate_limit (429) honors Retry-After and uses longer default backoff
+  await test("rate_limit (429) honors Retry-After and uses longer default backoff", async () => {
+    await withEnvAsync(
+      {
+        OPENAI_API_KEY: "sk-openai-rate-limited",
+      },
+      async () => {
+        const routing = getDefaultModelRouting();
+        routing.synthesizer.defaultTier = "standard";
+        routing.synthesizer.tiers.standard = {
+          model: "openai/gpt-6.2-sol",
+          maxRetries: 2,
+          fallback: [],
+        };
+
+        // Case A: explicit Retry-After header takes precedence
+        const headerDelays: number[] = [];
+        let callsA = 0;
+        const resA = await executeWithRoutingChain({
+          role: "synthesizer",
+          routing,
+          startTier: "standard",
+          escalate: false,
+          sleep: async (ms) => {
+            headerDelays.push(ms);
+          },
+          execute: async () => {
+            callsA += 1;
+            if (callsA === 1) {
+              const err = new Error("429 Too Many Requests");
+              (err as { statusCode?: number; responseHeaders?: Record<string, string> }).statusCode = 429;
+              (err as { statusCode?: number; responseHeaders?: Record<string, string> }).responseHeaders = {
+                "retry-after": "5",
+              };
+              throw err;
+            }
+            if (callsA === 2) {
+              const err = new Error("Quota exceeded. Please retry in 2.5s.");
+              (err as { statusCode?: number }).statusCode = 429;
+              throw err;
+            }
+            return "ok-after-retry-after";
+          },
+        });
+        assert.equal(resA.value, "ok-after-retry-after");
+        assert.deepEqual(headerDelays, [5000, 2500]);
+
+        // Case B: no Retry-After and no custom baseDelayMs => 2000ms, 4000ms
+        resetCircuitBreakers();
+        resetAllKeyPools();
+        const defaultDelays: number[] = [];
+        let callsB = 0;
+        const resB = await executeWithRoutingChain({
+          role: "synthesizer",
+          routing,
+          startTier: "standard",
+          escalate: false,
+          sleep: async (ms) => {
+            defaultDelays.push(ms);
+          },
+          execute: async () => {
+            callsB += 1;
+            if (callsB <= 2) {
+              const err = new Error("429 Too Many Requests");
+              (err as { statusCode?: number }).statusCode = 429;
+              throw err;
+            }
+            return "ok-after-default-backoff";
+          },
+        });
+        assert.equal(resB.value, "ok-after-default-backoff");
+        assert.deepEqual(defaultDelays, [2000, 4000]);
+      },
+    );
+  });
+
   console.log(`\nAll ${passed} model routing & provider control plane tests passed.\n`);
 }
 

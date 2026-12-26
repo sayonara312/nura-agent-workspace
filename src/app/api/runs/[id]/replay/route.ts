@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { appendAuditLog } from "@/db/governance-repository";
 import { getResearchRunById } from "@/db/repository";
+import { resolveActorFromHeaders } from "@/mastra/auth/actor";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { CapabilityDeniedError } from "@/mastra/auth/capabilities";
 import { authorizeAgentExecution } from "@/mastra/auth/choke-point";
@@ -60,11 +61,12 @@ export async function POST(
     );
   }
 
+  const actor = resolveActorFromHeaders(request.headers);
   const allowedMcpServers = resolveRunMcpScope(auth.role, undefined);
   let capabilities;
   try {
     capabilities = await authorizeAgentExecution({
-      actor: { role: auth.role, userId: `replay:${auth.role}` },
+      actor: { role: auth.role, userId: actor.userId },
       channel: { platform: "web", connectionId: "api_research" },
       agentId: "deep-researcher",
       requestedMcpServers: allowedMcpServers,
@@ -85,6 +87,8 @@ export async function POST(
     throw err;
   }
   const { runId, queue } = await submitResearchRun({
+    ownerUserId: actor.userId,
+    visibility: "private",
     capabilities,
     job: {
       query: existing.query,

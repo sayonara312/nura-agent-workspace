@@ -14,6 +14,34 @@ export const CORE_DEFAULT_CHANNEL_GRANT_IDS = new Set([
   "schedule_default",
 ]);
 
+/**
+ * Returns true when a database error represents a SQLite/libsql PRIMARY KEY
+ * or UNIQUE constraint violation.
+ */
+export function isSqliteUniqueConstraintError(err: unknown): boolean {
+  const candidates: unknown[] = [err];
+  if (err && typeof err === "object" && "cause" in err) {
+    candidates.push((err as { cause?: unknown }).cause);
+  }
+  for (const item of candidates) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as { code?: unknown; message?: unknown };
+    const code = typeof rec.code === "string" ? rec.code : "";
+    if (
+      code === "SQLITE_CONSTRAINT_PRIMARYKEY" ||
+      code === "SQLITE_CONSTRAINT_UNIQUE" ||
+      code === "SQLITE_CONSTRAINT"
+    ) {
+      return true;
+    }
+    const msg = typeof rec.message === "string" ? rec.message : "";
+    if (/UNIQUE constraint failed|PRIMARY KEY constraint failed/i.test(msg)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface ChannelGrantRecord {
   id: string;
   name: string;

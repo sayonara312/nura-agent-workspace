@@ -334,6 +334,14 @@ export function PermissionsPanel() {
         }
         const data = (await res.json()) as { grant: ChannelGrantDTO };
         updatedGrants.push(data.grant);
+        setGrants((prev) =>
+          prev.map((item) => (item.id === data.grant.id ? data.grant : item)),
+        );
+        setDirtyGrantIds((prev) => {
+          const next = new Set(prev);
+          next.delete(data.grant.id);
+          return next;
+        });
       }
 
       const updatedAgents: AgentDTO[] = [];
@@ -359,19 +367,16 @@ export function PermissionsPanel() {
         }
         const data = (await res.json()) as { agent: AgentDTO };
         updatedAgents.push(data.agent);
+        setAgents((prev) =>
+          prev.map((item) => (item.id === data.agent.id ? data.agent : item)),
+        );
+        setDirtyAgentIds((prev) => {
+          const next = new Set(prev);
+          next.delete(data.agent.id);
+          return next;
+        });
       }
 
-      if (updatedGrants.length > 0) {
-        const byId = new Map(updatedGrants.map((g) => [g.id, g]));
-        setGrants((prev) => prev.map((g) => byId.get(g.id) ?? g));
-      }
-      if (updatedAgents.length > 0) {
-        const byId = new Map(updatedAgents.map((a) => [a.id, a]));
-        setAgents((prev) => prev.map((a) => byId.get(a.id) ?? a));
-      }
-
-      setDirtyGrantIds(new Set());
-      setDirtyAgentIds(new Set());
       setSuccessMsg(
         `Đã lưu ${updatedGrants.length} cổng phân quyền và ${updatedAgents.length} agent.`,
       );
@@ -518,6 +523,11 @@ export function PermissionsPanel() {
         version: simGrant.version,
         disabled: !simGrant.enabled,
       },
+      system: {
+        registeredMcpServers: allMcpIds,
+        registeredTools: allToolIds,
+        registeredSkills: allSkillIds,
+      },
     });
     const sub = attenuateSubAgentCapabilities({
       parent: main,
@@ -527,7 +537,7 @@ export function PermissionsPanel() {
       requestedSkills: simSubSkills,
     });
     return { main, sub };
-  }, [simGrant, simAgent, simRole, simSubMcp, simSubTools, simSubSkills]);
+  }, [simGrant, simAgent, simRole, simSubMcp, simSubTools, simSubSkills, allMcpIds, allToolIds, allSkillIds]);
 
   function applyPreset(preset: "ok" | "deny_agent" | "sub_escalate" | "schedule" | "fake_role") {
     if (grants.length === 0 || agents.length === 0) return;
@@ -887,8 +897,11 @@ export function PermissionsPanel() {
                     >
                       {selectedGrant.enabled ? "Đang bật" : "Đang tắt"}
                     </button>
-                    <label className="flex items-center gap-1.5 text-xs">
-                      <span className="text-ink-faint">Role mặc định</span>
+                    <label
+                      className="flex items-center gap-1.5 text-xs"
+                      title="Role mặc định dùng cho mô phỏng và fallback khi kênh không gửi role xác thực; không ghi đè role đã xác thực ở entrypoint."
+                    >
+                      <span className="text-ink-faint">Role mặc định (mô phỏng / fallback)</span>
                       <select
                         value={selectedGrant.defaultRole}
                         onChange={(e) =>
@@ -1357,6 +1370,11 @@ export function PermissionsPanel() {
                           id: g.id,
                           version: g.version,
                           disabled: !g.enabled,
+                        },
+                        system: {
+                          registeredMcpServers: allMcpIds,
+                          registeredTools: allToolIds,
+                          registeredSkills: allSkillIds,
                         },
                       });
                       return (

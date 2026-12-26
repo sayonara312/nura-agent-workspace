@@ -117,7 +117,9 @@ export async function authorizeAgentExecution(
   const effectiveRole = normalizeAgentRole(input.actor.role);
   const agentId = (input.agent?.id ?? input.agentId ?? "deep-researcher").trim();
 
-  // 1. Resolve channel grant from DB unless explicitly supplied
+  // 1. Resolve channel grant from DB unless explicitly supplied.
+  // Note: `channel_grants.defaultRole` is a channel/simulation fallback label
+  // and never overrides the verified `actor.role` resolved by the entrypoint.
   let channelGrant: CapabilityGrant | undefined = input.channelGrant;
   let grantMeta: { id?: string; version?: number; disabled?: boolean } | undefined;
 

@@ -158,6 +158,52 @@ function extractStatusCode(err: unknown): number | null {
   return match ? Number(match[1]) : null;
 }
 
+const RATE_LIMIT_DEFAULT_BASE_DELAY_MS = 2_000;
+const MAX_BACKOFF_DELAY_MS = 30_000;
+
+/**
+ * Extracts a server-requested retry delay (in ms) from HTTP `Retry-After`
+ * headers or provider error messages (e.g. Google Gemini's `Please retry in 12.3s`).
+ */
+export function extractRetryAfterMs(err: unknown): number | null {
+  if (!err || typeof err !== "object") return null;
+  const obj = err as Record<string, unknown>;
+
+  let headerVal: string | null = null;
+  const responseHeaders = obj.responseHeaders;
+  if (responseHeaders && typeof responseHeaders === "object") {
+    const rec = responseHeaders as Record<string, unknown>;
+    const raw = rec["retry-after"] ?? rec["Retry-After"];
+    if (typeof raw === "string") headerVal = raw;
+  }
+  if (!headerVal && obj.headers && typeof (obj.headers as { get?: unknown }).get === "function") {
+    headerVal = (obj.headers as { get: (name: string) => string | null }).get("retry-after");
+  }
+  if (headerVal) {
+    const trimmed = headerVal.trim();
+    const asSeconds = Number(trimmed);
+    if (Number.isFinite(asSeconds) && asSeconds >= 0) {
+      return Math.min(Math.round(asSeconds * 1000), MAX_BACKOFF_DELAY_MS);
+    }
+    const asDate = Date.parse(trimmed);
+    if (Number.isFinite(asDate)) {
+      return Math.min(Math.max(0, asDate - Date.now()), MAX_BACKOFF_DELAY_MS);
+    }
+  }
+
+  const message = typeof obj.message === "string" ? obj.message : "";
+  const secMatch = message.match(
+    /(?:retry[- ]after|please retry in|retrydelay"?\s*:\s*"?)\s*(\d+(?:\.\d+)?)\s*s\b/i,
+  );
+  if (secMatch) {
+    const secs = Number(secMatch[1]);
+    if (Number.isFinite(secs) && secs >= 0) {
+      return Math.min(Math.round(secs * 1000), MAX_BACKOFF_DELAY_MS);
+    }
+  }
+  return null;
+}
+
 /**
  * Classifies provider errors so retry/fallback/circuit-breaker decisions are
  * deterministic and never leak secret tokens.
@@ -168,7 +214,13 @@ export function classifyProviderError(err: unknown): ClassifiedError {
   const lower = message.toLowerCase();
   const statusCode = extractStatusCode(err);
 
-  if (err instanceof InvalidStructuredOutputError) {
+  if (
+    err instanceof InvalidStructuredOutputError ||
+    (err instanceof Error &&
+      (err.name === "NoObjectGeneratedError" || err.name === "AI_NoObjectGeneratedError")) ||
+    lower.includes("empty structured output") ||
+    lower.includes("no object generated")
+  ) {
     return { errorClass: "invalid_output", retryable: false, statusCode: null, message };
   }
 
@@ -556,12 +608,34 @@ export async function executeWithRoutingChain<T>(
             }
           }
 
+          // For invalid_output: fail fast to the next candidate when one exists;
+          // if this is the final candidate, allow 1 controlled retry before failing.
+          const hasMoreCandidates = candIdx < resolved.candidates.length - 1;
+          const canRetryInvalidOutput =
+            classified.errorClass === "invalid_output" &&
+            !hasMoreCandidates &&
+            attempt === 1 &&
+            maxAttempts > 1;
+
           // Auth or non-retryable request errors fail fast to the next candidate.
-          if (!classified.retryable || attempt >= maxAttempts) {
+          if ((!classified.retryable && !canRetryInvalidOutput) || attempt >= maxAttempts) {
             break;
           }
 
-          const backoff = baseDelayMs * 2 ** (attempt - 1);
+          let backoff: number;
+          if (classified.errorClass === "rate_limit") {
+            const retryAfterMs = extractRetryAfterMs(err);
+            const effectiveBase =
+              options.baseDelayMs !== undefined
+                ? options.baseDelayMs
+                : RATE_LIMIT_DEFAULT_BASE_DELAY_MS;
+            backoff =
+              retryAfterMs !== null
+                ? retryAfterMs
+                : Math.min(effectiveBase * 2 ** (attempt - 1), MAX_BACKOFF_DELAY_MS);
+          } else {
+            backoff = Math.min(baseDelayMs * 2 ** (attempt - 1), MAX_BACKOFF_DELAY_MS);
+          }
           if (backoff > 0) {
             await sleepFn(backoff);
           }

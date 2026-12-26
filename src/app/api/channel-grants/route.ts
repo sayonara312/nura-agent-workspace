@@ -2,12 +2,14 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
 import {
   createChannelGrant,
+  isSqliteUniqueConstraintError,
   listChannelGrants,
 } from "@/db/channel-grants-repository";
 import { appendAuditLog } from "@/db/governance-repository";
 import { listSkills } from "@/db/platform-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import { BUILTIN_TOOL_IDS } from "@/mastra/auth/capabilities";
+import { isServerInRoleScope } from "@/mastra/auth/effective-mcp";
 import { ROLE_POLICIES } from "@/mastra/auth/scopes";
 import { listMcpServerSummaries } from "@/mastra/mcp/registry";
 
@@ -117,6 +119,24 @@ export async function POST(request: NextRequest) {
         { status: 403 },
       );
     }
+    const outOfScopeServers = parsed.data.allowedMcpServers
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && s !== "*" && !isServerInRoleScope(auth.role, s));
+    if (outOfScopeServers.length > 0) {
+      await appendAuditLog({
+        actorRole: auth.role,
+        action: "channel_grant.create_denied",
+        targetType: "channel_grant",
+        targetId: parsed.data.id ?? "new",
+        detail: { reason: "exceeds_role_scope", invalidIds: outOfScopeServers },
+      });
+      return NextResponse.json(
+        {
+          error: `Forbidden: role "${auth.role}" cannot grant MCP server(s): ${outOfScopeServers.join(", ")}.`,
+        },
+        { status: 403 },
+      );
+    }
   }
 
   try {
@@ -134,9 +154,18 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ grant }, { status: 201 });
   } catch (err) {
+    if (isSqliteUniqueConstraintError(err)) {
+      return NextResponse.json(
+        {
+          error: "A channel grant with this ID already exists.",
+          code: "CONFLICT",
+        },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to create channel grant" },
-      { status: 400 },
+      { error: "Failed to create channel grant" },
+      { status: 500 },
     );
   }
 }
