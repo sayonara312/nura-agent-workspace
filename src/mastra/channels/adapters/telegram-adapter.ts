@@ -11,7 +11,7 @@ import {
   computeReconnectDelayMs,
   hasBotMention,
   scrubMattermostText,
-} from "@/mastra/integrations/mattermost-shared";
+} from "@/mastra/channels/adapters/mattermost-shared";
 import { validateProviderBaseUrl } from "@/mastra/models/ssrf-guard";
 import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
 import type {

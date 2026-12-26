@@ -5,8 +5,10 @@ import {
   requireAuthorization,
   verifyBearerToken,
 } from "@/mastra/auth/api-guard";
+import { authorizeAgentExecution } from "@/mastra/auth/choke-point";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
 import { redactSecrets } from "@/mastra/models/registry";
+import { recordScheduleRunInThread } from "@/mastra/schedules/record-schedule-thread";
 import { resolveScheduleJob } from "@/mastra/schedules/resolve-job";
 import { submitResearchRun } from "@/worker/submit-research-run";
 
@@ -67,6 +69,7 @@ export async function POST(request: NextRequest) {
     scheduleId: string;
     name: string;
     runId: string;
+    threadId: string | null;
     agentId: string | null;
     promptVersion: number | null;
   }> = [];
@@ -75,15 +78,36 @@ export async function POST(request: NextRequest) {
 
   for (const schedule of due) {
     try {
-      const resolved = await resolveScheduleJob(schedule);
+      const resolved = await resolveScheduleJob(schedule, now);
+      const capabilities = await authorizeAgentExecution({
+        actor: { role: resolved.effectiveRole, userId: "system:schedule" },
+        channel: { platform: "schedule", connectionId: schedule.id },
+        agentId: resolved.agentId ?? "deep-researcher",
+        requestedMcpServers: resolved.job.allowedMcpServers,
+        requestedTools: resolved.job.allowedTools,
+        requestedSkills: resolved.job.allowedSkills,
+        allowDynamicSubAgents: resolved.job.allowDynamicSubAgents,
+        maxSubAgents: resolved.job.maxSubAgents,
+        deniedAuditAction: "schedule.capability_denied",
+      });
       const { runId } = await submitResearchRun({
+        ownerUserId: "system:schedule",
+        visibility: "schedule",
+        capabilities,
         job: resolved.job,
         onRunCreated: (id) => markScheduleTriggered(schedule, id, now),
+      });
+      const threadId = await recordScheduleRunInThread({
+        schedule,
+        resolved,
+        runId,
+        trigger: "cron",
       });
       triggered.push({
         scheduleId: schedule.id,
         name: schedule.name,
         runId,
+        threadId,
         agentId: resolved.agentId,
         promptVersion: resolved.promptVersion,
       });

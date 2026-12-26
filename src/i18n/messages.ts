@@ -44,6 +44,12 @@ const vi = {
     save: "Lưu",
     saved: "Đã lưu",
     delete: "Xóa",
+    edit: "Chỉnh sửa",
+    cancel: "Hủy",
+    close: "Đóng",
+    refresh: "Làm mới",
+    confirm: "Xác nhận",
+    search: "Tìm kiếm",
     approve: "Duyệt",
     reject: "Từ chối",
     yes: "Có",
@@ -61,6 +67,20 @@ const vi = {
     newThread: "Hội thoại mới",
     noThreads: "Chưa có hội thoại nào.",
     deleteThread: "Xóa hội thoại",
+    searchPlaceholder: "Tìm hội thoại…",
+    noSearchMatches: "Không tìm thấy hội thoại phù hợp.",
+    clearSearch: "Xóa bộ lọc",
+    renameThread: "Đổi tên hội thoại",
+    confirmDelete: "Xóa?",
+    toggleHistory: "Ẩn/hiện lịch sử chat",
+    groupToday: "Hôm nay",
+    groupYesterday: "Hôm qua",
+    groupLast7Days: "7 ngày qua",
+    groupOlder: "Cũ hơn",
+    errDeleteThread: "Không thể xóa hội thoại.",
+    errRenameThread: "Không thể đổi tên hội thoại.",
+    justNow: "Vừa xong",
+    emptyHistoryHint: "Bắt đầu câu hỏi đầu tiên để tạo lịch sử.",
     selectAgent: "Chọn agent",
     emptyTitle: "Nhắn tin cho các agent của bạn",
     emptySubtitle:
@@ -128,6 +148,23 @@ const vi = {
     title: "Lịch chạy",
     runTick: "Chạy kiểm tra",
     newSchedule: "Tạo lịch mới",
+    editSchedule: "Chỉnh sửa lịch chạy",
+    createScheduleTitle: "Tạo lịch chạy mới",
+    drawerSubtitle: "Cấu hình biểu thức cron, múi giờ, quyền chạy và agent gắn kèm.",
+    fieldName: "Tên lịch chạy",
+    fieldPrompt: "Prompt / tác vụ",
+    fieldCron: "Biểu thức Cron",
+    fieldTimezone: "Múi giờ",
+    fieldRole: "Vai trò thực thi",
+    fieldAgent: "Agent gắn kèm",
+    fieldAgentDefault: "Mặc định (hệ thống)",
+    fieldMaxSubAgents: "Số sub-agent tối đa",
+    fieldEnabled: "Kích hoạt lịch chạy",
+    cronPresetsLabel: "Gợi ý nhanh",
+    lastRun: "Lần chạy gần nhất",
+    savedNotice: "Đã lưu lịch chạy.",
+    saveError: "Không thể lưu lịch chạy.",
+    runError: "Không thể kích hoạt lịch chạy.",
     namePlaceholder: "Tên lịch chạy",
     promptPlaceholder: "Prompt / tác vụ cần chạy…",
     colCron: "Cron",
@@ -217,6 +254,7 @@ const vi = {
   },
   lessons: {
     title: "Bài học",
+    subtitle: "Quản trị vòng lặp tự học có kiểm soát — chỉ bài đã duyệt trong top 5 và còn hạn 90 ngày mới được bơm vào prompt.",
     addLesson: "Thêm bài học",
     saveDraft: "Lưu bản nháp",
     tabAll: "Tất cả",
@@ -229,11 +267,61 @@ const vi = {
     lessonRulePlaceholder: "Quy tắc áp dụng cho các lần chạy sau",
     colLesson: "Bài học",
     colDomain: "Lĩnh vực",
+    colDomainKind: "Lĩnh vực & Loại",
+    colDates: "Ngày tạo / Cập nhật",
+    colPromptEffect: "Hiệu lực Prompt",
     empty: "Không tìm thấy bài học nào.",
     manualNote: "Ghi chú thủ công",
     statusDraft: "bản nháp",
     statusApproved: "đã duyệt",
     statusRejected: "từ chối",
+    statActiveTitle: "Đang bơm vào prompt",
+    statActiveHint: "còn hạn {days} ngày",
+    statDraftTitle: "Chờ duyệt (Bản nháp)",
+    statDraftDesc: "Cần quyền infra/admin duyệt để kích hoạt.",
+    statInactiveTitle: "Ngoài top {max} / Hết hạn",
+    statInactiveHint: "không bơm vào prompt",
+    statInactiveDesc: "Cập nhật lại hoặc dọn bớt nếu đã lỗi thời.",
+    dupPairsLabel: "{count} cặp trùng",
+    noDupLabel: "không trùng",
+    dupBannerTitle: "Phát hiện {count} bản nháp trùng nội dung:",
+    dupMergeBtn: "Gộp bản trùng",
+    dupMergingBtn: "Đang gộp...",
+    dupMergedToast: "Đã gộp {count} bản trùng lặp.",
+    dupLiveWarn: "Phát hiện bài học trùng nội dung đã tồn tại — hệ thống sẽ chặn tạo bản sao khi lưu.",
+    dupSkippedToast: "Bài học trùng nội dung đã tồn tại — giữ nguyên bản cũ.",
+    searchPlaceholder: "Tìm tiêu đề, quy tắc, lỗi gốc...",
+    allDomains: "Mọi lĩnh vực",
+    allKinds: "Mọi loại",
+    createdLabel: "Tạo",
+    updatedLabel: "Cập nhật lần cuối",
+    expiresLabel: "Hết hạn ({days} ngày)",
+    ttlRemaining: "Còn {left}/{total} ngày",
+    sourceRunLabel: "Run nguồn",
+    effectDuplicate: "Trùng lặp",
+    effectExpired: "Hết hạn ({days}d)",
+    effectActive: "Áp dụng #{rank}/{max}",
+    effectOutsideTop: "Ngoài top {max}",
+    detailTitle: "Chi tiết bài học",
+    failurePatternLabel: "Mẫu lỗi gốc",
+    lessonRuleLabel: "Quy tắc bài học",
+    domainLabel: "Lĩnh vực",
+    kindLabel: "Loại",
+    titleLabel: "Tiêu đề",
+    editBtn: "Sửa",
+    saveChanges: "Lưu thay đổi",
+    closeBtn: "Đóng",
+    cancelBtn: "Hủy",
+    confirmDeleteTitle: "Xác nhận xóa bài học?",
+    confirmDeleteBody: "Bạn sắp xóa “{title}”. Thao tác này không thể hoàn tác.",
+    confirmDeleteBtn: "Xóa vĩnh viễn",
+    loadingText: "Đang tải danh sách bài học...",
+    createdToast: "Đã lưu bản nháp mới.",
+    updatedToast: "Đã cập nhật nội dung bài học.",
+    approvedToast: "Đã duyệt bài học.",
+    rejectedToast: "Đã chuyển sang Từ chối.",
+    deletedToast: "Đã xóa bài học.",
+    createModalTitle: "Thêm bài học mới (vào Bản nháp)",
   },
   languages: {
     title: "Quản lý đa ngôn ngữ",
@@ -460,6 +548,23 @@ const vi = {
     exportHint: "Xuất toàn bộ 15 bảng dưới dạng JSON đã che secret (chỉ admin).",
     exportButton: "Tải Snapshot JSON",
   },
+  notifications: {
+    title: "Thông báo",
+    buttonLabel: "Mở thông báo",
+    markAllRead: "Đánh dấu đã đọc",
+    tabAll: "Tất cả",
+    tabApprovals: "Cần duyệt",
+    tabRuns: "Lượt chạy",
+    tabLessons: "Bài học",
+    empty: "Không có thông báo nào.",
+    pendingApproval: "Chờ kiểm duyệt",
+    draftLesson: "Bài học nháp cần duyệt",
+    runFailed: "Lượt chạy thất bại",
+    runActive: "Đang chạy",
+    runCompleted: "Hoàn thành",
+    runCancelled: "Đã hủy",
+    unreadLabel: "chưa đọc",
+  },
 };
 
 export type Messages = {
@@ -489,6 +594,12 @@ export type Messages = {
     save: string;
     saved: string;
     delete: string;
+    edit: string;
+    cancel: string;
+    close: string;
+    refresh: string;
+    confirm: string;
+    search: string;
     approve: string;
     reject: string;
     yes: string;
@@ -506,6 +617,20 @@ export type Messages = {
     newThread: string;
     noThreads: string;
     deleteThread: string;
+    searchPlaceholder: string;
+    noSearchMatches: string;
+    clearSearch: string;
+    renameThread: string;
+    confirmDelete: string;
+    toggleHistory: string;
+    groupToday: string;
+    groupYesterday: string;
+    groupLast7Days: string;
+    groupOlder: string;
+    errDeleteThread: string;
+    errRenameThread: string;
+    justNow: string;
+    emptyHistoryHint: string;
     selectAgent: string;
     emptyTitle: string;
     emptySubtitle: string;
@@ -567,6 +692,23 @@ export type Messages = {
     title: string;
     runTick: string;
     newSchedule: string;
+    editSchedule: string;
+    createScheduleTitle: string;
+    drawerSubtitle: string;
+    fieldName: string;
+    fieldPrompt: string;
+    fieldCron: string;
+    fieldTimezone: string;
+    fieldRole: string;
+    fieldAgent: string;
+    fieldAgentDefault: string;
+    fieldMaxSubAgents: string;
+    fieldEnabled: string;
+    cronPresetsLabel: string;
+    lastRun: string;
+    savedNotice: string;
+    saveError: string;
+    runError: string;
     namePlaceholder: string;
     promptPlaceholder: string;
     colCron: string;
@@ -655,6 +797,7 @@ export type Messages = {
   };
   lessons: {
     title: string;
+    subtitle: string;
     addLesson: string;
     saveDraft: string;
     tabAll: string;
@@ -667,11 +810,61 @@ export type Messages = {
     lessonRulePlaceholder: string;
     colLesson: string;
     colDomain: string;
+    colDomainKind: string;
+    colDates: string;
+    colPromptEffect: string;
     empty: string;
     manualNote: string;
     statusDraft: string;
     statusApproved: string;
     statusRejected: string;
+    statActiveTitle: string;
+    statActiveHint: string;
+    statDraftTitle: string;
+    statDraftDesc: string;
+    statInactiveTitle: string;
+    statInactiveHint: string;
+    statInactiveDesc: string;
+    dupPairsLabel: string;
+    noDupLabel: string;
+    dupBannerTitle: string;
+    dupMergeBtn: string;
+    dupMergingBtn: string;
+    dupMergedToast: string;
+    dupLiveWarn: string;
+    dupSkippedToast: string;
+    searchPlaceholder: string;
+    allDomains: string;
+    allKinds: string;
+    createdLabel: string;
+    updatedLabel: string;
+    expiresLabel: string;
+    ttlRemaining: string;
+    sourceRunLabel: string;
+    effectDuplicate: string;
+    effectExpired: string;
+    effectActive: string;
+    effectOutsideTop: string;
+    detailTitle: string;
+    failurePatternLabel: string;
+    lessonRuleLabel: string;
+    domainLabel: string;
+    kindLabel: string;
+    titleLabel: string;
+    editBtn: string;
+    saveChanges: string;
+    closeBtn: string;
+    cancelBtn: string;
+    confirmDeleteTitle: string;
+    confirmDeleteBody: string;
+    confirmDeleteBtn: string;
+    loadingText: string;
+    createdToast: string;
+    updatedToast: string;
+    approvedToast: string;
+    rejectedToast: string;
+    deletedToast: string;
+    createModalTitle: string;
   };
   languages: {
     title: string;
@@ -898,6 +1091,23 @@ export type Messages = {
     exportHint: string;
     exportButton: string;
   };
+  notifications: {
+    title: string;
+    buttonLabel: string;
+    markAllRead: string;
+    tabAll: string;
+    tabApprovals: string;
+    tabRuns: string;
+    tabLessons: string;
+    empty: string;
+    pendingApproval: string;
+    draftLesson: string;
+    runFailed: string;
+    runActive: string;
+    runCompleted: string;
+    runCancelled: string;
+    unreadLabel: string;
+  };
 };
 
 const en: Messages = {
@@ -927,6 +1137,12 @@ const en: Messages = {
     save: "Save",
     saved: "Saved",
     delete: "Delete",
+    edit: "Edit",
+    cancel: "Cancel",
+    close: "Close",
+    refresh: "Refresh",
+    confirm: "Confirm",
+    search: "Search",
     approve: "Approve",
     reject: "Reject",
     yes: "Yes",
@@ -944,6 +1160,20 @@ const en: Messages = {
     newThread: "New thread",
     noThreads: "No threads yet.",
     deleteThread: "Delete thread",
+    searchPlaceholder: "Search threads…",
+    noSearchMatches: "No matching threads.",
+    clearSearch: "Clear filter",
+    renameThread: "Rename thread",
+    confirmDelete: "Delete?",
+    toggleHistory: "Toggle chat history",
+    groupToday: "Today",
+    groupYesterday: "Yesterday",
+    groupLast7Days: "Previous 7 days",
+    groupOlder: "Older",
+    errDeleteThread: "Failed to delete thread.",
+    errRenameThread: "Failed to rename thread.",
+    justNow: "Just now",
+    emptyHistoryHint: "Send your first message to start a thread.",
     selectAgent: "Select agent",
     emptyTitle: "Message your agents",
     emptySubtitle:
@@ -1011,6 +1241,23 @@ const en: Messages = {
     title: "Schedules",
     runTick: "Run Tick",
     newSchedule: "New Schedule",
+    editSchedule: "Edit Schedule",
+    createScheduleTitle: "Create New Schedule",
+    drawerSubtitle: "Configure cron expression, timezone, execution role, and bound agent.",
+    fieldName: "Schedule name",
+    fieldPrompt: "Prompt / task",
+    fieldCron: "Cron expression",
+    fieldTimezone: "Timezone",
+    fieldRole: "Execution role",
+    fieldAgent: "Bound agent",
+    fieldAgentDefault: "Default (system)",
+    fieldMaxSubAgents: "Max sub-agents",
+    fieldEnabled: "Enable schedule",
+    cronPresetsLabel: "Quick presets",
+    lastRun: "Last run",
+    savedNotice: "Schedule saved.",
+    saveError: "Failed to save schedule.",
+    runError: "Failed to trigger schedule.",
     namePlaceholder: "Schedule name",
     promptPlaceholder: "Prompt / task to run…",
     colCron: "Cron",
@@ -1100,6 +1347,7 @@ const en: Messages = {
   },
   lessons: {
     title: "Lessons",
+    subtitle: "Controlled self-learning governance — only approved lessons in the top 5 within 90 days are injected into prompts.",
     addLesson: "Add Lesson",
     saveDraft: "Save Draft",
     tabAll: "All",
@@ -1112,11 +1360,61 @@ const en: Messages = {
     lessonRulePlaceholder: "Rule to follow on future runs",
     colLesson: "Lesson",
     colDomain: "Domain",
+    colDomainKind: "Domain & Kind",
+    colDates: "Created / Updated",
+    colPromptEffect: "Prompt Effect",
     empty: "No lessons found.",
     manualNote: "Manual note",
     statusDraft: "draft",
     statusApproved: "approved",
     statusRejected: "rejected",
+    statActiveTitle: "Active in prompt",
+    statActiveHint: "within {days}-day TTL",
+    statDraftTitle: "Pending review (Draft)",
+    statDraftDesc: "Requires infra/admin approval to activate.",
+    statInactiveTitle: "Outside top {max} / Expired",
+    statInactiveHint: "not injected into prompts",
+    statInactiveDesc: "Refresh or clean up stale rules.",
+    dupPairsLabel: "{count} duplicate(s)",
+    noDupLabel: "no duplicates",
+    dupBannerTitle: "Detected {count} duplicate draft lesson(s):",
+    dupMergeBtn: "Merge duplicates",
+    dupMergingBtn: "Merging...",
+    dupMergedToast: "Merged {count} duplicate lesson(s).",
+    dupLiveWarn: "A matching lesson already exists — creating a duplicate copy will be blocked.",
+    dupSkippedToast: "Duplicate lesson already exists — kept the existing entry.",
+    searchPlaceholder: "Search title, rule, failure pattern...",
+    allDomains: "All domains",
+    allKinds: "All kinds",
+    createdLabel: "Created",
+    updatedLabel: "Last updated",
+    expiresLabel: "Expires ({days} days)",
+    ttlRemaining: "{left}/{total} days left",
+    sourceRunLabel: "Source run",
+    effectDuplicate: "Duplicate",
+    effectExpired: "Expired ({days}d)",
+    effectActive: "Active #{rank}/{max}",
+    effectOutsideTop: "Outside top {max}",
+    detailTitle: "Lesson details",
+    failurePatternLabel: "Failure pattern",
+    lessonRuleLabel: "Lesson rule",
+    domainLabel: "Domain",
+    kindLabel: "Kind",
+    titleLabel: "Title",
+    editBtn: "Edit",
+    saveChanges: "Save changes",
+    closeBtn: "Close",
+    cancelBtn: "Cancel",
+    confirmDeleteTitle: "Delete this lesson?",
+    confirmDeleteBody: "You are about to delete “{title}”. This cannot be undone.",
+    confirmDeleteBtn: "Delete permanently",
+    loadingText: "Loading lessons...",
+    createdToast: "Draft lesson saved.",
+    updatedToast: "Lesson updated.",
+    approvedToast: "Lesson approved.",
+    rejectedToast: "Lesson marked rejected.",
+    deletedToast: "Lesson deleted.",
+    createModalTitle: "Add new lesson (enters as Draft)",
   },
   languages: {
     title: "Language Management",
@@ -1342,6 +1640,23 @@ const en: Messages = {
     exportTitle: "Redacted JSON Snapshot",
     exportHint: "Download all 15 tables as a secret-redacted JSON snapshot (admin only).",
     exportButton: "Download Snapshot JSON",
+  },
+  notifications: {
+    title: "Notifications",
+    buttonLabel: "Open notifications",
+    markAllRead: "Mark all read",
+    tabAll: "All",
+    tabApprovals: "Approvals",
+    tabRuns: "Runs",
+    tabLessons: "Lessons",
+    empty: "No notifications.",
+    pendingApproval: "Pending approval",
+    draftLesson: "Draft lesson awaiting review",
+    runFailed: "Run failed",
+    runActive: "Running",
+    runCompleted: "Completed",
+    runCancelled: "Cancelled",
+    unreadLabel: "unread",
   },
 };
 

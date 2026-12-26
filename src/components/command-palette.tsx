@@ -4,12 +4,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import { useI18n } from "@/i18n/context";
-import {
-  NAV_REGISTRY_MAP,
-  type NavGroupId,
-  type NavItemConfig,
-} from "@/layout/config";
-import { NavIcon } from "./nav-icon";
+import { NavIcon, type NavIconName } from "./nav-icon";
+
+export type CoreNavId =
+  | "chat"
+  | "agents"
+  | "schedules"
+  | "connections"
+  | "governance";
+
+export interface StaticNavItem {
+  id: CoreNavId;
+  href: string;
+  icon: NavIconName;
+  group: "core" | "operations" | "governance";
+}
 
 export function CommandPalette({
   open,
@@ -18,7 +27,7 @@ export function CommandPalette({
 }: {
   open: boolean;
   onClose: () => void;
-  items: NavItemConfig[];
+  items: readonly StaticNavItem[];
 }) {
   const router = useRouter();
   const { t } = useI18n();
@@ -26,12 +35,11 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
 
-  const groupLabels: Record<NavGroupId, string> = useMemo(
+  const groupLabels = useMemo(
     () => ({
       core: t.layout.groupCore,
       operations: t.layout.groupOperations,
       governance: t.layout.groupGovernance,
-      system: t.layout.groupSystem,
     }),
     [t],
   );
@@ -39,20 +47,14 @@ export function CommandPalette({
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items
-      .map((item) => {
-        const meta = NAV_REGISTRY_MAP.get(item.id);
-        if (!meta) return null;
-        const label = t.nav[item.id];
-        return {
-          id: item.id,
-          href: meta.href,
-          icon: meta.icon,
-          label,
-          groupLabel: groupLabels[item.groupId],
-        };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => {
-        if (!entry) return false;
+      .map((item) => ({
+        id: item.id,
+        href: item.href,
+        icon: item.icon,
+        label: t.nav[item.id],
+        groupLabel: groupLabels[item.group],
+      }))
+      .filter((entry) => {
         if (!q) return true;
         return (
           entry.label.toLowerCase().includes(q) ||

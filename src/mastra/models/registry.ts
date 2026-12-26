@@ -44,7 +44,8 @@ export type ProviderErrorClass =
   | "server"
   | "network"
   | "invalid_request"
-  | "invalid_url";
+  | "invalid_url"
+  | "invalid_output";
 
 export type CircuitState = "closed" | "open" | "half_open";
 
@@ -671,6 +672,12 @@ export function recordProviderFailure(
     options?.failureThreshold ??
     loadPolicyConfig().policy.resilience.failureThreshold;
   const breaker = getOrCreateBreaker(id);
+
+  // Model-level structured output failures must not trip the provider breaker
+  // because other models on the same provider may still be healthy.
+  if (errorClass === "invalid_output") {
+    return getCircuitBreakerState(id, nowMs);
+  }
 
   breaker.consecutiveFailures += 1;
   breaker.lastErrorClass = errorClass;

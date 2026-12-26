@@ -58,6 +58,81 @@ function formatEnvLine(key: string, value: string): string {
 }
 
 /**
+ * Shared `.env.local` writer with strict allowlist + control-char guard +
+ * mode `0o600` + immediate `process.env` hot-apply.
+ */
+export function upsertEnvLocalFile(
+  patch: Map<string, string | null>,
+  allowedVars: Set<string>,
+): string[] {
+  const updated: string[] = [];
+  for (const [key, val] of patch.entries()) {
+    if (!allowedVars.has(key)) {
+      throw new Error(`Disallowed env var: ${key}`);
+    }
+    if (val !== null && CONTROL_CHAR_RE.test(val)) {
+      throw new Error(`Value contains invalid control characters: ${key}`);
+    }
+  }
+  if (patch.size === 0) return updated;
+
+  const envPath = getEnvLocalPath();
+  const existingLines = fs.existsSync(envPath)
+    ? fs.readFileSync(envPath, "utf8").split(/\r?\n/)
+    : [];
+
+  const written = new Set<string>();
+  const nextLines: string[] = [];
+
+  for (const line of existingLines) {
+    const match = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=/);
+    const key = match?.[1];
+    if (key && patch.has(key)) {
+      if (written.has(key)) continue;
+      written.add(key);
+      const nextVal = patch.get(key);
+      if (nextVal !== null && nextVal !== undefined) {
+        nextLines.push(formatEnvLine(key, nextVal));
+        updated.push(key);
+      }
+      continue;
+    }
+    nextLines.push(line);
+  }
+
+  for (const [key, val] of patch.entries()) {
+    if (!written.has(key) && val !== null) {
+      if (nextLines.length > 0 && nextLines[nextLines.length - 1] !== "") {
+        nextLines.push("");
+      }
+      nextLines.push(formatEnvLine(key, val));
+      updated.push(key);
+    }
+  }
+
+  while (nextLines.length > 0 && nextLines[nextLines.length - 1] === "") {
+    nextLines.pop();
+  }
+
+  fs.writeFileSync(
+    envPath,
+    nextLines.length > 0 ? nextLines.join("\n") + "\n" : "",
+    { encoding: "utf8", mode: 0o600 },
+  );
+
+  // Hot-apply in current Node.js process without requiring restart.
+  for (const [key, val] of patch.entries()) {
+    if (val === null) {
+      delete process.env[key];
+    } else {
+      process.env[key] = val;
+    }
+  }
+
+  return updated;
+}
+
+/**
  * Safely updates or removes allowlisted credential env vars.
  * Routes writes to the AES-256-GCM encrypted vault when `SECRET_STORE_MODE=vault`,
  * or to `.env.local` (mode `0o600`) when `SECRET_STORE_MODE=env` (default).
@@ -120,56 +195,6 @@ export function upsertProviderEnvVars(
     return { updatedFields, clearedFields, storeMode };
   }
 
-  const envPath = getEnvLocalPath();
-  const existingLines = fs.existsSync(envPath)
-    ? fs.readFileSync(envPath, "utf8").split(/\r?\n/)
-    : [];
-
-  const written = new Set<string>();
-  const nextLines: string[] = [];
-
-  for (const line of existingLines) {
-    const match = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=/);
-    const key = match?.[1];
-    if (key && patch.has(key)) {
-      if (written.has(key)) continue;
-      written.add(key);
-      const nextVal = patch.get(key);
-      if (nextVal !== null && nextVal !== undefined) {
-        nextLines.push(formatEnvLine(key, nextVal));
-      }
-      continue;
-    }
-    nextLines.push(line);
-  }
-
-  for (const [key, val] of patch.entries()) {
-    if (!written.has(key) && val !== null) {
-      if (nextLines.length > 0 && nextLines[nextLines.length - 1] !== "") {
-        nextLines.push("");
-      }
-      nextLines.push(formatEnvLine(key, val));
-    }
-  }
-
-  while (nextLines.length > 0 && nextLines[nextLines.length - 1] === "") {
-    nextLines.pop();
-  }
-
-  fs.writeFileSync(
-    envPath,
-    nextLines.length > 0 ? nextLines.join("\n") + "\n" : "",
-    { encoding: "utf8", mode: 0o600 },
-  );
-
-  // Hot-apply in current Node.js process without requiring restart.
-  for (const [key, val] of patch.entries()) {
-    if (val === null) {
-      delete process.env[key];
-    } else {
-      process.env[key] = val;
-    }
-  }
-
+  upsertEnvLocalFile(patch, allowed);
   return { updatedFields, clearedFields, storeMode };
 }

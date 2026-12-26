@@ -9,8 +9,15 @@ import {
   updateSchedule,
 } from "@/db/repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
+import { CapabilityDeniedError } from "@/mastra/auth/capabilities";
+import { authorizeAgentExecution } from "@/mastra/auth/choke-point";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
-import { resolveScheduleJob } from "@/mastra/schedules/resolve-job";
+import { recordScheduleRunInThread } from "@/mastra/schedules/record-schedule-thread";
+import {
+  parseScheduleParams,
+  resolveScheduleJob,
+  validateScheduleTemplate,
+} from "@/mastra/schedules/resolve-job";
 import { submitResearchRun } from "@/worker/submit-research-run";
 
 const patchSchema = z.object({
@@ -22,6 +29,10 @@ const patchSchema = z.object({
   role: z.enum(["viewer", "product", "infra", "admin"]).optional(),
   maxSubAgents: z.number().int().min(1).max(5).optional(),
   agentId: z.string().min(1).max(80).nullable().optional(),
+  params: z
+    .record(z.string().min(1).max(64), z.string().max(500))
+    .nullable()
+    .optional(),
   triggerNow: z.boolean().optional(),
 });
 
@@ -99,9 +110,10 @@ export async function PATCH(
         { status: 503 },
       );
     }
+    const now = new Date();
     let resolved: Awaited<ReturnType<typeof resolveScheduleJob>>;
     try {
-      resolved = await resolveScheduleJob(existing);
+      resolved = await resolveScheduleJob(existing, now);
     } catch (err) {
       return NextResponse.json(
         {
@@ -113,7 +125,36 @@ export async function PATCH(
         { status: 400 },
       );
     }
+    let capabilities;
+    try {
+      capabilities = await authorizeAgentExecution({
+        actor: { role: resolved.effectiveRole, userId: "system:schedule" },
+        channel: { platform: "schedule", connectionId: id },
+        agentId: resolved.agentId ?? "deep-researcher",
+        requestedMcpServers: resolved.job.allowedMcpServers,
+        requestedTools: resolved.job.allowedTools,
+        requestedSkills: resolved.job.allowedSkills,
+        allowDynamicSubAgents: resolved.job.allowDynamicSubAgents,
+        maxSubAgents: resolved.job.maxSubAgents,
+        deniedAuditAction: "schedule.capability_denied",
+      });
+    } catch (err) {
+      if (err instanceof CapabilityDeniedError) {
+        return NextResponse.json(
+          {
+            error: err.message,
+            code: "CAPABILITY_DENIED",
+            deniedReasons: err.decision.deniedReasons,
+          },
+          { status: 403 },
+        );
+      }
+      throw err;
+    }
     const { runId } = await submitResearchRun({
+      ownerUserId: "system:schedule",
+      visibility: "schedule",
+      capabilities,
       job: resolved.job,
       audit: (runId) =>
         appendAuditLog({
@@ -132,8 +173,14 @@ export async function PATCH(
         }),
     });
     // Only after queueing, so a failed trigger leaves the schedule as it was.
-    const schedule = await markScheduleTriggered(existing, runId, new Date());
-    return NextResponse.json({ schedule, runId });
+    const schedule = await markScheduleTriggered(existing, runId, now);
+    const threadId = await recordScheduleRunInThread({
+      schedule: existing,
+      resolved,
+      runId,
+      trigger: "manual",
+    });
+    return NextResponse.json({ schedule, runId, threadId });
   }
 
   if (parsed.data.agentId !== undefined) {
@@ -149,8 +196,33 @@ export async function PATCH(
     }
   }
 
+  const nextParams =
+    parsed.data.params !== undefined
+      ? parsed.data.params && Object.keys(parsed.data.params).length > 0
+        ? parsed.data.params
+        : null
+      : parseScheduleParams(existing.paramsJson);
+  const nextQuery = parsed.data.query ?? existing.query;
+  const templateCheck = validateScheduleTemplate(nextQuery, nextParams);
+  if (!templateCheck.ok) {
+    return NextResponse.json(
+      {
+        error: `Undefined template parameter(s): ${templateCheck.missingKeys
+          .map((k) => `{{${k}}}`)
+          .join(", ")}`,
+      },
+      { status: 400 },
+    );
+  }
+
   try {
-    const schedule = await updateSchedule(id, parsed.data);
+    const { params: rawParams, ...restPatch } = parsed.data;
+    const schedule = await updateSchedule(id, {
+      ...restPatch,
+      ...(rawParams !== undefined
+        ? { paramsJson: nextParams ? JSON.stringify(nextParams) : null }
+        : {}),
+    });
     if (!schedule) {
       return NextResponse.json({ error: "Schedule not found" }, { status: 404 });
     }

@@ -45,6 +45,14 @@ export const ChannelConnectionConfigSchema = z
     baseUrl: z.string().trim().url().optional(),
     /** Least-privilege default role when no team mapping matches. */
     defaultRole: z.enum(EXTERNAL_CHANNEL_ROLES).default("viewer"),
+    /** Optional Agent profile ID bound to handle inbound messages directly. */
+    agentId: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9][a-z0-9_-]{1,47}$/, "agentId must be a safe slug")
+      .optional(),
+    /** Inbound reply strategy: fast direct agent reply or full Deep Research queue. */
+    replyMode: z.enum(["direct_agent", "deep_research"]).optional(),
     /** Per-connection team/workspace -> role mapping (no `admin` allowed). */
     teamRoleMap: z
       .record(z.string().trim().min(1).max(80), z.enum(EXTERNAL_CHANNEL_ROLES))

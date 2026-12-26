@@ -18,7 +18,10 @@ const patchSchema = z.object({
     .optional(),
   tokenBudget: z.number().int().min(500).max(32000).optional(),
   allowedMcpServers: z.array(z.string()).optional(),
+  allowedTools: z.array(z.string()).optional(),
   skillIds: z.array(z.string()).optional(),
+  allowDynamicSubAgents: z.boolean().optional(),
+  maxSubAgents: z.number().int().min(1).max(5).optional(),
   enabled: z.boolean().optional(),
 });
 

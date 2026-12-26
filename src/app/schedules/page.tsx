@@ -1,53 +1,77 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Play, Plus, RefreshCw, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
+import {
+  ScheduleDrawer,
+  type ScheduleAgentOption,
+  type ScheduleRecord,
+} from "./components/schedule-drawer";
 
-type Schedule = {
-  id: string;
-  name: string;
-  query: string;
-  cronExpression: string;
-  timeZone: string;
-  role: "viewer" | "product" | "infra" | "admin";
-  enabled: boolean;
-  nextRunAt: string | null;
-};
+type DrawerState =
+  | { mode: "create" }
+  | { mode: "edit"; schedule: ScheduleRecord }
+  | null;
 
 export default function SchedulesPage() {
   const { t, intlLocale } = useI18n();
-  const [items, setItems] = useState<Schedule[]>([]);
+  const [items, setItems] = useState<ScheduleRecord[]>([]);
+  const [agents, setAgents] = useState<ScheduleAgentOption[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showAdd, setShowAdd] = useState(false);
-  const [name, setName] = useState("");
-  const [query, setQuery] = useState("");
-  const [cronExpression, setCronExpression] = useState("0 8 * * 1");
-  const [role, setRole] = useState<Schedule["role"]>("infra");
+  const [drawerState, setDrawerState] = useState<DrawerState>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const agentNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const agent of agents) {
+      map.set(agent.id, agent.name);
+    }
+    return map;
+  }, [agents]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch("/api/schedules", { cache: "no-store" });
       if (res.ok) {
-        const data = (await res.json()) as { schedules: Schedule[] };
+        const data = (await res.json()) as { schedules: ScheduleRecord[] };
         setItems(data.schedules);
+      } else {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(data.error ?? t.schedules.saveError);
       }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t.schedules.saveError]);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch("/api/schedules", { cache: "no-store" });
-        if (res.ok && !cancelled) {
-          const data = (await res.json()) as { schedules: Schedule[] };
+        const [sRes, aRes] = await Promise.all([
+          fetch("/api/schedules", { cache: "no-store" }),
+          fetch("/api/agents", { cache: "no-store" }),
+        ]);
+        if (cancelled) return;
+        if (sRes.ok) {
+          const data = (await sRes.json()) as { schedules: ScheduleRecord[] };
           if (!cancelled) setItems(data.schedules);
+        }
+        if (aRes.ok) {
+          const data = (await aRes.json()) as { agents: ScheduleAgentOption[] };
+          if (!cancelled) setAgents(data.agents);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -58,68 +82,77 @@ export default function SchedulesPage() {
     };
   }, []);
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name.trim() || !query.trim()) return;
-    const res = await fetch("/api/schedules", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name,
-        query,
-        cronExpression,
-        timeZone: "Asia/Ho_Chi_Minh",
-        role,
-      }),
-    });
-    if (res.ok) {
-      setName("");
-      setQuery("");
-      setShowAdd(false);
-      await load();
-    }
-  }
-
-  async function handleToggle(s: Schedule) {
-    await fetch(`/api/schedules/${s.id}`, {
+  async function handleToggle(s: ScheduleRecord) {
+    setError(null);
+    const res = await fetch(`/api/schedules/${encodeURIComponent(s.id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ enabled: !s.enabled }),
     });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(data.error ?? t.schedules.saveError);
+      return;
+    }
     await load();
   }
 
-  async function handleRunNow(s: Schedule) {
-    const res = await fetch(`/api/schedules/${s.id}`, {
+  async function handleRunNow(s: ScheduleRecord) {
+    setError(null);
+    setNotice(null);
+    const res = await fetch(`/api/schedules/${encodeURIComponent(s.id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ triggerNow: true }),
     });
-    if (res.ok) {
-      const data = (await res.json()) as { runId: string };
-      setNotice(t.schedules.triggeredNotice(s.name, data.runId.slice(0, 8)));
-      await load();
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(data.error ?? t.schedules.runError);
+      return;
     }
+    const data = (await res.json()) as { runId: string };
+    setNotice(t.schedules.triggeredNotice(s.name, data.runId.slice(0, 8)));
+    await load();
   }
 
   async function handleTick() {
+    setError(null);
+    setNotice(null);
     const res = await fetch("/api/schedules/tick", { method: "POST" });
-    if (res.ok) {
-      const data = (await res.json()) as { dueCount: number };
-      setNotice(t.schedules.tickNotice(data.dueCount));
-      await load();
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(data.error ?? t.schedules.runError);
+      return;
     }
+    const data = (await res.json()) as { dueCount: number };
+    setNotice(t.schedules.tickNotice(data.dueCount));
+    await load();
   }
 
   async function handleDelete(id: string) {
-    await fetch(`/api/schedules/${id}`, { method: "DELETE" });
+    setError(null);
+    const res = await fetch(`/api/schedules/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(data.error ?? t.schedules.saveError);
+      return;
+    }
     setItems((prev) => prev.filter((x) => x.id !== id));
+  }
+
+  async function handleDrawerSaved() {
+    setDrawerState(null);
+    setError(null);
+    setNotice(t.schedules.savedNotice);
+    await load();
   }
 
   return (
     <WorkspaceShell>
-      <div className="mx-auto max-w-5xl px-8 py-8">
-        <div className="flex items-center justify-between">
+      <div className="mx-auto max-w-5xl px-[max(16px,env(safe-area-inset-left,0px))] py-8 sm:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-xl font-semibold tracking-tight text-ink">
             {t.schedules.title}
           </h1>
@@ -134,7 +167,7 @@ export default function SchedulesPage() {
             </button>
             <button
               type="button"
-              onClick={() => setShowAdd((v) => !v)}
+              onClick={() => setDrawerState({ mode: "create" })}
               className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -149,50 +182,14 @@ export default function SchedulesPage() {
           </p>
         )}
 
-        {showAdd && (
-          <form
-            onSubmit={handleCreate}
-            className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-line bg-surface-subtle p-4 sm:grid-cols-4"
-          >
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t.schedules.namePlaceholder}
-              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-2"
-            />
-            <input
-              value={cronExpression}
-              onChange={(e) => setCronExpression(e.target.value)}
-              placeholder="0 8 * * 1"
-              className="rounded-md border border-line bg-surface px-3 py-2 font-mono text-xs focus:outline-none"
-            />
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as Schedule["role"])}
-              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none"
-            >
-              <option value="viewer">viewer</option>
-              <option value="product">product</option>
-              <option value="infra">infra</option>
-              <option value="admin">admin</option>
-            </select>
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t.schedules.promptPlaceholder}
-              className="rounded-md border border-line bg-surface px-3 py-2 text-xs focus:outline-none sm:col-span-3"
-            />
-            <button
-              type="submit"
-              className="rounded-md bg-accent px-3 py-2 text-xs font-medium text-white hover:bg-accent-hover"
-            >
-              {t.common.save}
-            </button>
-          </form>
+        {error && (
+          <p className="mt-4 rounded-md border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger-text">
+            {error}
+          </p>
         )}
 
-        <div className="mt-4 overflow-hidden rounded-lg border border-line bg-surface">
-          <table className="w-full text-left text-sm">
+        <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-surface">
+          <table className="w-full min-w-[680px] text-left text-sm">
             <thead>
               <tr className="border-b border-line text-[11px] font-medium uppercase tracking-wider text-ink-faint">
                 <th className="px-5 py-3">{t.common.name}</th>
@@ -205,85 +202,147 @@ export default function SchedulesPage() {
             <tbody className="divide-y divide-line-subtle">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-10 text-center text-xs text-ink-faint">
+                  <td
+                    colSpan={5}
+                    className="px-5 py-10 text-center text-xs text-ink-faint"
+                  >
                     {t.common.loading}
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-10 text-center text-xs text-ink-faint">
+                  <td
+                    colSpan={5}
+                    className="px-5 py-10 text-center text-xs text-ink-faint"
+                  >
                     {t.schedules.empty}
                   </td>
                 </tr>
               ) : (
-                items.map((s) => (
-                  <tr key={s.id} className="hover:bg-surface-subtle">
-                    <td className="px-5 py-3.5">
-                      <div className="font-medium text-ink">{s.name}</div>
-                      <div className="max-w-xs truncate text-xs text-ink-faint">
-                        {s.query}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-ink-muted">
-                      {s.cronExpression}
-                    </td>
-                    <td className="px-5 py-3.5 capitalize text-xs text-ink-muted">
-                      {s.role}
-                    </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-ink-faint">
-                      <div>
-                        {s.nextRunAt
-                          ? new Date(s.nextRunAt).toLocaleString(intlLocale, {
-                              timeZone: s.timeZone,
-                            })
-                          : "—"}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-ink-placeholder">
-                        {s.timeZone}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <div className="flex items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleRunNow(s)}
-                          className="rounded p-1 text-ink-muted hover:bg-accent-tint hover:text-accent"
-                          title={t.schedules.runNow}
-                        >
-                          <Play className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={s.enabled}
-                          onClick={() => handleToggle(s)}
-                          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                            s.enabled ? "bg-accent" : "bg-switch-off"
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                              s.enabled ? "translate-x-4.5" : "translate-x-1"
+                items.map((s) => {
+                  const boundAgentName = s.agentId
+                    ? agentNameMap.get(s.agentId) ?? s.agentId
+                    : null;
+                  return (
+                    <tr key={s.id} className="hover:bg-surface-subtle">
+                      <td className="min-w-0 px-5 py-3.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDrawerState({ mode: "edit", schedule: s })
+                            }
+                            className="text-left font-medium text-ink hover:text-accent"
+                          >
+                            {s.name}
+                          </button>
+                          {boundAgentName && (
+                            <span className="rounded bg-info-soft px-1.5 py-0.5 font-mono text-[10px] text-info-text">
+                              {boundAgentName}
+                            </span>
+                          )}
+                        </div>
+                        <div className="max-w-xs truncate text-xs text-ink-faint">
+                          {s.query}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs tabular-nums text-ink-muted">
+                        {s.cronExpression}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs capitalize text-ink-muted">
+                        {s.role}
+                      </td>
+                      <td className="px-5 py-3.5 font-mono text-xs tabular-nums text-ink-faint">
+                        <div>
+                          {s.nextRunAt
+                            ? new Date(s.nextRunAt).toLocaleString(intlLocale, {
+                                timeZone: s.timeZone,
+                              })
+                            : "—"}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-placeholder">
+                          <span>{s.timeZone}</span>
+                          {s.lastRunId && (
+                            <Link
+                              href={`/runs/${s.lastRunId}`}
+                              className="inline-flex items-center gap-1 text-accent hover:underline"
+                              title={t.schedules.lastRun}
+                            >
+                              <Activity className="h-3 w-3" />
+                              <span>{s.lastRunId.slice(0, 8)}</span>
+                            </Link>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDrawerState({ mode: "edit", schedule: s })
+                            }
+                            className="rounded p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
+                            title={t.common.edit}
+                            aria-label={`${t.common.edit} ${s.name}`}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRunNow(s)}
+                            className="rounded p-1 text-ink-muted hover:bg-accent-tint hover:text-accent"
+                            title={t.schedules.runNow}
+                            aria-label={`${t.schedules.runNow} ${s.name}`}
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={s.enabled}
+                            aria-label={t.schedules.fieldEnabled}
+                            onClick={() => handleToggle(s)}
+                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                              s.enabled ? "bg-accent" : "bg-switch-off"
                             }`}
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(s.id)}
-                          className="rounded p-1 text-ink-placeholder hover:text-danger-hover"
-                          title={t.common.delete}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                          >
+                            <span
+                              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                                s.enabled ? "translate-x-4.5" : "translate-x-1"
+                              }`}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(s.id)}
+                            className="rounded p-1 text-ink-placeholder hover:text-danger-hover"
+                            title={t.common.delete}
+                            aria-label={`${t.common.delete} ${s.name}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {drawerState && (
+        <ScheduleDrawer
+          mode={drawerState.mode}
+          initialSchedule={
+            drawerState.mode === "edit" ? drawerState.schedule : null
+          }
+          agents={agents}
+          onClose={() => setDrawerState(null)}
+          onSaved={handleDrawerSaved}
+        />
+      )}
     </WorkspaceShell>
   );
 }

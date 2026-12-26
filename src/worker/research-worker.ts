@@ -6,6 +6,7 @@ import {
   saveRunCitations,
   updateRunCheckpoint,
 } from "@/db/repository";
+import type { ChannelPlatform } from "@/mastra/auth/capabilities";
 import { BudgetExceededError } from "@/mastra/governance/budget";
 import type { AgentRoleKey } from "@/mastra/models/config";
 import { evaluateReport } from "@/mastra/evals/report-scorer";
@@ -23,7 +24,14 @@ export interface ResearchJobPayload {
   maxSubAgents: number;
   mode: "live";
   role?: string;
+  agentId?: string;
+  platform?: ChannelPlatform;
+  connectionId?: string;
   allowedMcpServers?: string[];
+  allowedTools?: string[];
+  allowedSkills?: string[];
+  allowDynamicSubAgents?: boolean;
+  capabilityGrantId?: string;
   /** Agent profile settings; only chat runs have an agent. */
   rolePrompt?: string;
   modelRole?: AgentRoleKey;
@@ -67,6 +75,18 @@ async function persistEvent(
           summary: event.summary,
           findingsCount: event.findingsCount,
           citationsCount: event.citationsCount,
+        },
+      });
+      break;
+    case "researcher_failed":
+      await logResearchStep({
+        runId,
+        stepName: "researcher",
+        subQueryId: event.subQueryId,
+        status: "failed",
+        payload: {
+          question: event.question,
+          error: event.error,
         },
       });
       break;
@@ -253,6 +273,12 @@ export async function executeResearchJob(
       emit,
       {
         allowedMcpServers: payload.allowedMcpServers,
+        allowedTools: payload.allowedTools,
+        allowedSkills: payload.allowedSkills,
+        allowDynamicSubAgents: payload.allowDynamicSubAgents,
+        agentId: payload.agentId,
+        platform: payload.platform,
+        connectionId: payload.connectionId,
         runId: payload.runId,
         actorRole: payload.role,
         rolePrompt: payload.rolePrompt,

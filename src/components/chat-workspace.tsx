@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Activity,
   ArrowUp,
@@ -9,9 +9,19 @@ import {
   CheckCircle2,
   Copy,
   Loader2,
-  Plus,
-  Trash2,
+  PanelLeft,
+  PanelLeftOpen,
+  SquarePen,
 } from "lucide-react";
+import { AgentActivityBlock } from "./agent-activity-block";
+import { ChatHistorySidebar, type ThreadSummary } from "./chat-history-sidebar";
+import { RichMessageContent } from "./rich-message-content";
+import { RunPipelineDrawer } from "./run-pipeline-drawer";
+import {
+  buildRunActivity,
+  isAgentActivityRecord,
+  type AgentActivityRecord,
+} from "@/lib/agent-activity";
 import type { ResearchReport } from "@/mastra/schemas/research";
 import type { ReportEvalResult } from "@/mastra/evals/report-scorer";
 import {
@@ -29,24 +39,72 @@ type AgentOption = {
   enabled: boolean;
 };
 
-type ThreadSummary = {
-  id: string;
-  title: string;
-  agentProfileId: string | null;
-  role: string;
-  updatedAt: string;
-};
+const HISTORY_COLLAPSED_KEY = "nura-chat-history-collapsed";
+const historyCollapseListeners = new Set<() => void>();
+let fallbackHistoryCollapsed: boolean | null = null;
+
+function subscribeHistoryCollapsed(listener: () => void): () => void {
+  historyCollapseListeners.add(listener);
+  return () => {
+    historyCollapseListeners.delete(listener);
+  };
+}
+
+function readHistoryCollapsed(): boolean {
+  if (fallbackHistoryCollapsed !== null) return fallbackHistoryCollapsed;
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(HISTORY_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeHistoryCollapsed(collapsed: boolean) {
+  fallbackHistoryCollapsed = collapsed;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(HISTORY_COLLAPSED_KEY, collapsed ? "1" : "0");
+      fallbackHistoryCollapsed = null;
+    } catch {
+      // Ignore storage access errors.
+    }
+  }
+  historyCollapseListeners.forEach((listener) => listener());
+}
 
 type LinkedRun = {
   id: string;
   status: string;
   mode: "live" | "demo";
+  plan?: {
+    subQueries?: Array<{ id?: string; question?: string }>;
+  } | null;
+  critique?: {
+    score?: number;
+    needsMoreResearch?: boolean;
+    gaps?: string[];
+  } | null;
   report: ResearchReport | null;
+  steps?: Array<{
+    stepName: string;
+    subQueryId?: string | null;
+    status: "running" | "done" | "failed";
+    payload?: unknown;
+  }> | null;
   eval: ReportEvalResult | null;
   tier2Eval?: Tier2JudgeSummary | null;
   errorCode?: NormalizedRunErrorCode | null;
   queue?: LocalQueuePosition | null;
   errorMessage: string | null;
+  telemetrySummary?: {
+    totalLatencyMs: number;
+    totalFallbacks: number;
+    totalCostUsd: number;
+    lastModel?: string | null;
+    lastProviderId?: string | null;
+    pendingApprovals?: number;
+  } | null;
 };
 
 type ThreadMessage = {
@@ -58,6 +116,7 @@ type ThreadMessage = {
     agentName?: string;
     promptVersion?: number;
     skillsLoaded?: string[];
+    activity?: AgentActivityRecord;
   } | null;
   run: LinkedRun | null;
 };
@@ -69,23 +128,6 @@ const ACTIVE_STATUSES = new Set([
   "critiquing",
   "synthesizing",
 ]);
-
-function renderCited(text: string) {
-  return text.split(/(\[C\d+\])/g).map((part, i) => {
-    const match = part.match(/^\[(C\d+)\]$/);
-    if (match) {
-      return (
-        <span
-          key={i}
-          className="mx-0.5 inline-flex rounded bg-accent-soft px-1 py-0.5 font-mono text-[10px] font-medium text-accent"
-        >
-          {match[1]}
-        </span>
-      );
-    }
-    return <span key={i}>{part}</span>;
-  });
-}
 
 function reportToMarkdown(
   report: ResearchReport,
@@ -107,13 +149,29 @@ export function ChatWorkspace() {
   const [agents, setAgents] = useState<AgentOption[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState("deep-researcher");
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [loadingThreads, setLoadingThreads] = useState(true);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+  const historyCollapsed = useSyncExternalStore(
+    subscribeHistoryCollapsed,
+    readHistoryCollapsed,
+    () => false,
+  );
   const [activeThread, setActiveThread] = useState<ThreadSummary | null>(null);
+
+  const agentNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const agent of agents) {
+      map.set(agent.id, agent.name);
+    }
+    return map;
+  }, [agents]);
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<NormalizedRunErrorCode | null>(null);
+  const [debugRunId, setDebugRunId] = useState<string | null>(null);
 
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -172,26 +230,30 @@ export function ChatWorkspace() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [aRes, tRes] = await Promise.all([
-        fetch("/api/agents", { cache: "no-store" }),
-        fetch("/api/threads", { cache: "no-store" }),
-      ]);
-      if (cancelled) return;
-      if (aRes.ok) {
-        const data = (await aRes.json()) as { agents: AgentOption[] };
-        const enabled = data.agents.filter((a) => a.enabled);
-        if (!cancelled) {
-          setAgents(enabled);
-          setSelectedAgentId((current) =>
-            enabled.length > 0 && !enabled.some((a) => a.id === current)
-              ? enabled[0].id
-              : current,
-          );
+      try {
+        const [aRes, tRes] = await Promise.all([
+          fetch("/api/agents", { cache: "no-store" }),
+          fetch("/api/threads", { cache: "no-store" }),
+        ]);
+        if (cancelled) return;
+        if (aRes.ok) {
+          const data = (await aRes.json()) as { agents: AgentOption[] };
+          const enabled = data.agents.filter((a) => a.enabled);
+          if (!cancelled) {
+            setAgents(enabled);
+            setSelectedAgentId((current) =>
+              enabled.length > 0 && !enabled.some((a) => a.id === current)
+                ? enabled[0].id
+                : current,
+            );
+          }
         }
-      }
-      if (tRes.ok) {
-        const data = (await tRes.json()) as { threads: ThreadSummary[] };
-        if (!cancelled) setThreads(data.threads);
+        if (tRes.ok) {
+          const data = (await tRes.json()) as { threads: ThreadSummary[] };
+          if (!cancelled) setThreads(data.threads);
+        }
+      } finally {
+        if (!cancelled) setLoadingThreads(false);
       }
       if (cancelled) return;
       const threadParam = new URLSearchParams(window.location.search).get(
@@ -273,6 +335,7 @@ export function ChatWorkspace() {
     window.history.replaceState(null, "", `?thread=${threadId}`);
     setError(null);
     setErrorCode(null);
+    setMobileHistoryOpen(false);
     pollThread(threadId);
   }
 
@@ -282,15 +345,49 @@ export function ChatWorkspace() {
     setMessages([]);
     setError(null);
     setErrorCode(null);
+    setMobileHistoryOpen(false);
     window.history.replaceState(null, "", "/");
   }
 
-  async function handleDeleteThread(threadId: string) {
-    const res = await fetch(`/api/threads/${threadId}`, { method: "DELETE" });
-    if (res.ok) {
-      setThreads((prev) => prev.filter((t) => t.id !== threadId));
-      if (activeThread?.id === threadId) handleNewThread();
+  async function handleRenameThread(
+    threadId: string,
+    title: string,
+  ): Promise<boolean> {
+    setError(null);
+    setErrorCode(null);
+    const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(body.error ?? t.chat.errRenameThread);
+      return false;
     }
+    const data = (await res.json()) as { thread: ThreadSummary };
+    setThreads((prev) =>
+      prev.map((item) => (item.id === threadId ? data.thread : item)),
+    );
+    if (activeThread?.id === threadId) {
+      setActiveThread(data.thread);
+    }
+    return true;
+  }
+
+  async function handleDeleteThread(threadId: string) {
+    setError(null);
+    setErrorCode(null);
+    const res = await fetch(`/api/threads/${encodeURIComponent(threadId)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(body.error ?? t.chat.errDeleteThread);
+      return;
+    }
+    setThreads((prev) => prev.filter((item) => item.id !== threadId));
+    if (activeThread?.id === threadId) handleNewThread();
   }
 
   async function handleCopyReport(msgId: string, report: ResearchReport) {
@@ -302,65 +399,86 @@ export function ChatWorkspace() {
   }
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      {/* Compact thread sidebar */}
-      <div className="hidden w-60 shrink-0 flex-col border-r border-line bg-surface-subtle md:flex">
-        <div className="flex items-center justify-between px-4 py-3.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
-            {t.chat.threads}
-          </span>
-          <button
-            id="new-thread-btn"
-            type="button"
-            onClick={handleNewThread}
-            className="rounded p-1 text-ink-muted hover:bg-surface-active hover:text-ink"
-            title={t.chat.newThread}
-          >
-            <Plus className="h-4 w-4" />
-          </button>
-        </div>
+    <div className="flex h-[calc(100dvh-3.25rem)] overflow-hidden md:h-screen">
+      {/* Desktop collapsible thread history sidebar */}
+      {!historyCollapsed && (
+        <aside className="hidden w-72 shrink-0 flex-col border-r border-line bg-surface-subtle md:flex">
+          <ChatHistorySidebar
+            threads={threads}
+            loading={loadingThreads}
+            activeThreadId={activeThread?.id ?? null}
+            agentNameMap={agentNameMap}
+            onSelectThread={handleSelectThread}
+            onNewThread={handleNewThread}
+            onRenameThread={handleRenameThread}
+            onDeleteThread={handleDeleteThread}
+            closeMode="collapse"
+            onClose={() => writeHistoryCollapsed(true)}
+          />
+        </aside>
+      )}
 
-        <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
-          {threads.length === 0 ? (
-            <p className="px-2 py-6 text-xs text-ink-placeholder">{t.chat.noThreads}</p>
-          ) : (
-            threads.map((thread) => {
-              const selected = activeThread?.id === thread.id;
-              return (
-                <div
-                  key={thread.id}
-                  className={`group flex items-center justify-between rounded-md px-2.5 py-2 text-xs transition-colors ${
-                    selected
-                      ? "bg-surface-active font-medium text-ink"
-                      : "text-ink-muted hover:bg-surface-row-hover"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleSelectThread(thread.id)}
-                    className="min-w-0 flex-1 truncate text-left"
-                  >
-                    {thread.title}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteThread(thread.id)}
-                    className="ml-1 hidden shrink-0 rounded p-0.5 text-ink-placeholder hover:text-danger-hover group-hover:block"
-                    aria-label={t.chat.deleteThread}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </div>
-              );
-            })
-          )}
+      {/* Mobile thread history drawer */}
+      {mobileHistoryOpen && (
+        <div
+          className="fixed inset-0 z-40 flex bg-black/40 md:hidden"
+          onClick={() => setMobileHistoryOpen(false)}
+        >
+          <aside
+            className="flex h-full w-80 max-w-[85vw] flex-col border-r border-line bg-surface-subtle shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ChatHistorySidebar
+              threads={threads}
+              loading={loadingThreads}
+              activeThreadId={activeThread?.id ?? null}
+              agentNameMap={agentNameMap}
+              onSelectThread={handleSelectThread}
+              onNewThread={handleNewThread}
+              onRenameThread={handleRenameThread}
+              onDeleteThread={handleDeleteThread}
+              closeMode="close"
+              onClose={() => setMobileHistoryOpen(false)}
+            />
+          </aside>
         </div>
-      </div>
+      )}
 
       {/* Main multi-turn conversation pane */}
       <div className="flex min-w-0 flex-1 flex-col bg-surface">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-line px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-[max(16px,env(safe-area-inset-left,0px))] sm:px-6">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileHistoryOpen(true)}
+              aria-label={t.chat.toggleHistory}
+              title={t.chat.toggleHistory}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-surface-subtle text-ink-muted hover:bg-surface-hover hover:text-ink md:hidden"
+            >
+              <PanelLeft className="h-4 w-4" />
+            </button>
+            {historyCollapsed && (
+              <div className="hidden shrink-0 items-center gap-1 md:flex">
+                <button
+                  type="button"
+                  onClick={() => writeHistoryCollapsed(false)}
+                  aria-label={t.chat.toggleHistory}
+                  title={t.chat.toggleHistory}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line bg-surface-subtle text-ink-muted hover:bg-surface-hover hover:text-ink"
+                >
+                  <PanelLeftOpen className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNewThread}
+                  aria-label={t.chat.newThread}
+                  title={t.chat.newThread}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line bg-surface-subtle text-ink-muted hover:border-accent-border hover:bg-accent-tint hover:text-accent"
+                >
+                  <SquarePen className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             <h1 className="truncate text-sm font-semibold text-ink">
               {activeThread?.title ?? t.chat.newThread}
             </h1>
@@ -368,7 +486,7 @@ export function ChatWorkspace() {
               aria-label={t.chat.selectAgent}
               value={selectedAgentId}
               onChange={(e) => setSelectedAgentId(e.target.value)}
-              className="rounded-md border border-line bg-surface-subtle px-2 py-1 text-xs font-medium text-ink-muted focus:border-accent focus:outline-none"
+              className="max-w-[140px] shrink-0 rounded-md border border-line bg-surface-subtle px-2 py-1 text-xs font-medium text-ink-muted focus:border-accent focus:outline-none sm:max-w-none"
             >
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -378,7 +496,7 @@ export function ChatWorkspace() {
             </select>
           </div>
           {activeThread && (
-            <span className="rounded bg-surface-sidebar px-2 py-0.5 font-mono text-[10px] uppercase text-ink-subtle">
+            <span className="shrink-0 rounded bg-surface-sidebar px-2 py-0.5 font-mono text-[10px] uppercase text-ink-subtle">
               {activeThread.role}
             </span>
           )}
@@ -426,6 +544,11 @@ export function ChatWorkspace() {
                   ? ACTIVE_STATUSES.has(m.run.status)
                   : false;
                 const skillsLoaded = m.meta?.skillsLoaded ?? [];
+                const activity: AgentActivityRecord | null = m.run
+                  ? buildRunActivity(m.run)
+                  : isAgentActivityRecord(m.meta?.activity)
+                    ? m.meta.activity
+                    : null;
 
                 return (
                   <div key={m.id} className="flex gap-3">
@@ -494,6 +617,14 @@ export function ChatWorkspace() {
                         )}
                       </div>
 
+                      {activity && (
+                        <AgentActivityBlock
+                          activity={activity}
+                          runId={m.runId}
+                          onInspectDeep={(rid) => setDebugRunId(rid)}
+                        />
+                      )}
+
                       {(m.run?.errorMessage || m.run?.errorCode) && (
                         <div className="space-y-1 rounded-lg border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger-text">
                           {m.run.errorCode && (
@@ -510,23 +641,29 @@ export function ChatWorkspace() {
                       )}
 
                       {!m.run?.report && m.content.trim().length > 0 && (
-                        <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink-body">
-                          {m.content}
-                        </p>
+                        <RichMessageContent
+                          text={m.content}
+                          citationPrefix={m.id}
+                        />
                       )}
 
                       {m.run?.report && (
-                        <div className="space-y-3 text-sm leading-relaxed text-ink-body">
-                          <p>{renderCited(m.run.report.executiveSummary)}</p>
+                        <div className="space-y-3">
+                          <RichMessageContent
+                            text={m.run.report.executiveSummary}
+                            citationPrefix={m.id}
+                          />
 
                           {m.run.report.sections.map((section, idx) => (
-                            <div key={idx}>
-                              <h2 className="mb-0.5 text-sm font-semibold text-ink">
+                            <div key={idx} className="min-w-0 space-y-1">
+                              <h2 className="text-sm font-semibold text-ink">
                                 {section.heading}
                               </h2>
-                              <p className="text-ink-secondary">
-                                {renderCited(section.bodyMarkdown)}
-                              </p>
+                              <RichMessageContent
+                                text={section.bodyMarkdown}
+                                citationPrefix={m.id}
+                                className="text-ink-secondary"
+                              />
                             </div>
                           ))}
 
@@ -534,6 +671,7 @@ export function ChatWorkspace() {
                             {m.run.report.citations.map((c) => (
                               <a
                                 key={c.id}
+                                id={`citation-${m.id}-${c.id}`}
                                 href={c.url}
                                 target="_blank"
                                 rel="noreferrer"
@@ -629,6 +767,12 @@ export function ChatWorkspace() {
           )}
         </div>
       </div>
+
+      <RunPipelineDrawer
+        runId={debugRunId}
+        onClose={() => setDebugRunId(null)}
+        onSelectRun={(id) => setDebugRunId(id)}
+      />
     </div>
   );
 }

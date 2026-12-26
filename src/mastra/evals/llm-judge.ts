@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { criticAgent } from "@/mastra/agents";
+import { executeStructuredWithRoutingChain } from "@/mastra/models/runner";
 import type { NewsItemCheckSummary } from "@/lib/run-diagnostics";
 import type { Citation, ResearchReport } from "@/mastra/schemas/research";
 import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
@@ -58,15 +59,17 @@ export async function judgeReportGroundedness(
     }),
   ].join("\n\n");
 
-  const res = await criticAgent.generate(prompt, {
-    structuredOutput: { schema: groundednessJudgeSchema },
+  const exec = await executeStructuredWithRoutingChain({
+    role: "critic",
+    label: "LLM Judge (groundedness)",
+    enforceBudget: false,
+    execute: () =>
+      criticAgent.generate(prompt, {
+        structuredOutput: { schema: groundednessJudgeSchema },
+      }),
   });
 
-  if (!res.object) {
-    throw new Error("LLM Judge failed to return structured groundedness output.");
-  }
-
-  return { mode: "llm", ...res.object };
+  return { mode: "llm", ...exec.value.object };
 }
 
 /** A brief is a Top 5; the margin covers an extra "tin đáng chú ý" or two. */
@@ -157,9 +160,18 @@ function itemPrompt(item: string, sources: Citation[]): string {
   ].join("\n");
 }
 
-const criticItemJudge: NewsItemJudge = async (prompt) =>
-  (await criticAgent.generate(prompt, { structuredOutput: { schema: newsItemJudgeSchema } }))
-    .object;
+const criticItemJudge: NewsItemJudge = async (prompt) => {
+  const exec = await executeStructuredWithRoutingChain({
+    role: "critic",
+    label: "LLM Judge (news item)",
+    enforceBudget: false,
+    execute: () =>
+      criticAgent.generate(prompt, {
+        structuredOutput: { schema: newsItemJudgeSchema },
+      }),
+  });
+  return exec.value.object;
+};
 
 /**
  * Per-item fabrication check for the news brief: each item is judged only

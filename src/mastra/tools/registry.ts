@@ -1,9 +1,56 @@
+import type { ToolsInput } from "@mastra/core/agent";
 import { z } from "zod";
 import type { AgentProfileRecord } from "@/db/platform-repository";
-import { computeEffectiveMcpAccess } from "@/mastra/auth/effective-mcp";
+import type { ActorContext } from "@/mastra/auth/actor";
+import {
+  computeEffectiveMcpAccess,
+  resolveRunMcpScope,
+} from "@/mastra/auth/effective-mcp";
 import { getRolePolicy, type AgentRole } from "@/mastra/auth/scopes";
 import { listMcpServerSummaries } from "@/mastra/mcp/registry";
 import { webScrapeTool, webSearchTool } from "@/mastra/tools/web-search";
+
+export interface RuntimeToolSelection {
+  /** Built-in read-only tools exposed to every enabled runtime agent. */
+  builtinTools: ToolsInput;
+  /** Intersected MCP server IDs (`undefined` = all allowed for admin, `[]` = none). */
+  allowedMcpServers: string[] | undefined;
+  /** Effective registered MCP server IDs matching both actor role and agent profile. */
+  effectiveMcpServerIds: string[];
+  /** Servers denied by RBAC intersection or missing/disabled in the registry. */
+  blockedMcpServerIds: string[];
+}
+
+/**
+ * Shared tool & MCP scope resolver used by both `/connections` inspection and
+ * `UnifiedAgentRuntime` so UI and execution always apply the exact same
+ * `actor.role ∩ agent.allowedMcpServers` least-privilege intersection.
+ */
+export function resolveRuntimeToolSelection(
+  actor: Pick<ActorContext, "role">,
+  profile: Pick<AgentProfileRecord, "allowedMcpServers">,
+): RuntimeToolSelection {
+  const registeredServers = listMcpServerSummaries().servers;
+  const allowedMcpServers = resolveRunMcpScope(
+    actor.role,
+    profile.allowedMcpServers,
+  );
+  const effective = computeEffectiveMcpAccess({
+    requestedServers: profile.allowedMcpServers,
+    registeredServers,
+    role: actor.role,
+  });
+
+  return {
+    builtinTools: {
+      webSearchTool,
+      webScrapeTool,
+    },
+    allowedMcpServers,
+    effectiveMcpServerIds: effective.effectiveServerIds,
+    blockedMcpServerIds: effective.blocked.map((b) => b.id),
+  };
+}
 
 export interface UnifiedToolEntry {
   id: string;

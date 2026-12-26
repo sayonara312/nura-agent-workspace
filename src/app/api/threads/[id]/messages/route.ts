@@ -7,14 +7,25 @@ import {
   getThreadWithMessages,
   listSkills,
 } from "@/db/platform-repository";
+import {
+  ActorForbiddenError,
+  canWriteThread,
+  resolveActorFromHeaders,
+} from "@/mastra/auth/actor";
+import { CapabilityDeniedError } from "@/mastra/auth/capabilities";
+import { authorizeAgentExecution } from "@/mastra/auth/choke-point";
 import { resolveRunMcpScope } from "@/mastra/auth/effective-mcp";
-import { resolveRoleFromHeaders } from "@/mastra/auth/scopes";
 import {
   buildCleanResearchQuery,
   formatClarifyingMessage,
   routeChatIntent,
 } from "@/mastra/chat/intent-router";
+import { BudgetExceededError } from "@/mastra/governance/budget";
 import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
+import {
+  executeUnifiedAgent,
+  RuntimeTimeoutError,
+} from "@/mastra/runtime/unified-runtime";
 import {
   SAFE_PROMPT_LEAK_FALLBACK,
   isPromptExtractionAttempt,
@@ -42,9 +53,41 @@ export async function POST(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id: threadId } = await context.params;
-  const existing = await getThreadWithMessages(threadId);
+  const actor = resolveActorFromHeaders(request.headers);
+  let existing: Awaited<ReturnType<typeof getThreadWithMessages>>;
+  try {
+    existing = await getThreadWithMessages(threadId, actor);
+  } catch (err) {
+    if (err instanceof ActorForbiddenError) {
+      await appendAuditLog({
+        actorRole: actor.role,
+        action: "thread.message_denied",
+        targetType: "thread",
+        targetId: threadId,
+        detail: { reason: "ownership_mismatch", actorUserId: actor.userId },
+      });
+      return NextResponse.json(
+        { error: "Forbidden: you do not have permission to post to this thread." },
+        { status: 403 },
+      );
+    }
+    throw err;
+  }
   if (!existing) {
     return NextResponse.json({ error: "Thread not found" }, { status: 404 });
+  }
+  if (!canWriteThread(actor, existing.thread)) {
+    await appendAuditLog({
+      actorRole: actor.role,
+      action: "thread.message_denied",
+      targetType: "thread",
+      targetId: threadId,
+      detail: { reason: "write_forbidden", actorUserId: actor.userId },
+    });
+    return NextResponse.json(
+      { error: "Forbidden: you do not have permission to post to this thread." },
+      { status: 403 },
+    );
   }
 
   let body: unknown;
@@ -80,7 +123,35 @@ export async function POST(
     );
   }
 
-  const role = resolveRoleFromHeaders(request.headers);
+  const role = actor.role;
+
+  // Unified choke-point check: (web, actor) ∩ channel_grant ∩ role policy ∩ agent policy
+  const capabilities = await authorizeAgentExecution({
+    actor: { role, userId: actor.userId, teamId: existing.thread.teamId ?? actor.teamIds[0] },
+    channel: { platform: "web" },
+    agent: {
+      id: agentProfile.id,
+      enabled: agentProfile.enabled,
+      requestedMcpServers: agentProfile.allowedMcpServers,
+      requestedTools: agentProfile.allowedTools,
+      requestedSkills: agentProfile.skillIds,
+      allowDynamicSubAgents: agentProfile.allowDynamicSubAgents,
+      maxSubAgents: agentProfile.maxSubAgents,
+    },
+    maxSubAgents: parsed.data.maxSubAgents,
+    deniedAuditAction: "thread.capability_denied",
+    throwOnDeny: false,
+  });
+  if (!capabilities.allowed) {
+    return NextResponse.json(
+      {
+        error: "Forbidden: you do not have permission to invoke this agent.",
+        code: "AGENT_ACCESS_DENIED",
+        deniedReasons: capabilities.deniedReasons,
+      },
+      { status: 403 },
+    );
+  }
 
   if (isPromptExtractionAttempt(parsed.data.content)) {
     await appendAuditLog({
@@ -188,16 +259,130 @@ export async function POST(
     );
   }
 
+  if (decision.intent === "tool_agent") {
+    const userMessage = await addThreadMessage({
+      threadId,
+      sender: "user",
+      content: parsed.data.content,
+    });
+
+    try {
+      const result = await executeUnifiedAgent({
+        agentId: agentProfile.id,
+        mode: "tool_agent",
+        message: parsed.data.content,
+        threadId,
+        actor,
+        capabilities,
+        history: recentHistory.map((m) => ({
+          sender: m.sender,
+          content: m.content,
+        })),
+        contextMeta: {
+          platform: "web",
+          channelId: threadId,
+          teamId: existing.thread.teamId ?? undefined,
+          visibility: existing.thread.visibility,
+        },
+      });
+
+      const assistantMessage = await addThreadMessage({
+        threadId,
+        sender: "assistant",
+        content: result.reply,
+        meta: {
+          intent: "tool_agent",
+          reason: decision.reason,
+          agentId: result.agentId,
+          agentName: result.agentName,
+          promptVersion: agentProfile.promptVersion,
+          modelUsed: result.modelUsed,
+          skillsLoaded: [],
+          role,
+          allowedMcpServers: result.allowedMcpServers ?? ["*"],
+          toolCalls: result.toolCalls,
+          pendingApprovals: result.pendingApprovals,
+          activity: result.activity,
+        },
+      });
+
+      await appendAuditLog({
+        actorRole: role,
+        action: "thread.message_tool_agent_replied",
+        targetType: "thread",
+        targetId: threadId,
+        detail: {
+          intent: "tool_agent",
+          reason: decision.reason,
+          agentId: result.agentId,
+          runId: result.runId,
+          modelUsed: result.modelUsed,
+          toolCallCount: result.toolCalls.length,
+          pendingApprovalCount: result.pendingApprovals.length,
+        },
+      });
+
+      return NextResponse.json(
+        {
+          threadId,
+          intent: "tool_agent",
+          runId: null,
+          userMessage,
+          assistantMessage,
+          skillsLoaded: [],
+          role,
+          allowedMcpServers: result.allowedMcpServers ?? ["*"],
+          pendingApprovals: result.pendingApprovals,
+        },
+        { status: 200 },
+      );
+    } catch (err) {
+      if (err instanceof CapabilityDeniedError) {
+        return NextResponse.json(
+          {
+            error: err.message,
+            code: "CAPABILITY_DENIED",
+            deniedReasons: err.decision.deniedReasons,
+          },
+          { status: 403 },
+        );
+      }
+      if (err instanceof BudgetExceededError) {
+        return NextResponse.json(
+          {
+            error: err.message,
+            code: "BUDGET_EXCEEDED",
+            approvalRequestId: err.approvalRequestId,
+          },
+          { status: 402 },
+        );
+      }
+      if (err instanceof RuntimeTimeoutError) {
+        return NextResponse.json(
+          {
+            error: err.message,
+            code: "RUNTIME_TIMEOUT",
+          },
+          { status: 504 },
+        );
+      }
+      throw err;
+    }
+  }
+
   const allSkills = await listSkills();
 
   const skillMatch = selectSkillsForQuery(
     parsed.data.content,
     allSkills,
-    agentProfile.skillIds,
+    capabilities.allowedSkills,
   );
 
-  // Zero privilege escalation: agent servers ∩ caller RBAC role
-  const allowedMcpServers = resolveRunMcpScope(role, agentProfile.allowedMcpServers);
+  // Zero privilege escalation: channel/user ∩ agent servers ∩ caller RBAC role
+  const allowedMcpServers = resolveRunMcpScope(
+    capabilities.effectiveRole,
+    capabilities.allowedMcpServers,
+  );
 
   const userMessage = await addThreadMessage({
     threadId,
@@ -219,12 +404,20 @@ export async function POST(
   const { runId } = await submitResearchRun({
     // The run keeps what the user typed; the job gets the composed context.
     runQuery: parsed.data.content,
+    ownerUserId: existing.thread.ownerUserId ?? actor.userId,
+    visibility: existing.thread.visibility,
+    capabilities,
     job: {
       query: composedQuery,
-      maxSubAgents: parsed.data.maxSubAgents,
+      maxSubAgents: Math.min(parsed.data.maxSubAgents, capabilities.maxSubAgents),
       mode,
-      role,
+      role: capabilities.effectiveRole,
+      agentId: agentProfile.id,
+      platform: "web",
       allowedMcpServers,
+      allowedTools: capabilities.allowedTools,
+      allowedSkills: capabilities.allowedSkills,
+      allowDynamicSubAgents: capabilities.allowDynamicSubAgents,
       rolePrompt: agentProfile.rolePrompt,
       modelRole: agentProfile.modelRole,
       tokenBudget: agentProfile.tokenBudget,

@@ -1,4 +1,5 @@
-import { Agent } from "@mastra/core/agent";
+import { Agent, type ToolsInput } from "@mastra/core/agent";
+import type { AgentProfileRecord } from "@/db/platform-repository";
 import {
   getAgentModel,
   resolveExecutionChain,
@@ -13,6 +14,27 @@ import { webScrapeTool, webSearchTool } from "../tools/web-search";
  */
 export function getAgentExecutionPlan(role: AgentRoleKey, startTier?: ModelTier) {
   return resolveExecutionChain(role, undefined, { startTier, escalate: true });
+}
+
+export interface CreateRuntimeAgentOptions {
+  profile: Pick<AgentProfileRecord, "id" | "name" | "modelRole">;
+  instructions: string;
+  tools?: ToolsInput;
+  modelTier?: ModelTier;
+}
+
+/**
+ * Shared factory for `UnifiedAgentRuntime` so Web and external channels construct
+ * bounded tool-calling agents through one dynamic model-routing path.
+ */
+export function createRuntimeAgent(options: CreateRuntimeAgentOptions): Agent {
+  return new Agent({
+    id: `runtime-${options.profile.id}`,
+    name: options.profile.name,
+    instructions: options.instructions,
+    model: () => getAgentModel(options.profile.modelRole, options.modelTier),
+    ...(options.tools ? { tools: options.tools } : {}),
+  });
 }
 
 /**
@@ -34,10 +56,7 @@ Rules:
   model: () => getAgentModel("orchestrator"),
 });
 
-export const researcherAgent = new Agent({
-  id: "sub-researcher",
-  name: "Isolated Sub-Researcher",
-  instructions: `
+const RESEARCHER_INSTRUCTIONS = `
 You are an isolated research worker. You operate in your own clean context window.
 Use webSearchTool (and webScrapeTool only when snippets are insufficient) to gather primary evidence for ONE assigned sub-question.
 Rules:
@@ -45,10 +64,32 @@ Rules:
 - Assign short citation IDs (e.g. C1, C2...) and only cite URLs returned by tools in this session.
 - Mark confidence honestly ("high", "medium", "low") based on source quality and corroboration.
 - Stop once you have solid coverage (budget: max 3 search queries).
-`,
+`;
+
+export const researcherAgent = new Agent({
+  id: "sub-researcher",
+  name: "Isolated Sub-Researcher",
+  instructions: RESEARCHER_INSTRUCTIONS,
   model: () => getAgentModel("researcher"),
   tools: { webSearchTool, webScrapeTool },
 });
+
+/**
+ * Constructs a sub-researcher instance whose tool map is physically bounded
+ * to the attenuated capability set (`sub ⊆ main ∩ user/team ∩ channel ∩ role`).
+ */
+export function createScopedResearcherAgent(
+  scopedTools: ToolsInput,
+  subAgentId?: string,
+): Agent {
+  return new Agent({
+    id: subAgentId ? `sub-researcher-${subAgentId}` : "sub-researcher",
+    name: "Isolated Sub-Researcher",
+    instructions: RESEARCHER_INSTRUCTIONS,
+    model: () => getAgentModel("researcher"),
+    tools: scopedTools,
+  });
+}
 
 export const criticAgent = new Agent({
   id: "research-critic",

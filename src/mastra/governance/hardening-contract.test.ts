@@ -34,12 +34,14 @@ const API_GET_POLICY_MATRIX: Record<string, "public_read" | "redacted_governance
   "/api/agents": "public_read",
   "/api/approvals": "redacted_governance_read",
   "/api/audit": "redacted_governance_read",
+  "/api/channel-grants": "public_read",
+  "/api/channel-grants/[id]": "public_read",
   "/api/database": "secret_stripped_read",
   "/api/database/export": "secret_stripped_read",
   "/api/database/tables/[table]": "secret_stripped_read",
   "/api/health": "public_read",
   "/api/i18n": "public_read",
-  "/api/layout": "public_read",
+  "/api/integrations/channels": "secret_stripped_read",
   "/api/lessons": "public_read",
   "/api/mcp/servers": "secret_stripped_read",
   "/api/models": "secret_stripped_read",
@@ -48,6 +50,7 @@ const API_GET_POLICY_MATRIX: Record<string, "public_read" | "redacted_governance
   "/api/readiness": "secret_stripped_read",
   "/api/runs": "public_read",
   "/api/runs/[id]": "public_read",
+  "/api/runs/[id]/export": "public_read",
   "/api/schedules": "public_read",
   "/api/skills": "public_read",
   "/api/threads": "public_read",
@@ -205,7 +208,7 @@ async function main() {
     assert.equal(Number(citCount.rows[0]?.cnt ?? 0), 1, "Duplicate research_citations row detected on retry");
   });
 
-  await check("zero-secret sweep across all 17 SQLite tables finds 0 leaked sentinels", async () => {
+  await check("zero-secret sweep across all 18 SQLite tables finds 0 leaked sentinels", async () => {
     await appendAuditLog({
       actorRole: "infra",
       action: "hardening.secret_sweep",
@@ -231,12 +234,139 @@ async function main() {
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;`,
     );
     const tableNames = tablesRes.rows.map((r) => String(r.name));
-    assert.equal(tableNames.length, 17, `Expected 17 SQLite tables, got ${tableNames.length}`);
+    assert.equal(tableNames.length, 18, `Expected 18 SQLite tables, got ${tableNames.length}`);
 
     for (const table of tableNames) {
       const rows = await client.execute(`SELECT * FROM "${table}";`);
       assertNoSentinels(JSON.stringify(rows.rows), `SQLite table "${table}"`);
     }
+  });
+
+  await check("buildRunTracePayload(), GET /api/threads/[id], and buildReadinessPayload() redact secrets from steps, messages, and errors", async () => {
+    const { updateRunCheckpoint } = await import("@/db/repository");
+    const { addThreadMessage, createThread } = await import("@/db/platform-repository");
+    const { buildRunTracePayload } = await import("@/lib/run-trace");
+    const { buildReadinessPayload } = await import("@/mastra/governance/readiness");
+    const { GET: getThread } = await import("@/app/api/threads/[id]/route");
+
+    const runId = await createResearchRun({
+      query: `Debug query ${SENTINEL_SECRETS[0]}`,
+      mode: "live",
+      maxSubAgents: 2,
+    });
+    await updateRunCheckpoint(runId, {
+      status: "failed",
+      errorMessage: `Provider failure ${SENTINEL_BLOB}`,
+    });
+    await logResearchStep({
+      runId,
+      stepName: "plan",
+      status: "failed",
+      payload: { leaked: SENTINEL_BLOB, nested: { token: SENTINEL_SECRETS[1] } },
+    });
+
+    const thread = await createThread({
+      title: `Leak thread ${SENTINEL_SECRETS[2]}`,
+      role: "infra",
+    });
+    await addThreadMessage({
+      threadId: thread.id,
+      sender: "assistant",
+      content: `Reply with ${SENTINEL_BLOB}`,
+      runId,
+      meta: { note: SENTINEL_SECRETS[3] },
+    });
+
+    const [runPayload, threadRes, readiness] = await Promise.all([
+      buildRunTracePayload(runId),
+      getThread(
+        new Request(`http://localhost/api/threads/${thread.id}`, {
+          headers: { "x-nura-role": "admin" },
+        }),
+        { params: Promise.resolve({ id: thread.id }) },
+      ),
+      buildReadinessPayload(),
+    ]);
+
+    assert.ok(runPayload, "Expected run trace payload");
+    assert.equal(threadRes.status, 200);
+
+    assertNoSentinels(JSON.stringify(runPayload), "buildRunTracePayload()");
+    assertNoSentinels(JSON.stringify(await threadRes.json()), "GET /api/threads/[id]");
+    assertNoSentinels(JSON.stringify(readiness), "buildReadinessPayload()");
+  });
+
+  await check("redactUnknown handles cycles, max depth, primitives, and all sentinel patterns", async () => {
+    const { redactUnknown } = await import("@/lib/redact-payload");
+
+    const circular: Record<string, unknown> = { secret: SENTINEL_BLOB };
+    circular.self = circular;
+    const redactedCircular = redactUnknown(circular);
+    assertNoSentinels(String(redactedCircular.secret), "redactUnknown circular");
+    assert.equal(redactedCircular.self, circular, "Circular ref should stop cleanly without throwing");
+
+    let deep: Record<string, unknown> = { leaf: SENTINEL_SECRETS[0] };
+    for (let i = 0; i < 16; i += 1) {
+      deep = { child: deep };
+    }
+    const redactedDeep = redactUnknown(deep);
+    assert.ok(redactedDeep && typeof redactedDeep === "object");
+
+    assert.equal(redactUnknown(null), null);
+    assert.equal(redactUnknown(42), 42);
+    assert.equal(redactUnknown(true), true);
+    const dateVal = new Date("2026-12-25T00:00:00.000Z");
+    assert.equal(redactUnknown(dateVal), dateVal);
+
+    const arr = redactUnknown([SENTINEL_SECRETS[0], SENTINEL_SECRETS[1], SENTINEL_BEARER]);
+    assertNoSentinels(JSON.stringify(arr), "redactUnknown array");
+  });
+
+  await check("buildReadinessPayload classifies chat/schedule/api sources and computes runP95DurationMs", async () => {
+    const { updateRunCheckpoint } = await import("@/db/repository");
+    const { addThreadMessage, createThread } = await import("@/db/platform-repository");
+    const { buildReadinessPayload } = await import("@/mastra/governance/readiness");
+
+    const chatRunId = await createResearchRun({
+      query: "Chat sourced run",
+      mode: "live",
+      maxSubAgents: 1,
+    });
+    const chatThread = await createThread({ title: "Source check thread", role: "infra" });
+    await addThreadMessage({
+      threadId: chatThread.id,
+      sender: "assistant",
+      content: "done",
+      runId: chatRunId,
+    });
+
+    const schedRunId = await createResearchRun({
+      query: "[Schedule:Morning Brief] daily digest",
+      mode: "live",
+      maxSubAgents: 1,
+    });
+    const apiRunId = await createResearchRun({
+      query: "Direct API run",
+      mode: "live",
+      maxSubAgents: 1,
+    });
+    await updateRunCheckpoint(apiRunId, { status: "completed" });
+
+    const payload = await buildReadinessPayload();
+    const byId = new Map(payload.recentRuns.map((r) => [r.id, r]));
+
+    assert.equal(byId.get(chatRunId)?.source, "chat");
+    assert.equal(byId.get(chatRunId)?.threadId, chatThread.id);
+    assert.equal(byId.get(schedRunId)?.source, "schedule");
+    assert.equal(byId.get(apiRunId)?.source, "api");
+    assert.equal(typeof payload.runP95DurationMs, "number");
+    assert.ok(payload.runP95DurationMs >= 0);
+
+    const threadSummary = payload.recentThreads.find((t) => t.id === chatThread.id);
+    assert.ok(threadSummary, "Expected chatThread in recentThreads");
+    assert.equal(threadSummary.messageCount, 1);
+    assert.equal(threadSummary.runCount, 1);
+    assert.equal(threadSummary.latestRunId, chatRunId);
   });
 
   client.close();

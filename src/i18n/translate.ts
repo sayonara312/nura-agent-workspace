@@ -1,7 +1,10 @@
 import { Agent } from "@mastra/core/agent";
 import { z } from "zod";
 import { getAgentModel } from "@/mastra/models/config";
-import { executeWithRoutingChain } from "@/mastra/models/runner";
+import {
+  InvalidStructuredOutputError,
+  executeStructuredWithRoutingChain,
+} from "@/mastra/models/runner";
 import {
   buildMessageCatalog,
   getMissingPlaceholders,
@@ -199,11 +202,20 @@ export async function executeTranslationBatchWithRouting(
 }> {
   const prompt = buildTranslationPrompt(input);
 
-  const exec = await executeWithRoutingChain({
+  const exec = await executeStructuredWithRoutingChain({
     role: "synthesizer",
+    label: "Translation model",
     startTier: "fast",
     escalate: true,
     enforceBudget: false,
+    validate: (obj) => {
+      if (!Array.isArray(obj.translations)) {
+        throw new InvalidStructuredOutputError(
+          "Translation model returned empty structured output.",
+        );
+      }
+      return obj;
+    },
     execute: () =>
       translatorAgent.generate(prompt, {
         maxSteps: 1,
@@ -214,9 +226,6 @@ export async function executeTranslationBatchWithRouting(
   });
 
   const object = exec.value.object;
-  if (!object || !Array.isArray(object.translations)) {
-    throw new Error("Translation model returned empty structured output.");
-  }
 
   const allowedKeys = new Set(input.entries.map((entry) => entry.key));
   const translations: Record<string, string | string[]> = {};

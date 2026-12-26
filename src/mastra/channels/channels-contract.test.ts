@@ -28,7 +28,7 @@ import {
   type ChannelReplyTarget,
   type NormalizedInboundEvent,
 } from "@/mastra/channels/types";
-import { MattermostRateLimiter } from "@/mastra/integrations/mattermost-shared";
+import { MattermostRateLimiter } from "@/mastra/channels/adapters/mattermost-shared";
 import type { WebSocketLike } from "@/worker/mattermost-ws-worker";
 import type { ResearchJobPayload } from "@/worker/research-worker";
 
@@ -1121,6 +1121,293 @@ async function main() {
     assert.equal(r4.status, "accepted");
     assert.equal(createdRuns, 1);
     assert.equal(enqueuedJobs, 1);
+  });
+
+  await check("direct_agent replyMode calls bound agentId and replies in root_id without queueing Deep Research", async () => {
+    const calls: Array<{ agentId: string; message: string; role: string }> = [];
+    const audits: string[] = [];
+    let enqueuedJobs = 0;
+
+    const adapter = new MockSlackAdapter(
+      "mm_direct",
+      connection("mm_direct", {
+        platform: "mattermost",
+        agentId: "mattermost-assistant",
+        replyMode: "direct_agent",
+        defaultRole: "viewer",
+      }),
+    );
+
+    const dispatcher = new ChannelDispatcher({
+      createRun: async () => {
+        enqueuedJobs += 1;
+        return "should-not-happen";
+      },
+      enqueueJob: async () => {
+        enqueuedJobs += 1;
+        return okEnqueue();
+      },
+      auditLog: async (entry) => {
+        audits.push(entry.action);
+      },
+      executeUnified: async (input) => {
+        calls.push({
+          agentId: input.agentId,
+          message: input.message,
+          role: input.actor.role,
+        });
+        return {
+          mode: "tool_agent",
+          agentId: input.agentId,
+          agentName: "Mattermost Assistant",
+          runId: "rt-mock-1",
+          reply: "Chào bạn, tôi đã nhận câu hỏi từ thread này.",
+          modelUsed: "mock-fast",
+          providerId: "mock",
+          latencyMs: 12,
+          attempts: 1,
+          fallbacksUsed: 0,
+          estimatedInputTokens: 20,
+          estimatedOutputTokens: 12,
+          estimatedCostUsd: 0,
+          allowedMcpServers: [],
+          toolCalls: [],
+          pendingApprovals: [],
+          activity: {
+            kind: "tool_agent",
+            status: "completed",
+            summaryLine: "Đã trả lời qua Mattermost Assistant",
+            durationMs: 12,
+            costUsd: 0,
+            fallbacksUsed: 0,
+            modelUsed: "mock-fast",
+            providerId: "mock",
+            steps: [{ label: "Mock step", status: "done" }],
+          },
+        };
+      },
+    });
+
+    const outcome = await dispatcher.dispatch(
+      inbound("mm_direct", "post-99", {
+        channelId: "chan-1",
+        threadId: "root-42",
+        text: "@nurabot tóm tắt nhanh trạng thái hôm nay",
+        botUsername: "nurabot",
+        isDirectMessage: false,
+        isMention: true,
+      }),
+      adapter,
+    );
+
+    assert.equal(outcome.status, "agent_replied");
+    assert.equal(outcome.agentId, "mattermost-assistant");
+    assert.equal(enqueuedJobs, 0, "must bypass Deep Research queue");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].agentId, "mattermost-assistant");
+    assert.equal(calls[0].message, "tóm tắt nhanh trạng thái hôm nay");
+    assert.equal(calls[0].role, "viewer");
+    assert.equal(adapter.replies.length, 1);
+    assert.equal(adapter.replies[0].channelId, "chan-1");
+    assert.equal(adapter.replies[0].threadId, "root-42");
+    assert.ok(audits.includes("channel.inbound_agent_replied"));
+
+    // Duplicate event ID is still suppressed
+    const dup = await dispatcher.dispatch(
+      inbound("mm_direct", "post-99", { threadId: "root-42" }),
+      adapter,
+    );
+    assert.equal(dup.status, "duplicate");
+    assert.equal(calls.length, 1);
+  });
+
+  await check("unified threads store persists multi-turn history per root_id and feeds turn 1 into turn 2", async () => {
+    const {
+      addThreadMessage,
+      findOrCreateExternalThread,
+      getThreadWithMessages,
+      listThreads,
+      deleteThread,
+    } = await import("@/db/platform-repository");
+
+    const seenHistories: Array<Array<{ sender: string; content: string }>> = [];
+    const extRoot = `test-root-${Date.now()}`;
+    const connId = "mm_history_test";
+    const uniqueKeyword = `uniqtoken${Date.now()}`;
+    let createdThreadId = "";
+
+    const adapter = new MockSlackAdapter(
+      connId,
+      connection(connId, {
+        platform: "mattermost",
+        agentId: "mattermost-assistant",
+        replyMode: "direct_agent",
+        defaultRole: "viewer",
+      }),
+    );
+
+    const dispatcher = new ChannelDispatcher({
+      auditLog: async () => {},
+      threadStore: {
+        upsertThread: async (input) => {
+          const row = await findOrCreateExternalThread(input);
+          createdThreadId = row.id;
+          return { id: row.id };
+        },
+        getHistory: async (threadId, limit) => {
+          const data = await getThreadWithMessages(threadId);
+          return (data?.messages ?? []).slice(-limit).map((m) => ({
+            sender: m.sender,
+            content: m.content,
+          }));
+        },
+        appendMessage: async (input) => {
+          await addThreadMessage(input);
+        },
+      },
+      executeUnified: async (input) => {
+        seenHistories.push(input.history ?? []);
+        return {
+          mode: "tool_agent",
+          agentId: input.agentId,
+          agentName: "Mattermost Assistant",
+          runId: "rt-hist-1",
+          reply: `Đã ghi nhận: ${input.message}`,
+          modelUsed: "mock-fast",
+          providerId: "mock",
+          latencyMs: 10,
+          attempts: 1,
+          fallbacksUsed: 0,
+          estimatedInputTokens: 20,
+          estimatedOutputTokens: 10,
+          estimatedCostUsd: 0,
+          allowedMcpServers: [],
+          toolCalls: [],
+          pendingApprovals: [],
+          activity: {
+            kind: "tool_agent",
+            status: "completed",
+            summaryLine: "Đã trả lời qua Mattermost Assistant",
+            durationMs: 10,
+            costUsd: 0,
+            fallbacksUsed: 0,
+            modelUsed: "mock-fast",
+            providerId: "mock",
+            steps: [{ label: "History turn", status: "done" }],
+          },
+        };
+      },
+    });
+
+    try {
+      await dispatcher.dispatch(
+        inbound(connId, "msg-turn-1", {
+          channelId: "chan-hist",
+          threadId: extRoot,
+          text: `tôi đang kiểm tra dịch vụ ${uniqueKeyword}`,
+        }),
+        adapter,
+      );
+      await dispatcher.dispatch(
+        inbound(connId, "msg-turn-2", {
+          channelId: "chan-hist",
+          threadId: extRoot,
+          text: "tóm tắt lại giúp tôi",
+        }),
+        adapter,
+      );
+
+      assert.ok(createdThreadId, "external thread must be created");
+      assert.equal(seenHistories.length, 2);
+      assert.equal(seenHistories[0].length, 0, "turn 1 starts empty");
+      assert.equal(seenHistories[1].length, 2, "turn 2 must see turn 1 user+assistant");
+      assert.ok(seenHistories[1][0].content.includes(uniqueKeyword));
+
+      const data = await getThreadWithMessages(createdThreadId);
+      assert.equal(data?.thread.platform, "mattermost");
+      assert.equal(data?.thread.connectionId, connId);
+      assert.equal(data?.thread.externalThreadId, extRoot);
+      assert.equal(data?.messages.length, 4);
+
+      const found = await listThreads({ platform: "mattermost", q: uniqueKeyword });
+      assert.ok(
+        found.some((t) => t.id === createdThreadId),
+        "full-text message search must find the thread",
+      );
+      const lastAssistant = data?.messages.findLast((m) => m.sender === "assistant");
+      const metaActivity = (lastAssistant?.meta as { activity?: { kind?: string } } | null)?.activity;
+      assert.equal(metaActivity?.kind, "tool_agent", "must persist unified result.activity");
+    } finally {
+      if (createdThreadId) await deleteThread(createdThreadId);
+    }
+  });
+
+  await check("intent === tool_agent routes through UnifiedAgentRuntime without queueing Deep Research", async () => {
+    let enqueuedJobs = 0;
+    let unifiedCalls = 0;
+    const adapter = new MockSlackAdapter("slack_tool_agent");
+    const dispatcher = new ChannelDispatcher({
+      auditLog: async () => {},
+      createRun: async () => {
+        enqueuedJobs += 1;
+        return "unexpected";
+      },
+      enqueueJob: async () => {
+        enqueuedJobs += 1;
+        return okEnqueue();
+      },
+      routeIntent: async () => ({
+        intent: "tool_agent",
+        reason: "quick_lookup",
+        clarifyingQuestions: [],
+      }),
+      executeUnified: async (input) => {
+        unifiedCalls += 1;
+        assert.equal(input.mode, "tool_agent");
+        assert.equal(input.actor.role, "viewer");
+        return {
+          mode: "tool_agent",
+          agentId: input.agentId,
+          agentName: "Deep Researcher",
+          runId: "rt-intent-tool-1",
+          reply: "Kết quả tra cứu nhanh qua tool_agent.",
+          modelUsed: "mock-fast",
+          providerId: "mock",
+          latencyMs: 15,
+          attempts: 1,
+          fallbacksUsed: 0,
+          estimatedInputTokens: 30,
+          estimatedOutputTokens: 15,
+          estimatedCostUsd: 0,
+          allowedMcpServers: [],
+          toolCalls: [],
+          pendingApprovals: [],
+          activity: {
+            kind: "tool_agent",
+            status: "completed",
+            summaryLine: "Đã trả lời qua Deep Researcher",
+            durationMs: 15,
+            costUsd: 0,
+            fallbacksUsed: 0,
+            modelUsed: "mock-fast",
+            providerId: "mock",
+            steps: [{ label: "Tool agent run", status: "done" }],
+          },
+        };
+      },
+    });
+
+    const outcome = await dispatcher.dispatch(
+      inbound("slack_tool_agent", "ev-tool-1", {
+        text: "kiểm tra nhanh trạng thái server",
+      }),
+      adapter,
+    );
+    assert.equal(outcome.status, "agent_replied");
+    assert.equal(unifiedCalls, 1);
+    assert.equal(enqueuedJobs, 0);
+    assert.equal(adapter.replies.length, 1);
+    assert.ok(adapter.replies[0].message.includes("tool_agent"));
   });
 
   process.stdout.write(`\nSummary: ${passed} passed, ${failed} failed\n`);

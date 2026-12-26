@@ -9,7 +9,10 @@
 import { Agent } from "@mastra/core/agent";
 import { z } from "zod";
 import { getAgentModel } from "@/mastra/models/config";
-import { executeWithRoutingChain } from "@/mastra/models/runner";
+import {
+  InvalidStructuredOutputError,
+  executeStructuredWithRoutingChain,
+} from "@/mastra/models/runner";
 import {
   isPromptExtractionAttempt,
   sanitizeUntrustedContent,
@@ -19,6 +22,7 @@ import {
 export const CHAT_INTENTS = [
   "direct_reply",
   "clarify",
+  "tool_agent",
   "deep_research",
 ] as const;
 export type ChatIntent = (typeof CHAT_INTENTS)[number];
@@ -195,11 +199,12 @@ export const chatRouterAgent = new Agent({
   id: "chat-intent-router",
   name: "Chat Intent Router",
   instructions: `
-You are a fast 3-tier intent router sitting in front of a Deep Research pipeline.
+You are a fast 4-tier intent router sitting in front of a Unified Agent Runtime and Deep Research pipeline.
 Classify the user's latest message into exactly one intent:
 - "direct_reply": greetings, thanks, chitchat, simple capability questions, or short replies that need NO web search or research report. Provide a concise "directReply" in the user's language.
 - "clarify": the user wants help/research/analysis but the topic, target, or scope is too vague or missing. Provide 1 to 3 short "clarifyingQuestions" in the user's language.
-- "deep_research": the user asks a concrete question, audit, comparison, summary, or investigation with a clear target. Provide a clean "researchBrief" capturing ONLY the user's real topic (never invent topics from agent names).
+- "tool_agent": concrete quick lookups, operational/MCP tool queries, or focused single-turn Q&A that can be answered by the Unified Agent Runtime (with tools and HITL approval gates) without launching a heavy 4-stage Deep Research report. Provide an optional concise "researchBrief" summarizing the request.
+- "deep_research": the user asks for an in-depth investigation, comprehensive comparison, audit, or cited multi-source report. Provide a clean "researchBrief" capturing ONLY the user's real topic (never invent topics from agent names).
 
 Rules:
 - Respond ONLY with valid JSON matching the schema.
@@ -230,25 +235,31 @@ async function defaultClassifyWithLlm(
     .filter(Boolean)
     .join("\n\n");
 
-  const exec = await executeWithRoutingChain({
+  const exec = await executeStructuredWithRoutingChain({
     role: "orchestrator",
+    label: "Chat intent router",
     startTier: "fast",
     escalate: false,
+    validate: (obj) => {
+      const parsed = ChatIntentDecisionSchema.safeParse(obj);
+      if (!parsed.success) {
+        throw new InvalidStructuredOutputError(
+          "Router returned invalid structured intent decision",
+        );
+      }
+      return parsed.data;
+    },
     execute: () =>
       chatRouterAgent.generate(prompt, {
         structuredOutput: { schema: ChatIntentDecisionSchema },
       }),
   });
 
-  const parsed = ChatIntentDecisionSchema.safeParse(exec.value.object);
-  if (!parsed.success) {
-    throw new Error("Router returned invalid structured intent decision");
-  }
-  return parsed.data;
+  return ChatIntentDecisionSchema.parse(exec.value.object);
 }
 
 /**
- * Routes a web chat message to `direct_reply`, `clarify`, or `deep_research`.
+ * Routes a web chat message to `direct_reply`, `clarify`, `tool_agent`, or `deep_research`.
  * Falls back cleanly to `deep_research` (with agent metadata stripped) if the
  * fast LLM router is unavailable, so existing offline tests and live research
  * requests are not dropped.
@@ -317,6 +328,18 @@ export async function routeChatIntent(
       return {
         ...decision,
         clarifyingQuestions: safeQuestions,
+      };
+    }
+
+    if (decision.intent === "tool_agent") {
+      const cleanBrief = sanitizeUserFacingOutput(
+        stripAgentMetadataPrefix(decision.researchBrief ?? cleanContent),
+        { fallback: cleanContent },
+      ).sanitized;
+      return {
+        ...decision,
+        researchBrief: cleanBrief || cleanContent,
+        clarifyingQuestions: [],
       };
     }
 

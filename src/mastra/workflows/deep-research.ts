@@ -2,12 +2,28 @@ import { createStep, createWorkflow } from "@mastra/core/workflows";
 import type { ToolsInput } from "@mastra/core/agent";
 import { z } from "zod";
 import {
+  createScopedResearcherAgent,
   criticAgent,
   orchestratorAgent,
   researcherAgent,
   synthesizerAgent,
 } from "../agents";
-import { executeWithRoutingChain } from "../models/runner";
+import {
+  BUILTIN_TOOL_IDS,
+  CapabilityDeniedError,
+  attenuateSubAgentCapabilities,
+  buildCapabilityAuditDetail,
+  buildSubAgentAuditDetail,
+  hasClampedCapabilities,
+  resolveEffectiveCapabilities,
+  type ChannelPlatform,
+  type EffectiveCapabilities,
+  type SubAgentCapabilitiesResult,
+} from "../auth/capabilities";
+import { appendAuditLog } from "@/db/governance-repository";
+import { webScrapeTool, webSearchTool } from "../tools/web-search";
+import { executeStructuredWithRoutingChain } from "../models/runner";
+import { BudgetExceededError } from "../governance/budget";
 import { AGENT_ROLES, type AgentRoleKey } from "../models/config";
 import {
   checkGoalDrift,
@@ -21,7 +37,7 @@ import {
   estimateTokens,
   type AgentRoleBudgetKey,
 } from "../context/assembler";
-import { discoverMcpTools } from "../mcp/registry";
+import { discoverMcpTools, type McpDiscoveredTool } from "../mcp/registry";
 import {
   citationSchema,
   critiqueResultSchema,
@@ -32,6 +48,7 @@ import {
   type Citation,
   type Finding,
   type ResearchReport,
+  type ResearcherOutput,
   type ResearchStreamEvent,
   type SubQuery,
 } from "../schemas/research";
@@ -47,6 +64,73 @@ const workflowInputSchema = z.object({
   maxSubAgents: z.number().int().min(1).max(5).default(3),
 });
 
+const failedBranchSchema = z.object({
+  subQueryId: z.string(),
+  question: z.string(),
+  error: z.string(),
+});
+
+export type FailedResearchBranch = z.infer<typeof failedBranchSchema>;
+
+function formatFailedBranchLimitation(branch: FailedResearchBranch): string {
+  const shortErr = branch.error.replace(/\s+/g, " ").trim().slice(0, 220);
+  return `Sub-query "${branch.subQueryId}" (${branch.question.slice(0, 120)}) failed and was excluded: ${shortErr}`;
+}
+
+export async function runResearchersFaultTolerant(
+  subQueries: SubQuery[],
+  runOne: (sq: SubQuery) => Promise<ResearcherOutput>,
+  options?: {
+    allowAllFailed?: boolean;
+    onFailure?: (sq: SubQuery, errorMessage: string) => void;
+  },
+): Promise<{ succeeded: ResearcherOutput[]; failed: FailedResearchBranch[] }> {
+  const settled = await Promise.allSettled(
+    subQueries.map((sq) => runOne(sq)),
+  );
+
+  const succeeded: ResearcherOutput[] = [];
+  const failed: FailedResearchBranch[] = [];
+
+  for (let i = 0; i < settled.length; i += 1) {
+    const result = settled[i];
+    const sq = subQueries[i];
+    if (result.status === "fulfilled") {
+      succeeded.push(result.value);
+      continue;
+    }
+
+    const reason = result.reason;
+    if (reason instanceof RunCancelledError || reason instanceof BudgetExceededError) {
+      throw reason;
+    }
+
+    const message =
+      reason instanceof Error ? reason.message : String(reason ?? "Unknown error");
+    failed.push({
+      subQueryId: sq.id,
+      question: sq.question,
+      error: message,
+    });
+    options?.onFailure?.(sq, message);
+  }
+
+  if (
+    succeeded.length === 0 &&
+    failed.length > 0 &&
+    !options?.allowAllFailed
+  ) {
+    const summary = failed
+      .map((f) => `${f.subQueryId}: ${f.error}`)
+      .join(" | ");
+    throw new Error(
+      `All ${failed.length} researcher branch(es) failed: ${summary}`,
+    );
+  }
+
+  return { succeeded, failed };
+}
+
 const researchStoreSchema = z.object({
   query: z.string(),
   plan: researchPlanSchema,
@@ -58,6 +142,7 @@ const researchStoreSchema = z.object({
       summary: z.string(),
     }),
   ),
+  failedBranches: z.array(failedBranchSchema).default([]),
 });
 
 function mergeCitations(
@@ -150,6 +235,117 @@ function extractUsageTokens(
   };
 }
 
+export interface ScopedSkillInput {
+  id: string;
+  name: string;
+  version: number;
+  instructions: string;
+}
+
+export interface SubAgentRuntimeBundle {
+  subCaps: SubAgentCapabilitiesResult;
+  scopedBuiltinTools: ToolsInput;
+  scopedMcpTools: ToolsInput;
+  scopedSkills: ScopedSkillInput[];
+  hasClamped: boolean;
+}
+
+function resolveMcpToolServerId(
+  namespacedName: string,
+  detailMap: Map<string, McpDiscoveredTool>,
+  activeIds: readonly string[],
+): string | null {
+  const detail = detailMap.get(namespacedName);
+  if (detail) return detail.serverId;
+  const sorted = [...activeIds].sort((a, b) => b.length - a.length);
+  for (const id of sorted) {
+    if (namespacedName.startsWith(`${id}_`)) return id;
+  }
+  return null;
+}
+
+/**
+ * Pure, testable runtime attenuation helper enforcing:
+ *   effective(subAgent) ⊆ effective(mainAgent) ∩ user/team ∩ channel ∩ role
+ *
+ * Physically strips disallowed built-in tools, MCP tools, and skills before
+ * they can ever reach a sub-researcher LLM context.
+ */
+export function resolveSubAgentRuntimeBundle(input: {
+  parentCapabilities: EffectiveCapabilities;
+  subAgentId: string;
+  requestedMcpServers?: string[];
+  requestedTools?: string[];
+  requestedSkills?: string[];
+  allBuiltinTools?: Record<string, { id?: string }>;
+  mcpTools?: Record<string, unknown>;
+  mcpToolDetails?: McpDiscoveredTool[];
+  mcpActiveIds?: string[];
+  loadedSkills?: ScopedSkillInput[];
+}): SubAgentRuntimeBundle {
+  const subCaps = attenuateSubAgentCapabilities({
+    parent: input.parentCapabilities,
+    subAgentId: input.subAgentId,
+    requestedMcpServers: input.requestedMcpServers,
+    requestedTools: input.requestedTools,
+    requestedSkills: input.requestedSkills,
+  });
+
+  if (!subCaps.allowed) {
+    return {
+      subCaps,
+      scopedBuiltinTools: {},
+      scopedMcpTools: {},
+      scopedSkills: [],
+      hasClamped: true,
+    };
+  }
+
+  const allBuiltins =
+    input.allBuiltinTools ??
+    ({
+      webSearchTool,
+      webScrapeTool,
+    } as Record<string, { id?: string }>);
+  const allowAllTools = subCaps.allowedTools.includes("*");
+  const allowedToolSet = new Set(subCaps.allowedTools);
+  const scopedBuiltinTools: Record<string, unknown> = {};
+  for (const [key, tool] of Object.entries(allBuiltins)) {
+    const toolId = typeof tool?.id === "string" ? tool.id : key;
+    if (allowAllTools || allowedToolSet.has(toolId) || allowedToolSet.has(key)) {
+      scopedBuiltinTools[key] = tool;
+    }
+  }
+
+  const allowAllMcp = subCaps.allowedMcpServers.includes("*");
+  const allowedMcpSet = new Set(subCaps.allowedMcpServers);
+  const detailMap = new Map<string, McpDiscoveredTool>(
+    (input.mcpToolDetails ?? []).map((d) => [d.namespacedName, d]),
+  );
+  const activeIds = input.mcpActiveIds ?? [];
+  const scopedMcpTools: Record<string, unknown> = {};
+  for (const [namespacedName, tool] of Object.entries(input.mcpTools ?? {})) {
+    const serverId = resolveMcpToolServerId(namespacedName, detailMap, activeIds);
+    if (allowAllMcp || (serverId && allowedMcpSet.has(serverId))) {
+      scopedMcpTools[namespacedName] = tool;
+    }
+  }
+
+  const allowAllSkills = subCaps.allowedSkills.includes("*");
+  const allowedSkillSet = new Set(subCaps.allowedSkills);
+  const scopedSkills = (input.loadedSkills ?? []).filter(
+    (s) => allowAllSkills || allowedSkillSet.has(s.id),
+  );
+
+  return {
+    subCaps,
+    scopedBuiltinTools: scopedBuiltinTools as ToolsInput,
+    scopedMcpTools: scopedMcpTools as ToolsInput,
+    scopedSkills,
+    hasClamped: hasClampedCapabilities(subCaps.clampedItems),
+  };
+}
+
 async function runSingleResearcher(
   subQuery: SubQuery,
   mcpTools?: ToolsInput,
@@ -161,11 +357,33 @@ async function runSingleResearcher(
     rolePrompt?: string;
     modelRole?: AgentRoleKey;
     recencyHours?: number;
+    builtinTools?: ToolsInput;
+    skills?: ScopedSkillInput[];
   },
 ) {
   const hasMcp = mcpTools && Object.keys(mcpTools).length > 0;
+  const skillBlock =
+    runtimeCtx?.skills && runtimeCtx.skills.length > 0
+      ? runtimeCtx.skills
+          .map((s) => `### Skill: ${s.name} (v${s.version})\n${s.instructions.trim()}`)
+          .join("\n\n")
+      : "";
+  const builtinTools: ToolsInput =
+    runtimeCtx?.builtinTools ?? ({ webSearchTool, webScrapeTool } as ToolsInput);
+  const builtinKeys = Object.keys(builtinTools);
+  const hasFullDefaultBuiltins =
+    builtinKeys.length === 2 &&
+    "webSearchTool" in builtinTools &&
+    "webScrapeTool" in builtinTools;
+  // Reuse the shared `researcherAgent` when no built-in tool was stripped so
+  // runtime stubs remain compatible; physically instantiate a scoped Agent
+  // whenever any built-in tool is attenuated.
+  const scopedAgent = hasFullDefaultBuiltins
+    ? researcherAgent
+    : createScopedResearcherAgent(builtinTools, subQuery.id);
   const prompt = [
     ...(runtimeCtx?.rolePrompt ? [`Agent Role: ${runtimeCtx.rolePrompt}`] : []),
+    ...(skillBlock ? [skillBlock] : []),
     `Assigned Sub-Query ID: ${subQuery.id}`,
     `Question: ${subQuery.question}`,
     `Suggested Search Queries: ${subQuery.searchQueries.join(" | ")}`,
@@ -175,17 +393,20 @@ async function runSingleResearcher(
       : []),
     hasMcp
       ? `Internal MCP tools available: ${Object.keys(mcpTools).join(", ")}. Use them when internal Mattermost/GitLab context is relevant.`
-      : `Execute up to 3 focused searches and return distilled findings with verified URLs.`,
+      : Object.keys(builtinTools).length > 0
+        ? `Execute up to 3 focused searches and return distilled findings with verified URLs.`
+        : `No search tools are permitted for this scope; report findings strictly from provided context and mark gaps clearly.`,
   ].join("\n");
 
-  const exec = await executeWithRoutingChain({
+  const exec = await executeStructuredWithRoutingChain({
     role: "researcher",
     chainRole: runtimeCtx?.modelRole,
+    label: `Researcher ${subQuery.id}`,
     runId: runtimeCtx?.runId,
     actorRole: runtimeCtx?.actorRole,
     stepsUsed: runtimeCtx?.stepsUsed,
     execute: () =>
-      researcherAgent.generate(prompt, {
+      scopedAgent.generate(prompt, {
         maxSteps: 6,
         ...(hasMcp ? { toolsets: { mcp: mcpTools } } : {}),
         structuredOutput: {
@@ -193,16 +414,13 @@ async function runSingleResearcher(
         },
       }),
   });
-  const response = exec.value;
-
-  if (!response.object) {
-    throw new Error(`Researcher ${subQuery.id} returned empty structured output`);
-  }
+  const response = exec.value.raw;
+  const output = exec.value.object;
 
   const researcherUsage = extractUsageTokens(
     response,
     estimateTokens(prompt),
-    estimateTokens(JSON.stringify(response.object)),
+    estimateTokens(JSON.stringify(output)),
   );
   runtimeCtx?.onUsage?.({
     agentRole: "researcher",
@@ -210,7 +428,7 @@ async function runSingleResearcher(
     ...researcherUsage,
   });
 
-  const checked = reconcileSources(response.object, collectToolSources(response), {
+  const checked = reconcileSources(output, collectToolSources(response), {
     recencyHours: runtimeCtx?.recencyHours,
   });
   if (checked.rewritten + checked.unverified + checked.stale > 0) {
@@ -230,8 +448,9 @@ const planStep = createStep({
     plan: researchPlanSchema,
   }),
   execute: async ({ inputData }) => {
-    const exec = await executeWithRoutingChain({
+    const exec = await executeStructuredWithRoutingChain({
       role: "orchestrator",
+      label: "Orchestrator",
       execute: () =>
         orchestratorAgent.generate(
           `Research topic: ${inputData.query}\nMaximum parallel sub-queries: ${inputData.maxSubAgents}`,
@@ -242,17 +461,13 @@ const planStep = createStep({
           },
         ),
     });
-    const response = exec.value;
-
-    if (!response.object) {
-      throw new Error("Orchestrator failed to generate a research plan");
-    }
+    const planObj = exec.value.object;
 
     return {
       query: inputData.query,
       plan: {
-        ...response.object,
-        subQueries: response.object.subQueries.slice(0, inputData.maxSubAgents),
+        ...planObj,
+        subQueries: planObj.subQueries.slice(0, inputData.maxSubAgents),
       },
     };
   },
@@ -266,20 +481,26 @@ const parallelResearchStep = createStep({
   }),
   outputSchema: researchStoreSchema,
   execute: async ({ inputData }) => {
-    const settled = await Promise.all(
-      inputData.plan.subQueries.map((sq) =>
+    const batch = await runResearchersFaultTolerant(
+      inputData.plan.subQueries,
+      (sq) =>
         runSingleResearcher(sq, undefined, {
           recencyHours: detectRecencyHours(inputData.query),
         }),
-      ),
+      {
+        onFailure: (sq, error) => {
+          console.warn(`[research] ${sq.id} failed: ${error}`);
+        },
+      },
     );
-    const merged = mergeCitations(settled);
+    const merged = mergeCitations(batch.succeeded);
     return {
       query: inputData.query,
       plan: inputData.plan,
       findings: merged.findings,
       citations: merged.citations,
       summaries: merged.summaries,
+      failedBranches: batch.failed,
     };
   },
 });
@@ -291,8 +512,9 @@ const critiqueStep = createStep({
     critique: critiqueResultSchema,
   }),
   execute: async ({ inputData }) => {
-    const exec = await executeWithRoutingChain({
+    const exec = await executeStructuredWithRoutingChain({
       role: "critic",
+      label: "Critic",
       execute: () =>
         criticAgent.generate(
           JSON.stringify(
@@ -312,23 +534,24 @@ const critiqueStep = createStep({
           },
         ),
     });
-    const critiqueResponse = exec.value;
-
-    const critique = critiqueResponse.object;
-    if (!critique) {
-      throw new Error("Critic failed to produce structured evaluation");
-    }
+    const critique = exec.value.object;
 
     if (!critique.isSufficient && critique.followUpQueries.length > 0) {
-      const extraResults = await Promise.all(
-        critique.followUpQueries.slice(0, 2).map((sq) =>
+      const batch = await runResearchersFaultTolerant(
+        critique.followUpQueries.slice(0, 2),
+        (sq) =>
           runSingleResearcher(sq, undefined, {
             recencyHours: detectRecencyHours(inputData.query),
           }),
-        ),
+        {
+          allowAllFailed: true,
+          onFailure: (sq, error) => {
+            console.warn(`[refine] ${sq.id} failed: ${error}`);
+          },
+        },
       );
       const merged = mergeCitations(
-        extraResults,
+        batch.succeeded,
         inputData.citations,
         inputData.findings,
       );
@@ -337,6 +560,7 @@ const critiqueStep = createStep({
         findings: merged.findings,
         citations: merged.citations,
         summaries: [...inputData.summaries, ...merged.summaries],
+        failedBranches: [...inputData.failedBranches, ...batch.failed],
         critique,
       };
     }
@@ -352,8 +576,9 @@ const synthesizeStep = createStep({
   }),
   outputSchema: researchReportSchema,
   execute: async ({ inputData }) => {
-    const exec = await executeWithRoutingChain({
+    const exec = await executeStructuredWithRoutingChain({
       role: "synthesizer",
+      label: "Synthesizer",
       execute: () =>
         synthesizerAgent.generate(
           JSON.stringify(
@@ -377,20 +602,20 @@ const synthesizeStep = createStep({
           },
         ),
     });
-    const response = exec.value;
-
-    if (!response.object) {
-      throw new Error("Synthesizer failed to produce a research report");
-    }
+    const reportObj = exec.value.object;
 
     // Hard verification: ensure report only returns citations that actually exist in our store
     const allowedUrls = new Set(inputData.citations.map((c) => c.url));
-    const verifiedCitations = response.object.citations.filter((c) =>
+    const verifiedCitations = reportObj.citations.filter((c) =>
       allowedUrls.has(c.url),
+    );
+    const failureLimitations = inputData.failedBranches.map(
+      formatFailedBranchLimitation,
     );
 
     return {
-      ...response.object,
+      ...reportObj,
+      limitations: [...reportObj.limitations, ...failureLimitations],
       citations:
         verifiedCitations.length > 0 ? verifiedCitations : inputData.citations,
     };
@@ -427,7 +652,16 @@ export async function runDeepResearchWithEvents(
   maxSubAgents: number,
   emit: (event: ResearchStreamEvent) => void,
   options?: {
+    capabilities?: EffectiveCapabilities;
+    agentId?: string;
+    platform?: ChannelPlatform;
+    connectionId?: string;
     allowedMcpServers?: string[];
+    allowedTools?: string[];
+    allowedSkills?: string[];
+    allowDynamicSubAgents?: boolean;
+    loadedSkills?: ScopedSkillInput[];
+    auditLog?: typeof appendAuditLog;
     runId?: string;
     actorRole?: string;
     onUsage?: (usage: StepUsageReport) => void;
@@ -444,6 +678,48 @@ export async function runDeepResearchWithEvents(
   },
 ): Promise<ResearchReport> {
   const now = () => new Date().toISOString();
+  const auditLog = options?.auditLog ?? appendAuditLog;
+
+  // Hard capability choke-point at workflow boundary (zero bypass even if called directly)
+  const parentCapabilities: EffectiveCapabilities =
+    options?.capabilities ??
+    resolveEffectiveCapabilities({
+      actor: { role: options?.actorRole ?? "viewer" },
+      channel: {
+        platform: options?.platform ?? "web",
+        ...(options?.connectionId ? { connectionId: options.connectionId } : {}),
+      },
+      agent: {
+        id: options?.agentId ?? "deep-researcher",
+        enabled: true,
+        requestedMcpServers:
+          options?.allowedMcpServers ??
+          (options?.actorRole === "admin" ? ["*"] : []),
+        requestedTools: options?.allowedTools ?? [...BUILTIN_TOOL_IDS],
+        requestedSkills: options?.allowedSkills ?? ["*"],
+        allowDynamicSubAgents: options?.allowDynamicSubAgents ?? true,
+        maxSubAgents,
+      },
+    });
+
+  if (!parentCapabilities.allowed) {
+    await auditLog({
+      actorRole: parentCapabilities.effectiveRole,
+      action: "workflow.capability_denied",
+      targetType: "agent",
+      targetId: parentCapabilities.agentId || "unknown",
+      detail: {
+        ...(options?.runId ? { runId: options.runId } : {}),
+        ...buildCapabilityAuditDetail(parentCapabilities),
+      },
+    }).catch(() => {});
+    throw new CapabilityDeniedError(parentCapabilities);
+  }
+
+  const effectiveMaxSubAgents = parentCapabilities.allowDynamicSubAgents
+    ? Math.max(1, Math.min(maxSubAgents, parentCapabilities.maxSubAgents))
+    : 1;
+
   const ensureNotCancelled = async () => {
     if (options?.signal?.aborted) {
       throw new RunCancelledError(options?.runId);
@@ -499,7 +775,7 @@ export async function runDeepResearchWithEvents(
       {
         id: "task",
         label: "Research Request",
-        content: `Research topic: ${query}\nMaximum parallel sub-queries: ${maxSubAgents}`,
+        content: `Research topic: ${query}\nMaximum parallel sub-queries: ${effectiveMaxSubAgents}`,
         priority: 100,
         required: true,
       },
@@ -528,8 +804,9 @@ export async function runDeepResearchWithEvents(
 
   await ensureNotCancelled();
 
-  const planExec = await executeWithRoutingChain({
+  const planExec = await executeStructuredWithRoutingChain({
     role: "orchestrator",
+    label: "Orchestrator",
     runId: options?.runId,
     actorRole: options?.actorRole,
     stepsUsed: nextStepCount(),
@@ -538,16 +815,13 @@ export async function runDeepResearchWithEvents(
         structuredOutput: { schema: researchPlanSchema },
       }),
   });
-  const planRes = planExec.value;
-
-  if (!planRes.object) {
-    throw new Error("Orchestrator failed to generate a research plan.");
-  }
+  const planRes = planExec.value.raw;
+  const planObj = planExec.value.object;
 
   const planUsage = extractUsageTokens(
     planRes,
     orchestratorCtx.estimatedTokens,
-    estimateTokens(JSON.stringify(planRes.object)),
+    estimateTokens(JSON.stringify(planObj)),
   );
   options?.onUsage?.({
     agentRole: "orchestrator",
@@ -556,24 +830,44 @@ export async function runDeepResearchWithEvents(
   });
 
   const plan = {
-    ...planRes.object,
-    subQueries: planRes.object.subQueries.slice(0, maxSubAgents),
+    ...planObj,
+    subQueries: planObj.subQueries.slice(0, effectiveMaxSubAgents),
   };
   emit({ type: "plan", data: plan, timestamp: now() });
 
   await ensureNotCancelled();
 
-  const scopedServers = options?.allowedMcpServers;
+  const scopedServers = parentCapabilities.allowedMcpServers.includes("*")
+    ? options?.allowedMcpServers
+    : parentCapabilities.allowedMcpServers;
   const mcpDiscovery =
     Array.isArray(scopedServers) && scopedServers.length === 0
-      ? { tools: {}, activeIds: [] as string[], skipped: [], errors: {}, close: async () => {} }
+      ? {
+          tools: {},
+          toolDetails: [] as McpDiscoveredTool[],
+          activeIds: [] as string[],
+          skipped: [],
+          errors: {},
+          close: async () => {},
+        }
       : await discoverMcpTools(scopedServers);
   try {
     const mcpTools = mcpDiscovery.tools;
+    const mcpToolDetails =
+      "toolDetails" in mcpDiscovery && Array.isArray(mcpDiscovery.toolDetails)
+        ? mcpDiscovery.toolDetails
+        : [];
     const mcpNote =
       mcpDiscovery.activeIds.length > 0
         ? ` (+ MCP: ${mcpDiscovery.activeIds.join(", ")})`
         : "";
+
+    // In Round 1, when dynamic sub-agent spawning is disabled, execute the single
+    // capped primary track directly using parentCapabilities (never extra spawns).
+    const round1ParentCapabilities: EffectiveCapabilities =
+      parentCapabilities.allowDynamicSubAgents
+        ? parentCapabilities
+        : { ...parentCapabilities, allowDynamicSubAgents: true };
 
     emit({
       type: "status",
@@ -582,23 +876,48 @@ export async function runDeepResearchWithEvents(
       timestamp: now(),
     });
 
-    const round1Results = await Promise.all(
-      plan.subQueries.map(async (sq) => {
+    const failedBranches: FailedResearchBranch[] = [];
+    const round1Batch = await runResearchersFaultTolerant(
+      plan.subQueries,
+      async (sq) => {
         await ensureNotCancelled();
+        const bundle = resolveSubAgentRuntimeBundle({
+          parentCapabilities: round1ParentCapabilities,
+          subAgentId: sq.id,
+          mcpTools,
+          mcpToolDetails,
+          mcpActiveIds: mcpDiscovery.activeIds,
+          loadedSkills: options?.loadedSkills,
+        });
+        if (bundle.hasClamped) {
+          await auditLog({
+            actorRole: parentCapabilities.effectiveRole,
+            action: "workflow.sub_agent_attenuated",
+            targetType: "sub_agent",
+            targetId: sq.id,
+            detail: {
+              ...(options?.runId ? { runId: options.runId } : {}),
+              round: 1,
+              ...buildSubAgentAuditDetail(bundle.subCaps),
+            },
+          }).catch(() => {});
+        }
         emit({
           type: "researcher_start",
           subQueryId: sq.id,
           question: sq.question,
           timestamp: now(),
         });
-        const res = await runSingleResearcher(sq, mcpTools, {
+        const res = await runSingleResearcher(sq, bundle.scopedMcpTools, {
           runId: options?.runId,
-          actorRole: options?.actorRole,
+          actorRole: parentCapabilities.effectiveRole,
           stepsUsed: nextStepCount(),
           onUsage: options?.onUsage,
           rolePrompt,
           modelRole,
           recencyHours,
+          builtinTools: bundle.scopedBuiltinTools,
+          skills: bundle.scopedSkills,
         });
         emit({
           type: "researcher_done",
@@ -609,10 +928,23 @@ export async function runDeepResearchWithEvents(
           timestamp: now(),
         });
         return res;
-      }),
+      },
+      {
+        onFailure: (sq, error) => {
+          console.warn(`[research] ${sq.id} failed: ${error}`);
+          emit({
+            type: "researcher_failed",
+            subQueryId: sq.id,
+            question: sq.question,
+            error,
+            timestamp: now(),
+          });
+        },
+      },
     );
+    failedBranches.push(...round1Batch.failed);
 
-    let store = mergeCitations(round1Results);
+    let store = mergeCitations(round1Batch.succeeded);
 
     const criticFindings = compactFindingsForBudget(
       store.findings,
@@ -647,8 +979,9 @@ export async function runDeepResearchWithEvents(
 
     await ensureNotCancelled();
 
-    const critiqueExec = await executeWithRoutingChain({
+    const critiqueExec = await executeStructuredWithRoutingChain({
       role: "critic",
+      label: "Critic",
       runId: options?.runId,
       actorRole: options?.actorRole,
       stepsUsed: nextStepCount(),
@@ -657,13 +990,14 @@ export async function runDeepResearchWithEvents(
           structuredOutput: { schema: critiqueResultSchema },
         }),
     });
-    const critiqueRes = critiqueExec.value;
+    const critiqueRes = critiqueExec.value.raw;
+    const critiqueObj = critiqueExec.value.object;
 
-    if (critiqueRes.object) {
+    {
       const criticUsage = extractUsageTokens(
         critiqueRes,
         criticCtx.estimatedTokens,
-        estimateTokens(JSON.stringify(critiqueRes.object)),
+        estimateTokens(JSON.stringify(critiqueObj)),
       );
       options?.onUsage?.({
         agentRole: "critic",
@@ -672,17 +1006,17 @@ export async function runDeepResearchWithEvents(
       });
       emit({
         type: "critique",
-        data: critiqueRes.object,
+        data: critiqueObj,
         round: 1,
         timestamp: now(),
       });
 
       if (
-        !critiqueRes.object.isSufficient &&
-        critiqueRes.object.followUpQueries.length > 0
+        !critiqueObj.isSufficient &&
+        critiqueObj.followUpQueries.length > 0
       ) {
         await ensureNotCancelled();
-        const followUps = critiqueRes.object.followUpQueries
+        const followUps = critiqueObj.followUpQueries
           .slice(0, 2)
           .filter((sq) => {
             const drift = checkGoalDrift(
@@ -707,6 +1041,31 @@ export async function runDeepResearchWithEvents(
             message: "No safe follow-up queries remained after goal-drift check.",
             timestamp: now(),
           });
+        } else if (!parentCapabilities.allowDynamicSubAgents) {
+          const deniedSub = attenuateSubAgentCapabilities({
+            parent: parentCapabilities,
+            subAgentId: followUps[0]!.id,
+            requestedMcpServers: parentCapabilities.allowedMcpServers,
+            requestedTools: parentCapabilities.allowedTools,
+            requestedSkills: parentCapabilities.allowedSkills,
+          });
+          await auditLog({
+            actorRole: parentCapabilities.effectiveRole,
+            action: "workflow.sub_agent_denied",
+            targetType: "sub_agent",
+            targetId: deniedSub.subAgentId,
+            detail: {
+              ...(options?.runId ? { runId: options.runId } : {}),
+              round: 2,
+              ...buildSubAgentAuditDetail(deniedSub),
+            },
+          }).catch(() => {});
+          emit({
+            type: "status",
+            step: "capability_guard",
+            message: "Dynamic follow-up sub-agents disabled by agent policy; skipping round 2.",
+            timestamp: now(),
+          });
         } else {
         emit({
           type: "status",
@@ -715,23 +1074,63 @@ export async function runDeepResearchWithEvents(
           timestamp: now(),
         });
 
-        const round2Results = await Promise.all(
-          followUps.map(async (sq) => {
+        const round2Batch = await runResearchersFaultTolerant(
+          followUps.slice(0, effectiveMaxSubAgents),
+          async (sq) => {
             await ensureNotCancelled();
+            const bundle = resolveSubAgentRuntimeBundle({
+              parentCapabilities,
+              subAgentId: sq.id,
+              mcpTools,
+              mcpToolDetails,
+              mcpActiveIds: mcpDiscovery.activeIds,
+              loadedSkills: options?.loadedSkills,
+            });
+            if (!bundle.subCaps.allowed) {
+              await auditLog({
+                actorRole: parentCapabilities.effectiveRole,
+                action: "workflow.sub_agent_denied",
+                targetType: "sub_agent",
+                targetId: sq.id,
+                detail: {
+                  ...(options?.runId ? { runId: options.runId } : {}),
+                  round: 2,
+                  ...buildSubAgentAuditDetail(bundle.subCaps),
+                },
+              }).catch(() => {});
+              throw new Error(
+                `Sub-agent "${sq.id}" denied (${bundle.subCaps.deniedReason ?? "policy"})`,
+              );
+            }
+            if (bundle.hasClamped) {
+              await auditLog({
+                actorRole: parentCapabilities.effectiveRole,
+                action: "workflow.sub_agent_attenuated",
+                targetType: "sub_agent",
+                targetId: sq.id,
+                detail: {
+                  ...(options?.runId ? { runId: options.runId } : {}),
+                  round: 2,
+                  ...buildSubAgentAuditDetail(bundle.subCaps),
+                },
+              }).catch(() => {});
+            }
             emit({
               type: "researcher_start",
               subQueryId: sq.id,
               question: sq.question,
               timestamp: now(),
             });
-            const res = await runSingleResearcher(sq, mcpTools, {
+            const res = await runSingleResearcher(sq, bundle.scopedMcpTools, {
               runId: options?.runId,
-              actorRole: options?.actorRole,
+              actorRole: parentCapabilities.effectiveRole,
               stepsUsed: nextStepCount(),
               onUsage: options?.onUsage,
               rolePrompt,
               modelRole,
               recencyHours,
+              builtinTools: bundle.scopedBuiltinTools,
+              skills: bundle.scopedSkills,
             });
             emit({
               type: "researcher_done",
@@ -742,10 +1141,24 @@ export async function runDeepResearchWithEvents(
               timestamp: now(),
             });
             return res;
-          }),
+          },
+          {
+            allowAllFailed: true,
+            onFailure: (sq, error) => {
+              console.warn(`[refine] ${sq.id} failed: ${error}`);
+              emit({
+                type: "researcher_failed",
+                subQueryId: sq.id,
+                question: sq.question,
+                error,
+                timestamp: now(),
+              });
+            },
+          },
         );
+        failedBranches.push(...round2Batch.failed);
 
-        store = mergeCitations(round2Results, store.citations, store.findings);
+        store = mergeCitations(round2Batch.succeeded, store.citations, store.findings);
         }
       }
     }
@@ -814,8 +1227,9 @@ export async function runDeepResearchWithEvents(
 
     await ensureNotCancelled();
 
-    const reportExec = await executeWithRoutingChain({
+    const reportExec = await executeStructuredWithRoutingChain({
       role: "synthesizer",
+      label: "Synthesizer",
       runId: options?.runId,
       actorRole: options?.actorRole,
       stepsUsed: nextStepCount(),
@@ -824,16 +1238,13 @@ export async function runDeepResearchWithEvents(
           structuredOutput: { schema: researchReportSchema },
         }),
     });
-    const reportRes = reportExec.value;
-
-    if (!reportRes.object) {
-      throw new Error("Synthesizer failed to produce a research report.");
-    }
+    const reportRes = reportExec.value.raw;
+    const reportObj = reportExec.value.object;
 
     const synthUsage = extractUsageTokens(
       reportRes,
       synthCtx.estimatedTokens,
-      estimateTokens(JSON.stringify(reportRes.object)),
+      estimateTokens(JSON.stringify(reportObj)),
     );
     options?.onUsage?.({
       agentRole: "synthesizer",
@@ -842,12 +1253,14 @@ export async function runDeepResearchWithEvents(
     });
 
     const verifiedCitations = restoreCitations(
-      reportRes.object.citations,
+      reportObj.citations,
       store.citations,
     );
+    const failureLimitations = failedBranches.map(formatFailedBranchLimitation);
 
     const finalReport: ResearchReport = {
-      ...reportRes.object,
+      ...reportObj,
+      limitations: [...reportObj.limitations, ...failureLimitations],
       citations:
         verifiedCitations.length > 0 ? verifiedCitations : store.citations,
     };

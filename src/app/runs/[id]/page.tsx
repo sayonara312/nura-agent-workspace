@@ -2,9 +2,19 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
-import { ArrowLeft, Clock, ExternalLink, FileText, ShieldAlert } from "lucide-react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  Clock,
+  ExternalLink,
+  FileText,
+  Pause,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+} from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
+import { RichMessageContent } from "@/components/rich-message-content";
 import {
   TraceWaterfall,
   type TraceStepItem,
@@ -32,6 +42,7 @@ interface RunTraceResponse {
     queue?: LocalQueuePosition | null;
     createdAt: string;
     updatedAt: string;
+    thread?: { id: string; title: string } | null;
     steps: TraceStepItem[];
     eval: { overallScore: number; verdict: string } | null;
     tier2Eval?: Tier2JudgeSummary | null;
@@ -86,113 +97,25 @@ function isSafeHttpUrl(raw: string): boolean {
   }
 }
 
-function renderInlineCitations(text: string) {
-  return text.split(/(\[C\d+\])/g).map((part, i) => {
-    const match = part.match(/^\[(C\d+)\]$/);
-    if (match) {
-      return (
-        <a
-          key={i}
-          href={`#citation-${match[1]}`}
-          className="mx-0.5 inline-flex rounded bg-accent-soft px-1 py-0.5 font-mono text-[10px] font-medium text-accent hover:underline"
-        >
-          {match[1]}
-        </a>
-      );
-    }
-    return <span key={i}>{part}</span>;
+const ACTIVE_RUN_STATUSES = new Set([
+  "queued",
+  "planning",
+  "researching",
+  "critiquing",
+  "synthesizing",
+]);
+
+const POLL_INTERVAL_MS = 2000;
+
+function formatClockTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  return new Date(ts).toLocaleTimeString("vi-VN", {
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
   });
-}
-
-function renderMarkdownBlock(markdown: string) {
-  const lines = markdown.split(/\r?\n/);
-  const blocks: Array<
-    | { type: "table"; headers: string[]; rows: string[][] }
-    | { type: "text"; content: string }
-  > = [];
-
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i].trim();
-    const nextLine = lines[i + 1]?.trim() ?? "";
-    const isTableHeader =
-      line.startsWith("|") &&
-      line.endsWith("|") &&
-      /^\|[\s:|-]+\|$/.test(nextLine);
-
-    if (isTableHeader) {
-      const parseRow = (row: string) =>
-        row
-          .slice(1, -1)
-          .split("|")
-          .map((cell) => cell.trim());
-      const headers = parseRow(line);
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && lines[i].trim().startsWith("|")) {
-        rows.push(parseRow(lines[i].trim()));
-        i += 1;
-      }
-      blocks.push({ type: "table", headers, rows });
-      continue;
-    }
-
-    const buf: string[] = [];
-    while (i < lines.length) {
-      const cur = lines[i].trim();
-      const nxt = lines[i + 1]?.trim() ?? "";
-      if (
-        cur.startsWith("|") &&
-        cur.endsWith("|") &&
-        /^\|[\s:|-]+\|$/.test(nxt)
-      ) {
-        break;
-      }
-      buf.push(lines[i]);
-      i += 1;
-    }
-    const content = buf.join("\n").trim();
-    if (content) blocks.push({ type: "text", content });
-  }
-
-  return blocks.map((block, idx) =>
-    block.type === "table" ? (
-      <div
-        key={idx}
-        className="my-2 overflow-x-auto rounded-md border border-line"
-      >
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr className="border-b border-line bg-surface-subtle text-[11px] font-medium text-ink-faint">
-              {block.headers.map((h, hi) => (
-                <th key={hi} className="px-3 py-2 whitespace-nowrap">
-                  {renderInlineCitations(h)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line-subtle">
-            {block.rows.map((row, ri) => (
-              <tr key={ri}>
-                {row.map((cell, ci) => (
-                  <td key={ci} className="px-3 py-2 text-ink tabular-nums">
-                    {renderInlineCitations(cell)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    ) : (
-      <div
-        key={idx}
-        className="whitespace-pre-line text-sm leading-relaxed text-ink"
-      >
-        {renderInlineCitations(block.content)}
-      </div>
-    ),
-  );
 }
 
 function RunTraceContent() {
@@ -200,27 +123,122 @@ function RunTraceContent() {
   const runId = params?.id;
   const [data, setData] = useState<RunTraceResponse["run"] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pollWarning, setPollWarning] = useState<string | null>(null);
+  const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const hasDataRef = useRef<boolean>(false);
 
-  useEffect(() => {
-    if (!runId) return;
-    let cancelled = false;
-    void (async () => {
+  const isRunActive =
+    data && data.id === runId ? ACTIVE_RUN_STATUSES.has(data.status) : false;
+
+  const fetchRun = useCallback(
+    async (opts?: { signal?: AbortSignal }) => {
+      if (!runId) return;
       try {
-        const res = await fetch(`/api/runs/${runId}`, { cache: "no-store" });
+        const res = await fetch(`/api/runs/${runId}`, {
+          cache: "no-store",
+          signal: opts?.signal,
+        });
         if (!res.ok) {
-          if (!cancelled) setError(`Không tải được run (${res.status}).`);
+          if (!hasDataRef.current) {
+            setError(`Không tải được run (${res.status}).`);
+          } else {
+            setPollWarning(`Tạm mất đồng bộ (${res.status}). Đang giữ dữ liệu gần nhất.`);
+          }
           return;
         }
         const json = (await res.json()) as RunTraceResponse;
-        if (!cancelled) setData(json.run);
-      } catch {
-        if (!cancelled) setError("Lỗi kết nối khi tải trace.");
+        hasDataRef.current = true;
+        setData(json.run);
+        setError(null);
+        setPollWarning(null);
+        setLastUpdatedAt(new Date().toISOString());
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        if (!hasDataRef.current) {
+          setError("Lỗi kết nối khi tải trace.");
+        } else {
+          setPollWarning("Lỗi kết nối khi tự động cập nhật.");
+        }
+      }
+    },
+    [runId],
+  );
+
+  const handleManualRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      await fetchRun();
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [fetchRun]);
+
+  useEffect(() => {
+    hasDataRef.current = false;
+    if (!runId) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetch(`/api/runs/${runId}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          if (!controller.signal.aborted) {
+            setError(`Không tải được run (${res.status}).`);
+          }
+          return;
+        }
+        const json = (await res.json()) as RunTraceResponse;
+        if (!controller.signal.aborted) {
+          hasDataRef.current = true;
+          setData(json.run);
+          setError(null);
+          setPollWarning(null);
+          setLastUpdatedAt(new Date().toISOString());
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        if (!controller.signal.aborted) {
+          setError("Lỗi kết nối khi tải trace.");
+        }
       }
     })();
+    return () => controller.abort();
+  }, [runId]);
+
+  useEffect(() => {
+    if (!runId || !isRunActive || !autoRefresh) return;
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const schedule = () => {
+      if (cancelled) return;
+      timer = window.setTimeout(async () => {
+        if (cancelled) return;
+        if (document.visibilityState === "visible") {
+          await fetchRun();
+        }
+        schedule();
+      }, POLL_INTERVAL_MS);
+    };
+
+    const handleVisibility = () => {
+      if (!cancelled && document.visibilityState === "visible") {
+        void fetchRun();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    schedule();
     return () => {
       cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [runId]);
+  }, [runId, isRunActive, autoRefresh, fetchRun]);
 
   return (
     <WorkspaceShell>
@@ -228,11 +246,19 @@ function RunTraceContent() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <Link
-              href="/readiness"
+              href={
+                data?.thread?.id
+                  ? `/?thread=${encodeURIComponent(data.thread.id)}`
+                  : "/governance?tab=health"
+              }
               className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-faint hover:text-ink"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Quay lại Giám sát</span>
+              <span>
+                {data?.thread?.id
+                  ? "Mở trong Trò chuyện"
+                  : "Quay lại Giám sát"}
+              </span>
             </Link>
             <h1 className="truncate text-xl font-semibold tracking-tight text-ink">
               {data?.title || data?.query || `Run Trace`}
@@ -241,12 +267,64 @@ function RunTraceContent() {
           </div>
           {data ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="rounded border border-line bg-surface-sidebar px-2.5 py-1 font-mono uppercase text-ink">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono uppercase ${
+                  isRunActive
+                    ? "border-accent/40 bg-accent-soft text-accent"
+                    : "border-line bg-surface-sidebar text-ink"
+                }`}
+              >
+                {isRunActive ? (
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
+                ) : null}
                 {data.status}
               </span>
               <span className="rounded border border-line bg-surface-sidebar px-2.5 py-1 font-mono uppercase text-ink-muted">
                 {data.mode}
               </span>
+              {isRunActive ? (
+                <button
+                  type="button"
+                  onClick={() => setAutoRefresh((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded border px-2.5 py-1 font-mono transition-colors ${
+                    autoRefresh
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      : "border-line bg-surface-sidebar text-ink-muted hover:text-ink"
+                  }`}
+                  title={
+                    autoRefresh
+                      ? "Đang tự động cập nhật mỗi 2 giây (bấm để tạm dừng)"
+                      : "Đã tạm dừng tự động cập nhật (bấm để tiếp tục)"
+                  }
+                >
+                  {autoRefresh ? (
+                    <>
+                      <Pause className="h-3 w-3" />
+                      Auto 2s
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3 w-3" />
+                      Tạm dừng
+                    </>
+                  )}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={isRefreshing}
+                onClick={() => void handleManualRefresh()}
+                className="inline-flex items-center gap-1 rounded border border-line bg-surface-sidebar px-2.5 py-1 font-mono text-ink-muted transition-colors hover:text-ink disabled:opacity-50"
+                title="Làm mới ngay"
+              >
+                <RefreshCw className={`h-3 w-3 ${isRefreshing ? "animate-spin" : ""}`} />
+                Làm mới
+              </button>
+              {lastUpdatedAt ? (
+                <span className="font-mono text-[11px] text-ink-faint tabular-nums">
+                  {formatClockTime(lastUpdatedAt)}
+                </span>
+              ) : null}
               {typeof data.reliabilityScore === "number" ? (
                 <span
                   className={`rounded border px-2.5 py-1 font-mono tabular-nums ${
@@ -293,6 +371,12 @@ function RunTraceContent() {
           ) : null}
         </div>
 
+        {pollWarning ? (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
+            {pollWarning}
+          </div>
+        ) : null}
+
         {error ? (
           <div className="rounded-lg border border-[#ef4444]/40 bg-surface p-4 text-sm text-[#ef4444]">
             {error}
@@ -313,7 +397,8 @@ function RunTraceContent() {
               <div className="rounded-lg border border-line bg-surface p-4">
                 <div className="text-xs text-ink-faint">Tokens (In / Out)</div>
                 <div className="mt-1 font-mono text-lg font-semibold text-ink tabular-nums">
-                  {data.trace.totalInputTokens} / {data.trace.totalOutputTokens}
+                  {data.trace.totalInputTokens.toLocaleString("en-US")} /{" "}
+                  {data.trace.totalOutputTokens.toLocaleString("en-US")}
                 </div>
               </div>
               <div className="rounded-lg border border-line bg-surface p-4">
@@ -430,7 +515,7 @@ function RunTraceContent() {
                   <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
                     Tóm tắt điều hành
                   </div>
-                  {renderInlineCitations(data.report.executiveSummary)}
+                  <RichMessageContent text={data.report.executiveSummary} />
                 </div>
 
                 <div className="space-y-4">
@@ -439,7 +524,7 @@ function RunTraceContent() {
                       <h2 className="text-sm font-semibold text-ink">
                         {section.heading}
                       </h2>
-                      {renderMarkdownBlock(section.bodyMarkdown)}
+                      <RichMessageContent text={section.bodyMarkdown} />
                     </div>
                   ))}
                 </div>
@@ -451,7 +536,9 @@ function RunTraceContent() {
                     </h3>
                     <ul className="list-disc space-y-1 pl-5 text-sm text-ink">
                       {data.report.keyTakeaways.map((item, idx) => (
-                        <li key={idx}>{renderInlineCitations(item)}</li>
+                        <li key={idx}>
+                          <RichMessageContent text={item} />
+                        </li>
                       ))}
                     </ul>
                   </div>
@@ -464,7 +551,12 @@ function RunTraceContent() {
                     </h3>
                     <ul className="list-disc space-y-1 pl-5 text-xs text-ink-muted">
                       {data.report.limitations.map((item, idx) => (
-                        <li key={idx}>{renderInlineCitations(item)}</li>
+                        <li key={idx}>
+                          <RichMessageContent
+                            text={item}
+                            className="text-xs text-ink-muted"
+                          />
+                        </li>
                       ))}
                     </ul>
                   </div>
@@ -522,6 +614,7 @@ function RunTraceContent() {
               runUpdatedAt={data.updatedAt}
               steps={data.steps}
               telemetry={data.trace.telemetry}
+              isLive={isRunActive && autoRefresh}
             />
 
             <div className="grid gap-4 lg:grid-cols-2">

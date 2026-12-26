@@ -36,11 +36,18 @@ const httpUrlSchema = z
     { message: "Citation URL must use http: or https: scheme" },
   );
 
+export const citationSourceTypeSchema = z.enum(["news", "official", "social"]);
+export type CitationSourceType = z.infer<typeof citationSourceTypeSchema>;
+
 export const citationSchema = z.object({
   id: z.string().min(1).max(32).describe("Stable citation identifier, e.g. C1, C2"),
   title: z.string().max(300),
   url: httpUrlSchema,
   snippet: z.string().max(2000),
+  sourceType: citationSourceTypeSchema
+    .optional()
+    .describe("Source classification: news, official, or social"),
+  publishedAt: z.string().optional(),
   publishedDate: z.string().optional(),
 });
 
@@ -112,6 +119,13 @@ export type ResearchStreamEvent =
       summary: string;
       findingsCount: number;
       citationsCount: number;
+      timestamp: string;
+    }
+  | {
+      type: "researcher_failed";
+      subQueryId: string;
+      question: string;
+      error: string;
       timestamp: string;
     }
   | { type: "critique"; data: CritiqueResult; round: number; timestamp: string }

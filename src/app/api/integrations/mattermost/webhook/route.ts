@@ -15,7 +15,7 @@ import {
 import {
   DEFAULT_MAX_QUERY_CHARS,
   MattermostRateLimiter,
-} from "@/mastra/integrations/mattermost-shared";
+} from "@/mastra/channels/adapters/mattermost-shared";
 import { sanitizeInlineLabel } from "@/mastra/security/prompt-guard";
 
 const DEFAULT_TOKEN_ENV = "MATTERMOST_WEBHOOK_TOKENS";
@@ -198,6 +198,17 @@ export async function POST(request: NextRequest) {
     throw err;
   }
 
+  if (outcome.status === "denied") {
+    return NextResponse.json(
+      {
+        response_type: "ephemeral",
+        code: "CAPABILITY_DENIED",
+        deniedReasons: outcome.deniedReasons ?? [],
+        text: adapter.replyText,
+      },
+      { status: 403 },
+    );
+  }
   if (outcome.status === "duplicate") {
     return NextResponse.json({
       response_type: "ephemeral",

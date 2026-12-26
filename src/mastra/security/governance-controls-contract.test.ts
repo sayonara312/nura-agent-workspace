@@ -17,9 +17,12 @@ async function main() {
 
   const { db, ensureDbInitialized } = await import("@/db");
   const { agentLessons } = await import("@/db/schema");
-  const { getApprovedLessonsForContext, DEFAULT_LESSON_TTL_DAYS } = await import(
-    "@/db/repository"
-  );
+  const {
+    getApprovedLessonsForContext,
+    DEFAULT_LESSON_TTL_DAYS,
+    createAgentLessonWithMeta,
+    updateAgentLesson,
+  } = await import("@/db/repository");
   const { createApprovalRequest, listApprovalRequests } = await import(
     "@/db/governance-repository"
   );
@@ -91,6 +94,36 @@ async function main() {
     "Only fresh approved lessons may enter context",
   );
   console.log("PASS | LLM04/ASI06: draft, rejected, and expired lessons excluded from context");
+
+  // 1b) Deduplication & edit support on agent_lessons
+  const firstLesson = await createAgentLessonWithMeta({
+    domain: "citation-coverage",
+    kind: "lesson",
+    title: "Bổ sung trích dẫn cho mọi section",
+    failurePattern: "Missing citations in final sections",
+    lessonRule: "Every section must include at least one [c#] citation.",
+  });
+  assert.equal(firstLesson.duplicate, false, "First unique lesson should be inserted");
+  const dupLesson = await createAgentLessonWithMeta({
+    domain: "  CITATION-COVERAGE ",
+    kind: "lesson",
+    title: "bổ sung trích dẫn   cho mọi section",
+    failurePattern: "Different note",
+    lessonRule: "every section must include at least one [c#] citation.  ",
+  });
+  assert.equal(dupLesson.duplicate, true, "Normalized duplicate lesson must be skipped");
+  assert.equal(
+    dupLesson.lesson.id,
+    firstLesson.lesson.id,
+    "Duplicate call must return the existing lesson ID",
+  );
+  const editedLesson = await updateAgentLesson(firstLesson.lesson.id, {
+    title: "Bổ sung trích dẫn cho mọi section phân tích",
+  });
+  assert.ok(editedLesson, "updateAgentLesson must return the updated row");
+  assert.equal(editedLesson.createdAt, firstLesson.lesson.createdAt, "createdAt must remain unchanged");
+  assert.equal(editedLesson.title, "Bổ sung trích dẫn cho mọi section phân tích");
+  console.log("PASS | Lesson deduplication and edit preserve createdAt without inserting duplicates");
 
   // 2) ASI09: approval request payloads redact secrets on write & read and UI renders payloadJson
   const created = await createApprovalRequest({

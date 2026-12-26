@@ -20,7 +20,7 @@ interface PragmaColumnRow {
   pk: number;
 }
 
-const EXPECTED_TABLE_COUNT = 17;
+const EXPECTED_TABLE_COUNT = 18;
 
 async function main() {
   const schema = await import("@/db/schema");

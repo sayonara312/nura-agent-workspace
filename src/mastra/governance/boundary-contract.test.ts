@@ -144,7 +144,7 @@ async function main() {
   const registry = await import("@/mastra/mcp/registry");
   const { handleMcpServersRead } = await import("@/mastra/mcp/control-access");
   const { validateProviderBaseUrl } = await import("@/mastra/models/ssrf-guard");
-  const shared = await import("@/mastra/integrations/mattermost-shared");
+  const shared = await import("@/mastra/channels/adapters/mattermost-shared");
   const { resolveRunMcpScope, isServerInRoleScope } = await import("@/mastra/auth/effective-mcp");
   const { sanitizeInlineLabel } = await import("@/mastra/security/prompt-guard");
   const { ChannelDispatcher, resolveChannelRole } = await import("@/mastra/channels/dispatcher");
@@ -359,7 +359,11 @@ async function main() {
   });
 
   const postMessage = async (agentProfileId: string, content = "status check") => {
-    const thread = await platform.createThread({ title: "t", role: "infra" });
+    const thread = await platform.createThread({
+      title: "t",
+      role: "infra",
+      ownerUserId: "anonymous:infra",
+    });
     const res = await messagesRoute.POST(
       makeReq(`http://localhost/api/threads/${thread.id}/messages`, "POST", "infra", {
         content,
@@ -501,7 +505,7 @@ async function main() {
       assert.equal(queue.requests.length, before);
 
       const mapped = await hook({ token: "tok-a", post_id: "c3", user_id: "u3" });
-      assert.equal(mapped.status, 200);
+      assert.equal(mapped.status, 200, JSON.stringify(mapped.body));
       assert.equal(lastJob().role, "product");
 
       assert.throws(() => createLegacyWorkerDeduplicator(), /worker:channels/);
@@ -607,8 +611,9 @@ async function main() {
     assert.equal(queued.includes(SECRET), false);
     assert.equal(queued.includes("\n"), false);
     assert.equal(queued.indexOf("]"), queued.lastIndexOf("]"), "one tag only");
-    assert.equal(audits[0].redactedCount, 3);
-    assert.equal(audits[0].injectionHitCount, 3);
+    const inboundAudit = audits.find((a) => "redactedCount" in a) ?? audits[0];
+    assert.equal(inboundAudit.redactedCount, 3);
+    assert.equal(inboundAudit.injectionHitCount, 3);
   });
 
   await check("F7 every queue entry and stored run is sanitized", async () => {
@@ -1249,14 +1254,20 @@ async function main() {
 
   await check("P2-7 a research run closes its MCP processes, also when it fails", async () => {
     fs.rmSync(fakeLog, { force: true });
-    await runDeepResearchWithEvents("check items", 1, () => {}, { allowedMcpServers: ["gate_srv"] });
+    await runDeepResearchWithEvents("check items", 1, () => {}, {
+      actorRole: "admin",
+      allowedMcpServers: ["gate_srv"],
+    });
     await assertAllExited();
 
     fs.rmSync(fakeLog, { force: true });
     failResearch = true;
     try {
       await assert.rejects(() =>
-        runDeepResearchWithEvents("check items", 1, () => {}, { allowedMcpServers: ["gate_srv"] }),
+        runDeepResearchWithEvents("check items", 1, () => {}, {
+          actorRole: "admin",
+          allowedMcpServers: ["gate_srv"],
+        }),
       );
     } finally {
       failResearch = false;

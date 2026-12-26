@@ -12,11 +12,17 @@
  */
 import { appendAuditLog } from "@/db/governance-repository";
 import {
+  addThreadMessage,
+  findOrCreateExternalThread,
+  getThreadWithMessages,
+} from "@/db/platform-repository";
+import {
   formatClarifyingMessage,
   routeChatIntent,
   type ChatIntentDecision,
   type RouteChatIntentInput,
 } from "@/mastra/chat/intent-router";
+import { authorizeAgentExecution } from "@/mastra/auth/choke-point";
 import {
   resolveAllowedMcpServers,
   resolveRoleFromMattermost,
@@ -27,11 +33,17 @@ import {
   MattermostRateLimiter,
   scrubMattermostText,
   stripBotMention,
-} from "@/mastra/integrations/mattermost-shared";
+} from "@/mastra/channels/adapters/mattermost-shared";
 import {
   checkLiveResearchReadiness,
   type LiveResearchReadiness,
 } from "@/mastra/models/credentials";
+import { executeUnifiedAgent } from "@/mastra/runtime/unified-runtime";
+import type {
+  ActorSource,
+  UnifiedExecutionRequest,
+  UnifiedExecutionResult,
+} from "@/mastra/schemas/runtime";
 import {
   sanitizeInlineLabel,
   sanitizeUntrustedContent,
@@ -53,8 +65,10 @@ import {
 export interface DispatchOutcome {
   status:
     | "accepted"
+    | "agent_replied"
     | "direct_reply"
     | "clarify"
+    | "denied"
     | "duplicate"
     | "rate_limited"
     | "too_short"
@@ -63,6 +77,8 @@ export interface DispatchOutcome {
   externalEventId: string;
   role?: AgentRole;
   runId?: string;
+  agentId?: string;
+  deniedReasons?: string[];
   /** Missing env var names when `status` is `live_keys_missing`. */
   missing?: string[];
 }
@@ -87,6 +103,7 @@ export interface ChannelDispatcherDeps {
     externalJobId?: string;
   }>;
   markRunFailed?: SubmitResearchRunDeps["markRunFailed"];
+  authorizeExecution?: typeof authorizeAgentExecution;
   auditLog?: (entry: {
     actorRole: string;
     action: string;
@@ -96,8 +113,56 @@ export interface ChannelDispatcherDeps {
   }) => Promise<unknown>;
   /** Override the System-1/System-2 intent router (defaults to deterministic 0-token rules). */
   routeIntent?: (input: RouteChatIntentInput) => Promise<ChatIntentDecision>;
+  /** Override unified agent execution for `replyMode: "direct_agent"` and `intent: "tool_agent"`. */
+  executeUnified?: (
+    request: UnifiedExecutionRequest,
+  ) => Promise<UnifiedExecutionResult>;
+  /** Optional unified thread store for persisting cross-platform chat history & multi-turn memory. */
+  threadStore?: ChannelThreadStore;
   appUrl?: string;
 }
+
+export interface ChannelThreadStore {
+  upsertThread(input: {
+    platform: string;
+    connectionId: string;
+    externalChannelId: string;
+    externalThreadId: string;
+    externalUserId?: string | null;
+    title: string;
+    agentProfileId?: string | null;
+    role: AgentRole;
+  }): Promise<{ id: string }>;
+  getHistory(
+    threadId: string,
+    limit: number,
+  ): Promise<Array<{ sender: "user" | "assistant" | "system"; content: string }>>;
+  appendMessage(input: {
+    threadId: string;
+    sender: "user" | "assistant" | "system";
+    content: string;
+    runId?: string | null;
+    meta?: Record<string, unknown> | null;
+  }): Promise<void>;
+}
+
+const DEFAULT_THREAD_STORE: ChannelThreadStore = {
+  async upsertThread(input) {
+    const row = await findOrCreateExternalThread(input);
+    return { id: row.id };
+  },
+  async getHistory(threadId, limit) {
+    const data = await getThreadWithMessages(threadId);
+    if (!data) return [];
+    return data.messages.slice(-limit).map((m) => ({
+      sender: m.sender,
+      content: m.content,
+    }));
+  },
+  async appendMessage(input) {
+    await addThreadMessage(input);
+  },
+};
 
 /**
  * Resolves the role for an inbound event: the connection's explicit
@@ -138,9 +203,14 @@ export class ChannelDispatcher {
   /** Events whose submit failed: redeliveries are not rate limited or re-answered. */
   private readonly failedSubmits = new Set<string>();
   private readonly checkReadiness: () => LiveResearchReadiness;
+  private readonly authorizeExecution: typeof authorizeAgentExecution;
   private readonly submitDeps: SubmitResearchRunDeps;
   private readonly auditLog: NonNullable<ChannelDispatcherDeps["auditLog"]>;
   private readonly routeIntent: (input: RouteChatIntentInput) => Promise<ChatIntentDecision>;
+  private readonly executeUnified: (
+    request: UnifiedExecutionRequest,
+  ) => Promise<UnifiedExecutionResult>;
+  private readonly threadStore: ChannelThreadStore | null;
   private readonly appUrl: string;
 
   constructor(deps: ChannelDispatcherDeps = {}) {
@@ -150,15 +220,21 @@ export class ChannelDispatcher {
       new MattermostRateLimiter({ maxRequests: 10, windowMs: 60_000 });
     this.connectionLimiters = deps.connectionLimiters ?? new Map();
     this.checkReadiness = deps.checkReadiness ?? checkLiveResearchReadiness;
+    this.authorizeExecution = deps.authorizeExecution ?? authorizeAgentExecution;
+    this.auditLog = deps.auditLog ?? appendAuditLog;
     this.submitDeps = {
+      authorizeExecution: this.authorizeExecution,
+      auditLog: this.auditLog,
       createRun: deps.createRun,
       enqueueJob: deps.enqueueJob,
       markRunFailed: deps.markRunFailed,
     };
-    this.auditLog = deps.auditLog ?? appendAuditLog;
     this.routeIntent =
       deps.routeIntent ??
       ((input) => routeChatIntent(input, { useLlm: false }));
+    this.executeUnified = deps.executeUnified ?? executeUnifiedAgent;
+    this.threadStore =
+      deps.threadStore !== undefined ? deps.threadStore : DEFAULT_THREAD_STORE;
     this.appUrl = (deps.appUrl ?? process.env.NEXT_PUBLIC_APP_URL ?? "")
       .trim()
       .replace(/\/+$/, "");
@@ -215,13 +291,53 @@ export class ChannelDispatcher {
     const stripped = stripBotMention(bounded, event.botUsername);
     const sanitized = sanitizeUntrustedContent(stripped);
 
-    // 4. Least-privilege RBAC role mapping (zero escalation)
+    // 4. Least-privilege RBAC role mapping & single choke-point (zero escalation)
     const role = resolveChannelRole(event, adapter);
-    const allowedMcpServers = resolveAllowedMcpServers(role);
+    const targetAgentId =
+      adapter.config?.replyMode === "direct_agent" && adapter.config?.agentId
+        ? adapter.config.agentId
+        : (adapter.config?.agentId ?? "deep-researcher");
+    const channelCapabilities = await this.authorizeExecution(
+      {
+        actor: {
+          role,
+          userId: event.userId || event.userName,
+          teamId: event.teamDomain || undefined,
+        },
+        channel: {
+          platform: event.platform,
+          connectionId: event.connectionId,
+        },
+        agentId: targetAgentId,
+        requestedMcpServers: resolveAllowedMcpServers(role) ?? ["*"],
+        deniedAuditAction: "channel.capability_denied",
+        allowedAuditAction: "channel.capability_allowed",
+        throwOnDeny: false,
+      },
+      { auditLog: this.auditLog },
+    );
+    if (!channelCapabilities.allowed) {
+      await adapter.replyInThread({
+        channelId: event.channelId,
+        threadId,
+        message:
+          "Yêu cầu bị từ chối: kênh hoặc quyền hiện tại không được phép chạy agent này.",
+      });
+      return {
+        status: "denied",
+        connectionId: event.connectionId,
+        externalEventId: event.externalEventId,
+        role: channelCapabilities.effectiveRole,
+        agentId: channelCapabilities.agentId,
+        deniedReasons: channelCapabilities.deniedReasons,
+      };
+    }
+    const allowedMcpServers = channelCapabilities.allowedMcpServers;
 
     // 4b. Pre-queue intent gating (keep greetings/acks/vague pings out of Deep Research)
+    let intentDecision: ChatIntentDecision | null = null;
     if (stripped.length > 0) {
-      const intentDecision = await this.routeIntent({
+      intentDecision = await this.routeIntent({
         content: sanitized.sanitized,
         agentName: event.botUsername,
       });
@@ -297,6 +413,213 @@ export class ChannelDispatcher {
       };
     }
 
+    // 4c. Unified Agent Runtime mode (`replyMode: "direct_agent"` OR `intent: "tool_agent"`)
+    const isDirectAgentMode =
+      adapter.config?.replyMode === "direct_agent" &&
+      Boolean(adapter.config?.agentId);
+    const isToolAgentIntent = intentDecision?.intent === "tool_agent";
+    if (isDirectAgentMode || isToolAgentIntent) {
+      const boundAgentId = adapter.config?.agentId ?? "deep-researcher";
+      const safeUser = sanitizeInlineLabel(event.userName.replace(/^@/, "")).sanitized;
+      const directStartMs = Date.now();
+      const actorSource: ActorSource =
+        event.platform === "mattermost" || event.platform === "telegram"
+          ? event.platform
+          : "webhook";
+      let persistedThreadId: string | null = null;
+      let history: Array<{ sender: "user" | "assistant" | "system"; content: string }> = [];
+
+      if (this.threadStore) {
+        try {
+          const thread = await this.threadStore.upsertThread({
+            platform: event.platform,
+            connectionId: event.connectionId,
+            externalChannelId: event.channelId,
+            externalThreadId: threadId,
+            externalUserId: event.userId || safeUser,
+            title: sanitized.sanitized.slice(0, 80) || `${event.platform} thread`,
+            agentProfileId: boundAgentId,
+            role,
+          });
+          persistedThreadId = thread.id;
+          history = await this.threadStore.getHistory(thread.id, 8);
+          await this.threadStore.appendMessage({
+            threadId: thread.id,
+            sender: "user",
+            content: sanitized.sanitized,
+            meta: {
+              platform: event.platform,
+              connectionId: event.connectionId,
+              externalEventId: event.externalEventId,
+              userName: safeUser,
+            },
+          });
+        } catch (err) {
+          console.error(
+            "[channel-dispatcher] thread history load/save failed:",
+            scrubMattermostText(err instanceof Error ? err.message : String(err)),
+          );
+        }
+      }
+
+      try {
+        const result = await this.executeUnified({
+          agentId: boundAgentId,
+          mode: "tool_agent",
+          message: sanitized.sanitized,
+          threadId: persistedThreadId ?? threadId,
+          actor: {
+            userId: event.userId || safeUser,
+            role: channelCapabilities.effectiveRole,
+            teamIds: event.teamDomain ? [event.teamDomain.toLowerCase()] : [],
+            source: actorSource,
+          },
+          capabilities: channelCapabilities,
+          history,
+          contextMeta: {
+            platform: event.platform,
+            connectionId: event.connectionId,
+            channelId: event.channelId,
+            channelName: event.channelName,
+            teamDomain: event.teamDomain,
+            userName: safeUser,
+            externalThreadId: threadId,
+            visibility: "channel",
+          },
+        });
+        if (this.threadStore && persistedThreadId) {
+          try {
+            await this.threadStore.appendMessage({
+              threadId: persistedThreadId,
+              sender: "assistant",
+              content: result.reply,
+              meta: {
+                platform: event.platform,
+                connectionId: event.connectionId,
+                externalEventId: event.externalEventId,
+                intent: isToolAgentIntent ? "tool_agent" : "direct_agent",
+                agentId: result.agentId,
+                agentName: result.agentName,
+                modelUsed: result.modelUsed ?? null,
+                toolCalls: result.toolCalls,
+                pendingApprovals: result.pendingApprovals,
+                activity: result.activity,
+              },
+            });
+          } catch (err) {
+            console.error(
+              "[channel-dispatcher] assistant reply persist failed:",
+              scrubMattermostText(err instanceof Error ? err.message : String(err)),
+            );
+          }
+        }
+        await this.auditLog({
+          actorRole: role,
+          action: "channel.inbound_agent_replied",
+          targetType: "channel_event",
+          targetId: `${event.connectionId}:${event.externalEventId}`,
+          detail: {
+            connectionId: event.connectionId,
+            platform: event.platform,
+            agentId: result.agentId,
+            modelUsed: result.modelUsed ?? null,
+            threadId: persistedThreadId,
+            mode: result.mode,
+            toolCallCount: result.toolCalls.length,
+            pendingApprovalCount: result.pendingApprovals.length,
+          },
+        });
+        await adapter.replyInThread({
+          channelId: event.channelId,
+          threadId,
+          message: result.reply,
+        });
+        return {
+          status: "agent_replied",
+          connectionId: event.connectionId,
+          externalEventId: event.externalEventId,
+          role,
+          agentId: result.agentId,
+        };
+      } catch (err) {
+        const safeErr = scrubMattermostText(
+          err instanceof Error ? err.message : String(err),
+        );
+        if (this.threadStore && persistedThreadId) {
+          try {
+            await this.threadStore.appendMessage({
+              threadId: persistedThreadId,
+              sender: "assistant",
+              content:
+                "Chưa gọi được agent để phản hồi lúc này. Vui lòng kiểm tra model/API key hoặc thử lại sau.",
+              meta: {
+                platform: event.platform,
+                connectionId: event.connectionId,
+                externalEventId: event.externalEventId,
+                agentId: boundAgentId,
+                activity: {
+                  kind: "tool_agent",
+                  status: "failed",
+                  summaryLine: `Lỗi khi gọi agent ${boundAgentId}`,
+                  durationMs: Math.max(0, Date.now() - directStartMs),
+                  errorMessage: safeErr,
+                  steps: [
+                    {
+                      label: "Nhận tin nhắn & lọc an toàn",
+                      detail: `${event.platform} · @${safeUser}`,
+                      status: "done",
+                    },
+                    {
+                      label: "Nạp ngữ cảnh hội thoại",
+                      detail: `${history.length} tin trước đó`,
+                      status: "done",
+                    },
+                    {
+                      label: `Gọi agent ${boundAgentId}`,
+                      detail: safeErr.slice(0, 180),
+                      status: "failed",
+                    },
+                  ],
+                },
+              },
+            });
+          } catch (persistErr) {
+            console.error(
+              "[channel-dispatcher] failed reply persist failed:",
+              scrubMattermostText(
+                persistErr instanceof Error ? persistErr.message : String(persistErr),
+              ),
+            );
+          }
+        }
+        await this.auditLog({
+          actorRole: role,
+          action: "channel.inbound_agent_error",
+          targetType: "channel_event",
+          targetId: `${event.connectionId}:${event.externalEventId}`,
+          detail: {
+            connectionId: event.connectionId,
+            platform: event.platform,
+            agentId: boundAgentId,
+            error: safeErr,
+          },
+        });
+        await adapter.replyInThread({
+          channelId: event.channelId,
+          threadId,
+          message:
+            "Chưa gọi được agent để phản hồi lúc này. Vui lòng kiểm tra model/API key hoặc thử lại sau.",
+        });
+        return {
+          status: "direct_reply",
+          connectionId: event.connectionId,
+          externalEventId: event.externalEventId,
+          role,
+          agentId: boundAgentId,
+        };
+      }
+    }
+
     // 5. Fail-closed readiness check
     const readiness = this.checkReadiness();
     if (!readiness.ready) {
@@ -341,12 +664,21 @@ export class ChannelDispatcher {
     try {
       ({ runId } = await submitResearchRun(
         {
+          capabilities: channelCapabilities,
+          ownerUserId: event.userId || safeUser,
+          visibility: "channel",
           job: {
             query: enrichedQuery,
-            maxSubAgents: 3,
+            maxSubAgents: Math.min(3, channelCapabilities.maxSubAgents),
             mode: "live",
-            role,
+            role: channelCapabilities.effectiveRole,
+            agentId: channelCapabilities.agentId,
+            platform: event.platform,
+            connectionId: event.connectionId,
             allowedMcpServers,
+            allowedTools: channelCapabilities.allowedTools,
+            allowedSkills: channelCapabilities.allowedSkills,
+            allowDynamicSubAgents: channelCapabilities.allowDynamicSubAgents,
           },
           audit: (id) =>
             this.auditLog({

@@ -13,6 +13,7 @@ import {
   type AgentProfile,
   type SkillSummary,
 } from "./components/agent-drawer";
+import { LessonsPanel } from "./components/lessons-panel";
 import { PromptsPanel } from "./components/prompts-panel";
 import { ToolsPanel } from "./components/tools-panel";
 
@@ -25,7 +26,7 @@ const BLOCK_REASON_LABELS: Record<string, string> = {
 
 export default function AgentsPage() {
   const { t, intlLocale } = useI18n();
-  const [tab, setTab] = useState<"agents" | "prompts" | "skills" | "tools">("agents");
+  const [tab, setTab] = useState<"agents" | "prompts" | "skills" | "tools" | "memories">("agents");
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [servers, setServers] = useState<McpServerSummary[]>([]);
@@ -200,7 +201,7 @@ export default function AgentsPage() {
         </div>
 
         <div className="mt-5 inline-flex flex-wrap rounded-md border border-line bg-surface p-0.5">
-          {(["agents", "prompts", "skills", "tools"] as const).map((tabKey) => (
+          {(["agents", "prompts", "skills", "tools", "memories"] as const).map((tabKey) => (
             <button
               key={tabKey}
               type="button"
@@ -221,7 +222,9 @@ export default function AgentsPage() {
                   ? "Prompts"
                   : tabKey === "skills"
                     ? t.agents.tabSkills
-                    : "Tools"}
+                    : tabKey === "tools"
+                      ? "Tools"
+                      : "Ký ức"}
             </button>
           ))}
         </div>
@@ -231,6 +234,8 @@ export default function AgentsPage() {
         )}
 
         {tab === "tools" && <ToolsPanel />}
+
+        {tab === "memories" && <LessonsPanel />}
 
         {showAddSkill && tab === "skills" && (
           <form

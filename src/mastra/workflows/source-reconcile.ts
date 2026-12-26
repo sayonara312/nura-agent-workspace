@@ -174,6 +174,10 @@ export function reconcileSources<
         url: record.url,
         title: record.title.slice(0, 300),
         snippet: record.snippet.slice(0, 2000),
+        ...(citation.sourceType ? { sourceType: citation.sourceType } : {}),
+        ...(citation.publishedAt || record.publishedDate
+          ? { publishedAt: citation.publishedAt ?? record.publishedDate }
+          : {}),
         publishedDate: record.publishedDate,
       });
     } else if (oldest === undefined && returnedVerbatim(citation.url, sources.text)) {

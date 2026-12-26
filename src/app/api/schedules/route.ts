@@ -4,6 +4,12 @@ import { appendAuditLog } from "@/db/governance-repository";
 import { getAgentProfileById } from "@/db/platform-repository";
 import { createSchedule, listSchedules } from "@/db/repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
+import { validateScheduleTemplate } from "@/mastra/schedules/resolve-job";
+
+const scheduleParamsSchema = z
+  .record(z.string().min(1).max(64), z.string().max(500))
+  .nullable()
+  .optional();
 
 const createSchema = z.object({
   name: z.string().min(2).max(100),
@@ -13,6 +19,7 @@ const createSchema = z.object({
   role: z.enum(["viewer", "product", "infra", "admin"]).default("viewer"),
   maxSubAgents: z.number().int().min(1).max(5).default(3),
   agentId: z.string().min(1).max(80).nullable().optional(),
+  params: scheduleParamsSchema,
   enabled: z.boolean().default(true),
 });
 
@@ -79,10 +86,30 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const normalizedParams =
+    parsed.data.params && Object.keys(parsed.data.params).length > 0
+      ? parsed.data.params
+      : null;
+  const templateCheck = validateScheduleTemplate(
+    parsed.data.query,
+    normalizedParams,
+  );
+  if (!templateCheck.ok) {
+    return NextResponse.json(
+      {
+        error: `Undefined template parameter(s): ${templateCheck.missingKeys
+          .map((k) => `{{${k}}}`)
+          .join(", ")}`,
+      },
+      { status: 400 },
+    );
+  }
+
   try {
     const schedule = await createSchedule({
       ...parsed.data,
       agentId: normalizedAgentId,
+      paramsJson: normalizedParams ? JSON.stringify(normalizedParams) : null,
       createdByRole: auth.role,
     });
     await appendAuditLog({

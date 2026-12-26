@@ -1,5 +1,13 @@
 import crypto from "node:crypto";
-import { asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, or, sql } from "drizzle-orm";
+import {
+  ActorForbiddenError,
+  canDeleteThread,
+  canReadThread,
+  canWriteThread,
+  type ActorContext,
+  type ThreadVisibility,
+} from "@/mastra/auth/actor";
 import type { AgentRole } from "@/mastra/auth/scopes";
 import { db, ensureDbInitialized } from "./index";
 import {
@@ -34,7 +42,10 @@ export interface AgentProfileRecord {
   modelRole: AgentProfileRow["modelRole"];
   tokenBudget: number;
   allowedMcpServers: string[];
+  allowedTools: string[];
   skillIds: string[];
+  allowDynamicSubAgents: boolean;
+  maxSubAgents: number;
   promptVersion: number;
   enabled: boolean;
   isSystem: boolean;
@@ -82,7 +93,10 @@ function toAgentRecord(row: AgentProfileRow): AgentProfileRecord {
     modelRole: row.modelRole,
     tokenBudget: row.tokenBudget,
     allowedMcpServers: parseArray(row.allowedMcpServersJson),
+    allowedTools: parseArray(row.allowedToolsJson),
     skillIds: parseArray(row.skillIdsJson),
+    allowDynamicSubAgents: Boolean(row.allowDynamicSubAgents),
+    maxSubAgents: Math.max(1, Math.min(5, Math.trunc(row.maxSubAgents ?? 5))),
     promptVersion: row.promptVersion,
     enabled: row.enabled,
     isSystem: row.isSystem,
@@ -166,11 +180,15 @@ export async function createAgentProfile(input: {
   modelRole?: AgentProfileRow["modelRole"];
   tokenBudget?: number;
   allowedMcpServers?: string[];
+  allowedTools?: string[];
   skillIds?: string[];
+  allowDynamicSubAgents?: boolean;
+  maxSubAgents?: number;
 }): Promise<AgentProfileRecord> {
   await ensureDbInitialized();
   const now = new Date().toISOString();
   const id = input.id?.trim() ? slugifyId(input.id) : slugifyId(input.name);
+  const clampedMaxSub = Math.max(1, Math.min(5, Math.trunc(input.maxSubAgents ?? 5)));
   const row: AgentProfileRow = {
     id,
     name: input.name.trim(),
@@ -179,7 +197,10 @@ export async function createAgentProfile(input: {
     modelRole: input.modelRole ?? "researcher",
     tokenBudget: input.tokenBudget ?? 6000,
     allowedMcpServersJson: JSON.stringify(input.allowedMcpServers ?? []),
+    allowedToolsJson: JSON.stringify(input.allowedTools ?? ["*"]),
     skillIdsJson: JSON.stringify(input.skillIds ?? []),
+    allowDynamicSubAgents: input.allowDynamicSubAgents ?? true,
+    maxSubAgents: clampedMaxSub,
     promptVersion: 1,
     enabled: true,
     isSystem: false,
@@ -212,7 +233,10 @@ export async function updateAgentProfile(
     modelRole: AgentProfileRow["modelRole"];
     tokenBudget: number;
     allowedMcpServers: string[];
+    allowedTools: string[];
     skillIds: string[];
+    allowDynamicSubAgents: boolean;
+    maxSubAgents: number;
     enabled: boolean;
   }>,
 ): Promise<AgentProfileRecord | null> {
@@ -245,8 +269,17 @@ export async function updateAgentProfile(
       ...(patch.allowedMcpServers !== undefined
         ? { allowedMcpServersJson: JSON.stringify(patch.allowedMcpServers) }
         : {}),
+      ...(patch.allowedTools !== undefined
+        ? { allowedToolsJson: JSON.stringify(patch.allowedTools) }
+        : {}),
       ...(patch.skillIds !== undefined
         ? { skillIdsJson: JSON.stringify(patch.skillIds) }
+        : {}),
+      ...(patch.allowDynamicSubAgents !== undefined
+        ? { allowDynamicSubAgents: patch.allowDynamicSubAgents }
+        : {}),
+      ...(patch.maxSubAgents !== undefined
+        ? { maxSubAgents: Math.max(1, Math.min(5, Math.trunc(patch.maxSubAgents))) }
         : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
       promptVersion: nextVersion,
@@ -472,6 +505,14 @@ export async function createThread(input: {
   title: string;
   agentProfileId?: string | null;
   role?: AgentRole;
+  ownerUserId?: string | null;
+  teamId?: string | null;
+  visibility?: ThreadVisibility;
+  platform?: string;
+  connectionId?: string | null;
+  externalChannelId?: string | null;
+  externalThreadId?: string | null;
+  externalUserId?: string | null;
 }): Promise<ThreadRow> {
   await ensureDbInitialized();
   const now = new Date().toISOString();
@@ -480,6 +521,14 @@ export async function createThread(input: {
     title: input.title.trim().slice(0, 120) || "New thread",
     agentProfileId: input.agentProfileId ?? "deep-researcher",
     role: input.role ?? "viewer",
+    ownerUserId: input.ownerUserId ?? null,
+    teamId: input.teamId ?? null,
+    visibility: input.visibility ?? "private",
+    platform: input.platform?.trim() || "web",
+    connectionId: input.connectionId ?? null,
+    externalChannelId: input.externalChannelId ?? null,
+    externalThreadId: input.externalThreadId ?? null,
+    externalUserId: input.externalUserId ?? null,
     createdAt: now,
     updatedAt: now,
   };
@@ -487,16 +536,133 @@ export async function createThread(input: {
   return row;
 }
 
-export async function listThreads(limit = 40): Promise<ThreadRow[]> {
+/**
+ * Finds an existing cross-platform thread by `(connectionId, externalThreadId)`
+ * or creates one idempotently so multi-turn replies share one thread.
+ */
+export async function findOrCreateExternalThread(input: {
+  platform: string;
+  connectionId: string;
+  externalChannelId: string;
+  externalThreadId: string;
+  externalUserId?: string | null;
+  ownerUserId?: string | null;
+  teamId?: string | null;
+  visibility?: ThreadVisibility;
+  title: string;
+  agentProfileId?: string | null;
+  role?: AgentRole;
+}): Promise<ThreadRow> {
   await ensureDbInitialized();
-  return db
+  const [existing] = await db
     .select()
     .from(threads)
-    .orderBy(desc(threads.updatedAt))
-    .limit(limit);
+    .where(
+      and(
+        eq(threads.connectionId, input.connectionId),
+        eq(threads.externalThreadId, input.externalThreadId),
+      ),
+    )
+    .limit(1);
+  if (existing) return existing;
+
+  const now = new Date().toISOString();
+  const row: ThreadRow = {
+    id: crypto.randomUUID(),
+    title: input.title.trim().slice(0, 120) || `${input.platform} thread`,
+    agentProfileId: input.agentProfileId ?? null,
+    role: input.role ?? "viewer",
+    ownerUserId: input.ownerUserId ?? input.externalUserId ?? null,
+    teamId: input.teamId ?? null,
+    visibility: input.visibility ?? "channel",
+    platform: input.platform.trim() || "external",
+    connectionId: input.connectionId,
+    externalChannelId: input.externalChannelId,
+    externalThreadId: input.externalThreadId,
+    externalUserId: input.externalUserId ?? null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.insert(threads).values(row).onConflictDoNothing();
+
+  const [resolved] = await db
+    .select()
+    .from(threads)
+    .where(
+      and(
+        eq(threads.connectionId, input.connectionId),
+        eq(threads.externalThreadId, input.externalThreadId),
+      ),
+    )
+    .limit(1);
+  return resolved ?? row;
 }
 
-export async function getThreadWithMessages(threadId: string): Promise<{
+export interface ListThreadsFilter {
+  limit?: number;
+  platform?: string;
+  agentProfileId?: string;
+  visibility?: ThreadVisibility | "all";
+  q?: string;
+  actor?: ActorContext;
+}
+
+export async function listThreads(
+  limitOrFilter: number | ListThreadsFilter = 40,
+): Promise<ThreadRow[]> {
+  await ensureDbInitialized();
+  const filter: ListThreadsFilter =
+    typeof limitOrFilter === "number" ? { limit: limitOrFilter } : limitOrFilter;
+  const limit = Math.min(Math.max(filter.limit ?? 40, 1), 200);
+  const conditions = [];
+
+  if (filter.platform && filter.platform !== "all") {
+    conditions.push(eq(threads.platform, filter.platform.trim().toLowerCase()));
+  }
+  if (filter.agentProfileId && filter.agentProfileId !== "all") {
+    conditions.push(eq(threads.agentProfileId, filter.agentProfileId.trim()));
+  }
+  if (filter.visibility && filter.visibility !== "all") {
+    conditions.push(eq(threads.visibility, filter.visibility));
+  }
+  const search = filter.q?.trim();
+  if (search) {
+    const pattern = `%${search.replace(/[%_]/g, "")}%`;
+    const matchingMsgRows = await db
+      .select({ threadId: messages.threadId })
+      .from(messages)
+      .where(like(messages.content, pattern))
+      .limit(200);
+    const msgThreadIds = Array.from(
+      new Set(matchingMsgRows.map((r) => r.threadId)),
+    );
+    if (msgThreadIds.length > 0) {
+      conditions.push(
+        or(
+          like(sql`lower(${threads.title})`, pattern.toLowerCase()),
+          inArray(threads.id, msgThreadIds),
+        ),
+      );
+    } else {
+      conditions.push(like(sql`lower(${threads.title})`, pattern.toLowerCase()));
+    }
+  }
+
+  const rows = await db
+    .select()
+    .from(threads)
+    .where(conditions.length > 0 ? and(...conditions) : undefined)
+    .orderBy(desc(threads.updatedAt))
+    .limit(filter.actor ? Math.min(limit * 4, 500) : limit);
+
+  if (!filter.actor) return rows;
+  return rows.filter((row) => canReadThread(filter.actor!, row)).slice(0, limit);
+}
+
+export async function getThreadWithMessages(
+  threadId: string,
+  actor?: ActorContext,
+): Promise<{
   thread: ThreadRow;
   messages: ThreadMessageRecord[];
 } | null> {
@@ -507,6 +673,10 @@ export async function getThreadWithMessages(threadId: string): Promise<{
     .where(eq(threads.id, threadId))
     .limit(1);
   if (!thread) return null;
+
+  if (actor && !canReadThread(actor, thread)) {
+    throw new ActorForbiddenError("thread", threadId);
+  }
 
   const rows = await db
     .select()
@@ -543,8 +713,49 @@ export async function addThreadMessage(input: {
   return toMessageRecord(row);
 }
 
-export async function deleteThread(threadId: string): Promise<boolean> {
+export async function updateThreadTitle(
+  threadId: string,
+  title: string,
+  actor?: ActorContext,
+): Promise<ThreadRow | null> {
   await ensureDbInitialized();
+  const normalized = title.trim().slice(0, 120);
+  if (!normalized) return null;
+  if (actor) {
+    const [existing] = await db
+      .select()
+      .from(threads)
+      .where(eq(threads.id, threadId))
+      .limit(1);
+    if (!existing) return null;
+    if (!canWriteThread(actor, existing)) {
+      throw new ActorForbiddenError("thread", threadId);
+    }
+  }
+  const [updated] = await db
+    .update(threads)
+    .set({ title: normalized, updatedAt: new Date().toISOString() })
+    .where(eq(threads.id, threadId))
+    .returning();
+  return updated ?? null;
+}
+
+export async function deleteThread(
+  threadId: string,
+  actor?: ActorContext,
+): Promise<boolean> {
+  await ensureDbInitialized();
+  if (actor) {
+    const [existing] = await db
+      .select()
+      .from(threads)
+      .where(eq(threads.id, threadId))
+      .limit(1);
+    if (!existing) return false;
+    if (!canDeleteThread(actor, existing)) {
+      throw new ActorForbiddenError("thread", threadId);
+    }
+  }
   const deleted = await db
     .delete(threads)
     .where(eq(threads.id, threadId))

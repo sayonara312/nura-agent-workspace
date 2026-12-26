@@ -1,6 +1,12 @@
 import crypto from "node:crypto";
 import { Cron } from "croner";
 import { and, asc, desc, eq, gte, lte, ne } from "drizzle-orm";
+import {
+  ActorForbiddenError,
+  canReadRun,
+  type ActorContext,
+  type ThreadVisibility,
+} from "@/mastra/auth/actor";
 import type { AgentRole } from "@/mastra/auth/scopes";
 import { sanitizeUntrustedContent } from "@/mastra/security/prompt-guard";
 import type {
@@ -29,6 +35,9 @@ export interface RunSummary {
   mode: "live" | "demo";
   status: RunStatus;
   maxSubAgents: number;
+  ownerUserId: string | null;
+  role: AgentRole;
+  visibility: ThreadVisibility;
   title: string | null;
   score: number | null;
   createdAt: string;
@@ -64,6 +73,9 @@ export async function createResearchRun(input: {
   query: string;
   mode: "live" | "demo";
   maxSubAgents: number;
+  ownerUserId?: string | null;
+  role?: AgentRole;
+  visibility?: ThreadVisibility;
 }): Promise<string> {
   await ensureDbInitialized();
   const id = crypto.randomUUID();
@@ -75,6 +87,9 @@ export async function createResearchRun(input: {
     mode: input.mode,
     status: "queued",
     maxSubAgents: input.maxSubAgents,
+    ownerUserId: input.ownerUserId ?? null,
+    role: input.role ?? "viewer",
+    visibility: input.visibility ?? "private",
     createdAt: now,
     updatedAt: now,
   });
@@ -160,15 +175,19 @@ export async function saveRunCitations(
   }
 }
 
-export async function listResearchRuns(limit = 20): Promise<RunSummary[]> {
+export async function listResearchRuns(
+  limit = 20,
+  actor?: ActorContext,
+): Promise<RunSummary[]> {
   await ensureDbInitialized();
   const rows = await db
     .select()
     .from(researchRuns)
     .orderBy(desc(researchRuns.createdAt))
-    .limit(limit);
+    .limit(actor ? Math.min(limit * 4, 200) : limit);
 
-  return rows.map((row) => {
+  const visible = actor ? rows.filter((row) => canReadRun(actor, row)).slice(0, limit) : rows;
+  return visible.map((row) => {
     const report = safeJsonParse<ResearchReport>(row.reportJson);
     const critique = safeJsonParse<CritiqueResult>(row.critiqueJson);
     return {
@@ -177,6 +196,9 @@ export async function listResearchRuns(limit = 20): Promise<RunSummary[]> {
       mode: row.mode,
       status: row.status,
       maxSubAgents: row.maxSubAgents,
+      ownerUserId: row.ownerUserId,
+      role: row.role,
+      visibility: row.visibility,
       title: report?.title ?? null,
       score: critique?.score ?? null,
       createdAt: row.createdAt,
@@ -187,6 +209,7 @@ export async function listResearchRuns(limit = 20): Promise<RunSummary[]> {
 
 export async function getResearchRunById(
   runId: string,
+  actor?: ActorContext,
 ): Promise<RunDetail | null> {
   await ensureDbInitialized();
   const [row] = await db
@@ -196,6 +219,9 @@ export async function getResearchRunById(
     .limit(1);
 
   if (!row) return null;
+  if (actor && !canReadRun(actor, row)) {
+    throw new ActorForbiddenError("run", runId);
+  }
 
   const [steps, citations] = await Promise.all([
     db
@@ -220,6 +246,9 @@ export async function getResearchRunById(
     mode: row.mode,
     status: row.status,
     maxSubAgents: row.maxSubAgents,
+    ownerUserId: row.ownerUserId,
+    role: row.role,
+    visibility: row.visibility,
     title: report?.title ?? null,
     score: critique?.score ?? null,
     createdAt: row.createdAt,
@@ -258,7 +287,25 @@ export async function deleteResearchRun(runId: string): Promise<boolean> {
 export type LessonStatus = AgentLessonRow["status"];
 export type LessonKind = AgentLessonRow["kind"];
 
-export async function createAgentLesson(input: {
+function normalizeLessonField(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+export function normalizeLessonDedupKey(input: {
+  domain: string;
+  kind?: LessonKind;
+  title: string;
+  lessonRule: string;
+}): string {
+  return [
+    normalizeLessonField(input.domain || "general"),
+    normalizeLessonField(input.kind ?? "lesson"),
+    normalizeLessonField(input.title),
+    normalizeLessonField(input.lessonRule),
+  ].join("||");
+}
+
+export async function createAgentLessonWithMeta(input: {
   domain: string;
   kind?: LessonKind;
   title: string;
@@ -266,13 +313,33 @@ export async function createAgentLesson(input: {
   lessonRule: string;
   status?: LessonStatus;
   sourceRunId?: string | null;
-}): Promise<AgentLessonRow> {
+}): Promise<{ lesson: AgentLessonRow; duplicate: boolean }> {
   await ensureDbInitialized();
+  const normalizedDomain = input.domain.trim() || "general";
+  const normalizedKind: LessonKind = input.kind ?? "lesson";
+  const dedupKey = normalizeLessonDedupKey({
+    domain: normalizedDomain,
+    kind: normalizedKind,
+    title: input.title,
+    lessonRule: input.lessonRule,
+  });
+
+  const existingRows = await db
+    .select()
+    .from(agentLessons)
+    .orderBy(desc(agentLessons.updatedAt));
+  const match = existingRows.find(
+    (row) => normalizeLessonDedupKey(row) === dedupKey,
+  );
+  if (match) {
+    return { lesson: match, duplicate: true };
+  }
+
   const now = new Date().toISOString();
   const row: AgentLessonRow = {
     id: crypto.randomUUID(),
-    domain: input.domain.trim() || "general",
-    kind: input.kind ?? "lesson",
+    domain: normalizedDomain,
+    kind: normalizedKind,
     title: input.title.trim(),
     failurePattern: input.failurePattern.trim(),
     lessonRule: input.lessonRule.trim(),
@@ -282,7 +349,20 @@ export async function createAgentLesson(input: {
     updatedAt: now,
   };
   await db.insert(agentLessons).values(row);
-  return row;
+  return { lesson: row, duplicate: false };
+}
+
+export async function createAgentLesson(input: {
+  domain: string;
+  kind?: LessonKind;
+  title: string;
+  failurePattern: string;
+  lessonRule: string;
+  status?: LessonStatus;
+  sourceRunId?: string | null;
+}): Promise<AgentLessonRow> {
+  const { lesson } = await createAgentLessonWithMeta(input);
+  return lesson;
 }
 
 export async function listAgentLessons(
@@ -338,17 +418,41 @@ export async function getApprovedLessonsForContext(
     .limit(limit);
 }
 
+export async function updateAgentLesson(
+  id: string,
+  patch: {
+    domain?: string;
+    kind?: LessonKind;
+    title?: string;
+    failurePattern?: string;
+    lessonRule?: string;
+    status?: LessonStatus;
+  },
+): Promise<AgentLessonRow | null> {
+  await ensureDbInitialized();
+  const updates: Partial<AgentLessonRow> = {
+    updatedAt: new Date().toISOString(),
+  };
+  if (patch.domain !== undefined) updates.domain = patch.domain.trim() || "general";
+  if (patch.kind !== undefined) updates.kind = patch.kind;
+  if (patch.title !== undefined) updates.title = patch.title.trim();
+  if (patch.failurePattern !== undefined) updates.failurePattern = patch.failurePattern.trim();
+  if (patch.lessonRule !== undefined) updates.lessonRule = patch.lessonRule.trim();
+  if (patch.status !== undefined) updates.status = patch.status;
+
+  const [updated] = await db
+    .update(agentLessons)
+    .set(updates)
+    .where(eq(agentLessons.id, id))
+    .returning();
+  return updated ?? null;
+}
+
 export async function updateAgentLessonStatus(
   id: string,
   status: LessonStatus,
 ): Promise<AgentLessonRow | null> {
-  await ensureDbInitialized();
-  const [updated] = await db
-    .update(agentLessons)
-    .set({ status, updatedAt: new Date().toISOString() })
-    .where(eq(agentLessons.id, id))
-    .returning();
-  return updated ?? null;
+  return updateAgentLesson(id, { status });
 }
 
 export async function deleteAgentLesson(id: string): Promise<boolean> {
@@ -384,6 +488,7 @@ export async function createSchedule(input: {
   createdByRole?: AgentRole;
   maxSubAgents?: number;
   agentId?: string | null;
+  paramsJson?: string | null;
   enabled?: boolean;
 }): Promise<ResearchScheduleRow> {
   await ensureDbInitialized();
@@ -402,6 +507,7 @@ export async function createSchedule(input: {
     createdByRole: input.createdByRole ?? role,
     maxSubAgents: input.maxSubAgents ?? 3,
     agentId: input.agentId?.trim() || null,
+    paramsJson: input.paramsJson ?? null,
     enabled: input.enabled ?? true,
     lastRunAt: null,
     lastRunId: null,
@@ -460,6 +566,7 @@ export async function updateSchedule(
     role?: AgentRole;
     maxSubAgents?: number;
     agentId?: string | null;
+    paramsJson?: string | null;
   },
 ): Promise<ResearchScheduleRow | null> {
   await ensureDbInitialized();
@@ -491,6 +598,9 @@ export async function updateSchedule(
         : {}),
       ...(patch.agentId !== undefined
         ? { agentId: patch.agentId?.trim() || null }
+        : {}),
+      ...(patch.paramsJson !== undefined
+        ? { paramsJson: patch.paramsJson }
         : {}),
       nextRunAt,
       updatedAt: new Date().toISOString(),

@@ -16,7 +16,7 @@ import {
   shouldRespondToMattermostPost,
   type MattermostConfig,
   type MattermostPost,
-} from "@/mastra/integrations/mattermost-shared";
+} from "@/mastra/channels/adapters/mattermost-shared";
 import type { WebSocketLike } from "@/worker/mattermost-ws-worker";
 import type {
   ChannelAdapter,

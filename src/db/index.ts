@@ -42,6 +42,9 @@ export function ensureDbInitialized(): Promise<void> {
           mode TEXT NOT NULL,
           status TEXT NOT NULL,
           max_sub_agents INTEGER NOT NULL,
+          owner_user_id TEXT,
+          role TEXT NOT NULL DEFAULT 'viewer',
+          visibility TEXT NOT NULL DEFAULT 'private',
           plan_json TEXT,
           critique_json TEXT,
           report_json TEXT,
@@ -50,6 +53,24 @@ export function ensureDbInitialized(): Promise<void> {
           updated_at TEXT NOT NULL
         );
       `);
+      // Backfill ActorContext isolation columns on pre-existing research_runs.
+      const runCols = await client.execute(`PRAGMA table_info(research_runs);`);
+      const runColNames = new Set(
+        runCols.rows.map((r) => String((r as Record<string, unknown>).name)),
+      );
+      if (!runColNames.has("owner_user_id")) {
+        await client.execute(`ALTER TABLE research_runs ADD COLUMN owner_user_id TEXT;`);
+      }
+      if (!runColNames.has("role")) {
+        await client.execute(
+          `ALTER TABLE research_runs ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer';`,
+        );
+      }
+      if (!runColNames.has("visibility")) {
+        await client.execute(
+          `ALTER TABLE research_runs ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private';`,
+        );
+      }
       await client.execute(`
         CREATE TABLE IF NOT EXISTS research_steps (
           id TEXT PRIMARY KEY NOT NULL,
@@ -99,6 +120,7 @@ export function ensureDbInitialized(): Promise<void> {
           created_by_role TEXT NOT NULL DEFAULT 'viewer',
           max_sub_agents INTEGER NOT NULL,
           agent_id TEXT,
+          params_json TEXT,
           enabled INTEGER NOT NULL,
           last_run_at TEXT,
           last_run_id TEXT,
@@ -125,6 +147,14 @@ export function ensureDbInitialized(): Promise<void> {
           `ALTER TABLE research_schedules ADD COLUMN agent_id TEXT;`,
         );
       }
+      const hasParamsJson = scheduleCols.rows.some(
+        (r) => String((r as Record<string, unknown>).name) === "params_json",
+      );
+      if (!hasParamsJson) {
+        await client.execute(
+          `ALTER TABLE research_schedules ADD COLUMN params_json TEXT;`,
+        );
+      }
       await client.execute(`
         CREATE TABLE IF NOT EXISTS agent_profiles (
           id TEXT PRIMARY KEY NOT NULL,
@@ -134,7 +164,10 @@ export function ensureDbInitialized(): Promise<void> {
           model_role TEXT NOT NULL,
           token_budget INTEGER NOT NULL,
           allowed_mcp_servers_json TEXT NOT NULL,
+          allowed_tools_json TEXT NOT NULL DEFAULT '["*"]',
           skill_ids_json TEXT NOT NULL,
+          allow_dynamic_sub_agents INTEGER NOT NULL DEFAULT 1,
+          max_sub_agents INTEGER NOT NULL DEFAULT 5,
           prompt_version INTEGER NOT NULL,
           enabled INTEGER NOT NULL,
           is_system INTEGER NOT NULL,
@@ -142,6 +175,26 @@ export function ensureDbInitialized(): Promise<void> {
           updated_at TEXT NOT NULL
         );
       `);
+      // Backfill capability/sub-agent policy columns on pre-existing agent_profiles.
+      const agentCols = await client.execute(`PRAGMA table_info(agent_profiles);`);
+      const agentColNames = new Set(
+        agentCols.rows.map((r) => String((r as Record<string, unknown>).name)),
+      );
+      if (!agentColNames.has("allowed_tools_json")) {
+        await client.execute(
+          `ALTER TABLE agent_profiles ADD COLUMN allowed_tools_json TEXT NOT NULL DEFAULT '["*"]';`,
+        );
+      }
+      if (!agentColNames.has("allow_dynamic_sub_agents")) {
+        await client.execute(
+          `ALTER TABLE agent_profiles ADD COLUMN allow_dynamic_sub_agents INTEGER NOT NULL DEFAULT 1;`,
+        );
+      }
+      if (!agentColNames.has("max_sub_agents")) {
+        await client.execute(
+          `ALTER TABLE agent_profiles ADD COLUMN max_sub_agents INTEGER NOT NULL DEFAULT 5;`,
+        );
+      }
       await client.execute(`
         CREATE TABLE IF NOT EXISTS skills (
           id TEXT PRIMARY KEY NOT NULL,
@@ -161,9 +214,49 @@ export function ensureDbInitialized(): Promise<void> {
           title TEXT NOT NULL,
           agent_profile_id TEXT,
           role TEXT NOT NULL,
+          owner_user_id TEXT,
+          team_id TEXT,
+          visibility TEXT NOT NULL DEFAULT 'private',
+          platform TEXT NOT NULL DEFAULT 'web',
+          connection_id TEXT,
+          external_channel_id TEXT,
+          external_thread_id TEXT,
+          external_user_id TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+      `);
+      // Backfill unified cross-platform source columns on pre-existing databases.
+      const threadCols = await client.execute(`PRAGMA table_info(threads);`);
+      const threadColNames = new Set(
+        threadCols.rows.map((r) => String((r as Record<string, unknown>).name)),
+      );
+      if (!threadColNames.has("platform")) {
+        await client.execute(
+          `ALTER TABLE threads ADD COLUMN platform TEXT NOT NULL DEFAULT 'web';`,
+        );
+      }
+      for (const col of [
+        "owner_user_id",
+        "team_id",
+        "connection_id",
+        "external_channel_id",
+        "external_thread_id",
+        "external_user_id",
+      ]) {
+        if (!threadColNames.has(col)) {
+          await client.execute(`ALTER TABLE threads ADD COLUMN ${col} TEXT;`);
+        }
+      }
+      if (!threadColNames.has("visibility")) {
+        await client.execute(
+          `ALTER TABLE threads ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private';`,
+        );
+      }
+      await client.execute(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_threads_external_thread
+        ON threads (connection_id, external_thread_id)
+        WHERE connection_id IS NOT NULL AND external_thread_id IS NOT NULL;
       `);
       await client.execute(`
         CREATE TABLE IF NOT EXISTS messages (
@@ -287,6 +380,30 @@ export function ensureDbInitialized(): Promise<void> {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_versions_agent_version
         ON prompt_versions (agent_id, version);
       `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS channel_grants (
+          id TEXT PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL,
+          platform TEXT NOT NULL,
+          connection_id TEXT,
+          scope_label TEXT NOT NULL DEFAULT '',
+          user_id TEXT,
+          team_id TEXT,
+          default_role TEXT NOT NULL DEFAULT 'viewer',
+          allowed_agents_json TEXT NOT NULL,
+          allowed_mcp_servers_json TEXT NOT NULL,
+          allowed_tools_json TEXT NOT NULL,
+          allowed_skills_json TEXT NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          version INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE INDEX IF NOT EXISTS idx_channel_grants_platform_conn
+        ON channel_grants (platform, connection_id);
+      `);
 
       const now = new Date().toISOString();
       const seedAgents = [
@@ -331,8 +448,8 @@ export function ensureDbInitialized(): Promise<void> {
       for (const a of seedAgents) {
         await client.execute({
           sql: `INSERT OR IGNORE INTO agent_profiles
-            (id, name, description, role_prompt, model_role, token_budget, allowed_mcp_servers_json, skill_ids_json, prompt_version, enabled, is_system, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`,
+            (id, name, description, role_prompt, model_role, token_budget, allowed_mcp_servers_json, allowed_tools_json, skill_ids_json, allow_dynamic_sub_agents, max_sub_agents, prompt_version, enabled, is_system, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, '["*"]', ?, 1, 5, 1, 1, ?, ?, ?)`,
           args: [
             a.id,
             a.name,
@@ -396,6 +513,75 @@ export function ensureDbInitialized(): Promise<void> {
             (id, name, description, instructions, tags_json, version, enabled, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)`,
           args: [s.id, s.name, s.description, s.instructions, s.tagsJson, now, now],
+        });
+      }
+
+      const seedGrants = [
+        {
+          id: "web_default",
+          name: "Web Chat · Nội bộ",
+          platform: "web",
+          connectionId: null,
+          scopeLabel: "Mọi user đã đăng nhập",
+          defaultRole: "product",
+        },
+        {
+          id: "api_research",
+          name: "API /api/research",
+          platform: "web",
+          connectionId: "api_research",
+          scopeLabel: "Direct API callers",
+          defaultRole: "product",
+        },
+        {
+          id: "mattermost_default",
+          name: "Mattermost · Mặc định",
+          platform: "mattermost",
+          connectionId: null,
+          scopeLabel: "Mọi kênh Mattermost",
+          defaultRole: "viewer",
+        },
+        {
+          id: "telegram_default",
+          name: "Telegram Bot",
+          platform: "telegram",
+          connectionId: null,
+          scopeLabel: "Khách / Di động",
+          defaultRole: "viewer",
+        },
+        {
+          id: "webhook_default",
+          name: "Webhook · Tích hợp",
+          platform: "webhook",
+          connectionId: null,
+          scopeLabel: "Webhook / CI-CD",
+          defaultRole: "viewer",
+        },
+        {
+          id: "schedule_default",
+          name: "Schedules · Cron tự động",
+          platform: "schedule",
+          connectionId: null,
+          scopeLabel: "Lịch chạy định kỳ",
+          defaultRole: "product",
+        },
+      ];
+
+      for (const g of seedGrants) {
+        await client.execute({
+          sql: `INSERT OR IGNORE INTO channel_grants
+            (id, name, platform, connection_id, scope_label, user_id, team_id, default_role, allowed_agents_json, allowed_mcp_servers_json, allowed_tools_json, allowed_skills_json, enabled, version, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, '["*"]', '["*"]', '["*"]', '["*"]', 1, 1, ?, ?)`,
+          args: [
+            g.id,
+            g.name,
+            g.platform,
+            g.connectionId,
+            g.scopeLabel,
+            g.defaultRole,
+            now,
+            now,
+          ],
         });
       }
     })();

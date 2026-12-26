@@ -4,7 +4,7 @@
  * Starts/stops any number of `ChannelAdapter` instances across platforms in
  * parallel. A failure in one connection NEVER brings down or blocks the others.
  */
-import { scrubMattermostText } from "@/mastra/integrations/mattermost-shared";
+import { scrubMattermostText } from "@/mastra/channels/adapters/mattermost-shared";
 import type { ChannelDispatcher } from "./dispatcher";
 import {
   ChannelSubmitError,

@@ -27,7 +27,7 @@ import {
   resolveMattermostConfig,
   scrubMattermostText,
   type MattermostConfig,
-} from "@/mastra/integrations/mattermost-shared";
+} from "@/mastra/channels/adapters/mattermost-shared";
 import type { LiveResearchReadiness } from "@/mastra/models/credentials";
 import type { ResearchJobPayload } from "@/worker/research-worker";
 

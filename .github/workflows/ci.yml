@@ -22,12 +22,19 @@ jobs:
       - run: npm run test:invariants
       - run: npm run test:source-label
       - run: npm run test:source-reconcile
+      - run: npm run test:research-resilience
       - run: npm run test:news-brief
       - run: npm run test:models
       - run: npm run test:l4
       - run: npm run eval
       - run: npm run test:channels
       - run: npm run test:mattermost
+      - run: npm run test:rich-markdown
+      - run: npm run test:agent-activity
+      - run: npm run test:resolve-job
+      - run: npm run test:i18n
+      - run: npm run test:report-html
+      - run: npm run test:prompt-registry
       - run: npm run lint
       - run: npm run build
       - name: Generate CycloneDX SBOM

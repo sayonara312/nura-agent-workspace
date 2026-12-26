@@ -117,6 +117,7 @@ CREATE TABLE `research_schedules` (
 	`time_zone` text NOT NULL,
 	`role` text NOT NULL,
 	`max_sub_agents` integer NOT NULL,
+	`params_json` text,
 	`enabled` integer NOT NULL,
 	`last_run_at` text,
 	`last_run_id` text,
@@ -170,9 +171,16 @@ CREATE TABLE `threads` (
 	`title` text NOT NULL,
 	`agent_profile_id` text,
 	`role` text NOT NULL,
+	`platform` text NOT NULL DEFAULT 'web',
+	`connection_id` text,
+	`external_channel_id` text,
+	`external_thread_id` text,
+	`external_user_id` text,
 	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL
 );
+--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS `idx_threads_external_thread` ON `threads` (`connection_id`,`external_thread_id`) WHERE `connection_id` IS NOT NULL AND `external_thread_id` IS NOT NULL;
 --> statement-breakpoint
 CREATE TABLE `usage_ledger` (
 	`id` text PRIMARY KEY NOT NULL,

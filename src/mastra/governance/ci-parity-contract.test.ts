@@ -58,4 +58,38 @@ assert.equal(
   "CI workflow must not allow failures on verification gates",
 );
 console.log("PASS | CI workflow contains no continue-on-error / allow_failure bypasses");
-console.log("Summary: 2/2 CI parity contract tests passed.");
+
+function collectTestFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectTestFiles(fullPath));
+    } else if (entry.isFile() && entry.name.endsWith(".test.ts")) {
+      results.push(path.relative(repoRoot, fullPath).replace(/\\/g, "/"));
+    }
+  }
+  return results;
+}
+
+const ciExecutedTestFiles = new Set<string>();
+for (const script of ciCoveredScripts) {
+  const cmd = pkg.scripts[script];
+  if (!cmd) continue;
+  for (const match of cmd.matchAll(/\btsx\s+([^\s&|;]+\.test\.ts)\b/g)) {
+    ciExecutedTestFiles.add(match[1].replace(/\\/g, "/").replace(/^\.\//, ""));
+  }
+}
+
+const allTestFiles = collectTestFiles(path.join(repoRoot, "src")).sort();
+const orphanTestFiles = allTestFiles.filter((file) => !ciExecutedTestFiles.has(file));
+
+assert.equal(
+  orphanTestFiles.length,
+  0,
+  `Orphan src/**/*.test.ts files not executed by .github/workflows/ci.yml: ${orphanTestFiles.join(", ")}`,
+);
+console.log(
+  `PASS | 100% (${allTestFiles.length}/${allTestFiles.length}) src/**/*.test.ts files are executed by blocking CI`,
+);
+console.log("Summary: 3/3 CI parity contract tests passed.");

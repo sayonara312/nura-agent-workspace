@@ -2,11 +2,15 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import {
-  createAgentLesson,
+  createAgentLessonWithMeta,
+  DEFAULT_LESSON_TTL_DAYS,
+  getApprovedLessonsForContext,
   listAgentLessons,
   type LessonStatus,
 } from "@/db/repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
+
+const MAX_ACTIVE_LESSONS = 5;
 
 const createSchema = z.object({
   domain: z.string().min(2).max(60).default("general"),
@@ -26,8 +30,16 @@ export async function GET(request: Request) {
   const statusFilter =
     rawStatus && STATUS_VALUES.has(rawStatus) ? rawStatus : undefined;
 
-  const lessons = await listAgentLessons(statusFilter, 50);
-  return NextResponse.json({ lessons });
+  const [lessons, activeLessons] = await Promise.all([
+    listAgentLessons(statusFilter, 200),
+    getApprovedLessonsForContext(MAX_ACTIVE_LESSONS, DEFAULT_LESSON_TTL_DAYS),
+  ]);
+  return NextResponse.json({
+    lessons,
+    activeIds: activeLessons.map((l) => l.id),
+    ttlDays: DEFAULT_LESSON_TTL_DAYS,
+    maxActive: MAX_ACTIVE_LESSONS,
+  });
 }
 
 export async function POST(request: NextRequest) {
@@ -56,18 +68,18 @@ export async function POST(request: NextRequest) {
   }
 
   // Always enters as "draft" so every lesson passes human review before activation
-  const lesson = await createAgentLesson({
+  const { lesson, duplicate } = await createAgentLessonWithMeta({
     ...parsed.data,
     status: "draft",
   });
 
   await appendAuditLog({
     actorRole: auth.role,
-    action: "lesson.created",
+    action: duplicate ? "lesson.duplicate_skipped" : "lesson.created",
     targetType: "agent_lesson",
     targetId: lesson.id,
-    detail: { domain: lesson.domain, kind: lesson.kind, status: lesson.status },
+    detail: { domain: lesson.domain, kind: lesson.kind, status: lesson.status, duplicate },
   });
 
-  return NextResponse.json({ lesson }, { status: 201 });
+  return NextResponse.json({ lesson, duplicate }, { status: duplicate ? 200 : 201 });
 }

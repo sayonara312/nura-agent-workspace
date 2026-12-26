@@ -8,11 +8,14 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { Agent } from "@mastra/core/agent";
 import { NextRequest } from "next/server";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nura-intent-router-"));
 process.env.DATABASE_URL = `file:${path.join(tempDir, "test.db")}`;
+process.env.MODEL_CONFIG_PATH = path.join(tempDir, "models.config.json");
 process.env.OPENAI_API_KEY = "router-test-key";
+process.env.GOOGLE_API_KEY = "router-test-google";
 process.env.TAVILY_API_KEY = "router-test-tavily";
 process.env.QUEUE_PROVIDER = "inngest";
 process.env.INNGEST_EVENT_KEY = "router-test-inngest";
@@ -138,7 +141,7 @@ async function main() {
     assert.ok(cleaned.includes("SQLite WAL vs Postgres"));
   });
 
-  await check("LLM router mock handles direct_reply, clarify, deep_research, and failure fallback", async () => {
+  await check("LLM router mock handles direct_reply, clarify, tool_agent, deep_research, and failure fallback", async () => {
     const d1 = await router.routeChatIntent(
       { content: "mấy giờ rồi bạn" },
       {
@@ -165,6 +168,21 @@ async function main() {
     );
     assert.equal(d2.intent, "clarify");
     assert.equal(d2.clarifyingQuestions.length, 2);
+
+    const dTool = await router.routeChatIntent(
+      { content: "tìm nhanh release note Next.js 16" },
+      {
+        classifyWithLlm: async () => ({
+          intent: "tool_agent",
+          reason: "quick_lookup",
+          clarifyingQuestions: [],
+          researchBrief: "[Agent:Deep Researcher v1] Look up Next.js 16 release highlights",
+        }),
+      },
+    );
+    assert.equal(dTool.intent, "tool_agent");
+    assert.equal(dTool.researchBrief?.includes("[Agent:"), false);
+    assert.ok(dTool.researchBrief?.includes("Next.js 16"));
 
     const d3 = await router.routeChatIntent(
       { content: "so sánh redis và dragonfIy" },
@@ -197,6 +215,7 @@ async function main() {
     const thread = await platform.createThread({
       title: "Router test",
       role: "viewer",
+      ownerUserId: "anonymous:viewer",
       agentProfileId: agent.id,
     });
 
@@ -222,10 +241,65 @@ async function main() {
     assert.equal(queueRequests.length, 0, "0 queue jobs enqueued");
   });
 
+  await check("POST /api/threads/[id]/messages routes tool_agent to UnifiedAgentRuntime (HTTP 200, meta.activity, 0 research_runs)", async () => {
+    const prevRouter = (router.chatRouterAgent as { generate: unknown }).generate;
+    (router.chatRouterAgent as { generate: unknown }).generate = async () => ({
+      object: {
+        intent: "tool_agent",
+        reason: "quick_tool_lookup",
+        clarifyingQuestions: [],
+        researchBrief: "Check quick fact about Mastra tools",
+      },
+    });
+    // Temporarily stub model execution for the runtime agent without touching DB or network.
+    const prevAgentGenerate = Agent.prototype.generate;
+    Agent.prototype.generate = (async () => ({
+      text: "Mastra tools support Zod input schemas and abort signals.",
+      usage: { inputTokens: 120, outputTokens: 24 },
+    })) as unknown as typeof Agent.prototype.generate;
+
+    try {
+      const thread = await platform.createThread({
+        title: "Tool agent test",
+        role: "viewer",
+        ownerUserId: "anonymous:viewer",
+        agentProfileId: agent.id,
+      });
+      const res = await messagesRoute.POST(
+        makeReq(`http://localhost/api/threads/${thread.id}/messages`, {
+          content: "Mastra tools có hỗ trợ AbortSignal không?",
+          agentProfileId: agent.id,
+        }),
+        { params: Promise.resolve({ id: thread.id }) },
+      );
+      assert.equal(res.status, 200, "tool_agent must return HTTP 200");
+      const body = (await res.json()) as {
+        intent: string;
+        runId: string | null;
+        assistantMessage: {
+          content: string;
+          meta: { activity?: { kind?: string; status?: string; steps?: unknown[] } };
+        };
+      };
+      assert.equal(body.intent, "tool_agent");
+      assert.equal(body.runId, null);
+      assert.ok(body.assistantMessage.content.includes("AbortSignal") || body.assistantMessage.content.includes("Zod"));
+      assert.equal(body.assistantMessage.meta.activity?.kind, "tool_agent");
+      assert.equal(body.assistantMessage.meta.activity?.status, "completed");
+      assert.ok(Array.isArray(body.assistantMessage.meta.activity?.steps));
+      assert.equal((await listResearchRuns(50)).length, 0, "tool_agent must create 0 research_runs");
+      assert.equal(queueRequests.length, 0, "tool_agent must enqueue 0 Deep Research jobs");
+    } finally {
+      (router.chatRouterAgent as { generate: unknown }).generate = prevRouter;
+      Agent.prototype.generate = prevAgentGenerate;
+    }
+  });
+
   await check("POST /api/threads/[id]/messages enqueues clean query without [Agent:] for deep_research", async () => {
     const thread = await platform.createThread({
       title: "Research test",
       role: "viewer",
+      ownerUserId: "anonymous:viewer",
       agentProfileId: agent.id,
     });
     const res = await messagesRoute.POST(

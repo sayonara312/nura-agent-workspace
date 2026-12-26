@@ -22,6 +22,15 @@ export const researchRuns = sqliteTable("research_runs", {
     >()
     .notNull(),
   maxSubAgents: integer("max_sub_agents").notNull(),
+  ownerUserId: text("owner_user_id"),
+  role: text("role")
+    .$type<"viewer" | "product" | "infra" | "admin">()
+    .notNull()
+    .default("viewer"),
+  visibility: text("visibility")
+    .$type<"private" | "channel" | "team" | "schedule">()
+    .notNull()
+    .default("private"),
   planJson: text("plan_json"),
   critiqueJson: text("critique_json"),
   reportJson: text("report_json"),
@@ -102,6 +111,7 @@ export const researchSchedules = sqliteTable("research_schedules", {
     .default("viewer"),
   maxSubAgents: integer("max_sub_agents").notNull(),
   agentId: text("agent_id"),
+  paramsJson: text("params_json"),
   enabled: integer("enabled", { mode: "boolean" }).notNull(),
   lastRunAt: text("last_run_at"),
   lastRunId: text("last_run_id"),
@@ -125,7 +135,12 @@ export const agentProfiles = sqliteTable("agent_profiles", {
     .notNull(),
   tokenBudget: integer("token_budget").notNull(),
   allowedMcpServersJson: text("allowed_mcp_servers_json").notNull(),
+  allowedToolsJson: text("allowed_tools_json").notNull().default('["*"]'),
   skillIdsJson: text("skill_ids_json").notNull(),
+  allowDynamicSubAgents: integer("allow_dynamic_sub_agents", { mode: "boolean" })
+    .notNull()
+    .default(true),
+  maxSubAgents: integer("max_sub_agents").notNull().default(5),
   promptVersion: integer("prompt_version").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull(),
   isSystem: integer("is_system", { mode: "boolean" }).notNull(),
@@ -158,6 +173,17 @@ export const threads = sqliteTable("threads", {
   title: text("title").notNull(),
   agentProfileId: text("agent_profile_id"),
   role: text("role").$type<"viewer" | "product" | "infra" | "admin">().notNull(),
+  ownerUserId: text("owner_user_id"),
+  teamId: text("team_id"),
+  visibility: text("visibility")
+    .$type<"private" | "channel" | "team" | "schedule">()
+    .notNull()
+    .default("private"),
+  platform: text("platform").notNull().default("web"),
+  connectionId: text("connection_id"),
+  externalChannelId: text("external_channel_id"),
+  externalThreadId: text("external_thread_id"),
+  externalUserId: text("external_user_id"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -305,6 +331,33 @@ export const promptVersions = sqliteTable("prompt_versions", {
   createdAt: text("created_at").notNull(),
 });
 
+/**
+ * 18) channel_grants: DB-backed capability grants binding (platform, connection,
+ * user/team) to allowed agents, MCP servers, built-in tools, and skills with
+ * optimistic locking (`version`).
+ */
+export const channelGrants = sqliteTable("channel_grants", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  platform: text("platform").notNull(),
+  connectionId: text("connection_id"),
+  scopeLabel: text("scope_label").notNull().default(""),
+  userId: text("user_id"),
+  teamId: text("team_id"),
+  defaultRole: text("default_role")
+    .$type<"viewer" | "product" | "infra" | "admin">()
+    .notNull()
+    .default("viewer"),
+  allowedAgentsJson: text("allowed_agents_json").notNull(),
+  allowedMcpServersJson: text("allowed_mcp_servers_json").notNull(),
+  allowedToolsJson: text("allowed_tools_json").notNull(),
+  allowedSkillsJson: text("allowed_skills_json").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  version: integer("version").notNull().default(1),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;
@@ -322,3 +375,4 @@ export type ProviderCircuitBreakerRow = typeof providerCircuitBreakers.$inferSel
 export type ProviderProbeSnapshotRow = typeof providerProbeSnapshots.$inferSelect;
 export type ChannelInboundEventRow = typeof channelInboundEvents.$inferSelect;
 export type PromptVersionRow = typeof promptVersions.$inferSelect;
+export type ChannelGrantRow = typeof channelGrants.$inferSelect;

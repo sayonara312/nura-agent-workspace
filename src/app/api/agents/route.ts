@@ -19,7 +19,10 @@ const createSchema = z.object({
     .default("researcher"),
   tokenBudget: z.number().int().min(500).max(32000).default(6000),
   allowedMcpServers: z.array(z.string()).default([]),
+  allowedTools: z.array(z.string()).optional(),
   skillIds: z.array(z.string()).default([]),
+  allowDynamicSubAgents: z.boolean().optional(),
+  maxSubAgents: z.number().int().min(1).max(5).optional(),
 });
 
 export async function GET() {

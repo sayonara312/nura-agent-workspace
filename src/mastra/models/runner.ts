@@ -88,6 +88,13 @@ export interface ExecutionResult<T> {
   history: AttemptRecord[];
 }
 
+export class InvalidStructuredOutputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidStructuredOutputError";
+  }
+}
+
 export class RoutingExhaustedError extends Error {
   readonly role: AgentRoleKey;
   readonly reason: "no_candidates" | "all_failed";
@@ -160,6 +167,10 @@ export function classifyProviderError(err: unknown): ClassifiedError {
   const message = redactSecrets(rawMessage).slice(0, 220);
   const lower = message.toLowerCase();
   const statusCode = extractStatusCode(err);
+
+  if (err instanceof InvalidStructuredOutputError) {
+    return { errorClass: "invalid_output", retryable: false, statusCode: null, message };
+  }
 
   if (
     statusCode === 401 ||
@@ -517,7 +528,7 @@ export async function executeWithRoutingChain<T>(
           // Key-scoped isolation: when multiple keys are configured in a pool,
           // isolate only the failing key on 401/429 and rotate to the next key
           // without tripping the provider-level circuit breaker.
-          if (providerId && keySlot) {
+          if (providerId && keySlot && classified.errorClass !== "invalid_output") {
             recordPoolKeyFailure(providerId, keySlot.keyHash, classified.errorClass, {
               nowMs: nowFn(),
             });
@@ -533,7 +544,7 @@ export async function executeWithRoutingChain<T>(
             break;
           }
 
-          if (providerId) {
+          if (providerId && classified.errorClass !== "invalid_output") {
             // Do not open provider circuit breaker solely for a single key's
             // auth failure while other healthy keys remain in the pool.
             const otherKeysRemain = hasMultipleKeys && hasMoreKeys;
@@ -587,4 +598,48 @@ export async function executeWithRoutingChain<T>(
     resolved.skipped,
     history,
   );
+}
+
+export interface ExecuteStructuredWithRoutingOptions<
+  TResult extends { object?: unknown },
+> extends Omit<ExecuteWithRoutingOptions<TResult>, "evaluateQuality"> {
+  /** Short human-readable label for diagnostics (e.g. "Researcher sub_econ_vn"). */
+  label: string;
+  /** Optional validator that may refine or throw InvalidStructuredOutputError. */
+  validate?: (
+    object: NonNullable<TResult["object"]>,
+  ) => NonNullable<TResult["object"]>;
+}
+
+/**
+ * Shared contract for every schema-bound LLM call: validates that `object` is
+ * present (and optionally refined/parsed) *inside* `executeWithRoutingChain`,
+ * so empty or invalid structured output triggers fallback to the next model
+ * candidate instead of leaking out as a post-call crash.
+ */
+export async function executeStructuredWithRoutingChain<
+  TResult extends { object?: unknown },
+>(
+  options: ExecuteStructuredWithRoutingOptions<TResult>,
+): Promise<
+  ExecutionResult<{ raw: TResult; object: NonNullable<TResult["object"]> }>
+> {
+  const { label, validate, execute, ...rest } = options;
+  return executeWithRoutingChain<{
+    raw: TResult;
+    object: NonNullable<TResult["object"]>;
+  }>({
+    ...rest,
+    execute: async (ctx) => {
+      const raw = await execute(ctx);
+      if (raw.object == null) {
+        throw new InvalidStructuredOutputError(
+          `${label} returned empty structured output`,
+        );
+      }
+      const typed = raw.object as NonNullable<TResult["object"]>;
+      const object = validate ? validate(typed) : typed;
+      return { raw, object };
+    },
+  });
 }

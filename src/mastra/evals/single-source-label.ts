@@ -38,17 +38,36 @@ export function isSocialHost(host: string): boolean {
   return SOCIAL_HOST.test(host);
 }
 
+export function isSocialCitation(citation: {
+  url: string;
+  sourceType?: "news" | "official" | "social";
+}): boolean {
+  if (citation.sourceType === "social") return true;
+  if (citation.sourceType === "news" || citation.sourceType === "official") {
+    return false;
+  }
+  const host = hostOf(citation.url);
+  return host ? isSocialHost(host) : false;
+}
+
 /**
  * Two citations from one host are one source, not independent confirmation.
  * Social posts count as none: reposts of one rumour look like several sources.
  */
-function countSources(item: string, hostById: Map<string, string>): number {
+function countSources(
+  item: string,
+  citationById: Map<string, { host: string; isSocial: boolean }>,
+): number {
   const sources = new Set<string>();
   for (const match of item.matchAll(CITATION)) {
     for (const part of match[1].split(/[,;]/)) {
       const id = part.trim().toUpperCase();
-      const host = hostById.get(id) ?? id;
-      if (!isSocialHost(host)) sources.add(host);
+      const entry = citationById.get(id);
+      if (entry) {
+        if (!entry.isSocial) sources.add(entry.host);
+      } else if (!isSocialHost(id)) {
+        sources.add(id);
+      }
     }
   }
   return sources.size;
@@ -82,14 +101,19 @@ export function extractNewsItems(report: ResearchReport): string[] {
 export function checkSingleSourceLabels(
   report: ResearchReport,
 ): SingleSourceLabelCheck {
-  const hostById = new Map<string, string>();
+  const citationById = new Map<string, { host: string; isSocial: boolean }>();
   for (const c of report.citations) {
     const host = hostOf(c.url);
-    if (host) hostById.set(c.id.trim().toUpperCase(), host);
+    if (host) {
+      citationById.set(c.id.trim().toUpperCase(), {
+        host,
+        isSocial: isSocialCitation(c),
+      });
+    }
   }
 
   const items = extractNewsItems(report);
-  const single = items.filter((item) => countSources(item, hostById) < 2);
+  const single = items.filter((item) => countSources(item, citationById) < 2);
   const unlabeled = single
     .filter((item) => !LABEL.test(item))
     .map((item) => item.trim().split("\n")[0].slice(0, 160));

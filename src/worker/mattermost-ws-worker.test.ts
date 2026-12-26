@@ -7,7 +7,7 @@ import {
   resolveMattermostConfig,
   resolveMattermostDispatchContext,
   shouldRespondToMattermostPost,
-} from "@/mastra/integrations/mattermost-shared";
+} from "@/mastra/channels/adapters/mattermost-shared";
 import {
   MattermostWsWorker,
   type WebSocketLike,

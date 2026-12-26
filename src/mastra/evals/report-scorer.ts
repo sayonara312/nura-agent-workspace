@@ -1,8 +1,16 @@
 import { loadPolicyConfig, type QualityPolicyConfig } from "@/mastra/governance/policy";
-import type { ResearchReport } from "@/mastra/schemas/research";
+import type {
+  Citation,
+  CitationSourceType,
+  ResearchReport,
+} from "@/mastra/schemas/research";
 import { isShallowOrHomepageUrl } from "@/mastra/tools/web-search";
 import { checkNewsBrief } from "./news-brief-contract";
-import { checkSingleSourceLabels } from "./single-source-label";
+import {
+  SINGLE_SOURCE_LABEL,
+  checkSingleSourceLabels,
+  isSocialCitation,
+} from "./single-source-label";
 
 export type EvalStatus = "pass" | "warn" | "fail";
 
@@ -20,6 +28,29 @@ export interface EvalMetric {
   detail: string;
 }
 
+export interface ClaimEvidenceQuote {
+  id: string;
+  title: string;
+  url: string;
+  sourceType?: CitationSourceType;
+  domain?: string;
+  publishedAt?: string;
+  snippet: string;
+}
+
+export interface ClaimCrossCheck {
+  sectionHeading: string;
+  claim: string;
+  citationIds: string[];
+  independentDomains: string[];
+  independentSourceCount: number;
+  unverifiedCrossCheck: boolean;
+  hasLabel: boolean;
+  evidenceQuotes: ClaimEvidenceQuote[];
+  /** Advisory heuristic: true when cited snippets show contradictory cues or explicit dispute terms. */
+  conflictSignal: boolean;
+}
+
 export interface ReportEvalResult {
   overallScore: number;
   verdict: EvalStatus;
@@ -33,6 +64,9 @@ export interface ReportEvalResult {
   shallowUrls: string[];
   /** Advisory: news items with one source and no cross-check label. */
   unlabeledSingleSourceItems: string[];
+  /** Advisory: deterministic per-claim cross-check audit (domains with sourceType !== "social"). */
+  claimCrossChecks: ClaimCrossCheck[];
+  unverifiedCrossCheckCount: number;
   /** News brief only: empty for every other report. Either one blocks a PASS. */
   missingSections: string[];
   unknownSources: string[];
@@ -89,6 +123,121 @@ function normalizeUrlForDedup(raw: string): string {
   } catch {
     return raw.trim();
   }
+}
+
+const UNVERIFIED_LABEL_REGEX = /\[\s*chưa kiểm chứng chéo\s*\]/i;
+const CLAIM_ITEM_MARKERS = [/^#{3,6}\s/, /^(\*\*)?(tin\s*)?\d+[.):]\s/i, /^[-*+]\s/];
+const CONFLICT_CUE_REGEX =
+  /\b(bác bỏ|phủ nhận|mâu thuẫn|trái ngược|đính chính|chưa xác nhận|contradict\w*|refut\w*|den(?:y|ies|ied)|disput\w*|conflict\w*)\b/i;
+
+function extractNormalizedDomain(rawUrl: string): string | undefined {
+  try {
+    return new URL(rawUrl.trim()).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return undefined;
+  }
+}
+
+function splitSectionClaims(bodyMarkdown: string): string[] {
+  const normalized = bodyMarkdown.normalize("NFC");
+  const lines = normalized.split(/\r?\n/);
+  const marker = CLAIM_ITEM_MARKERS.find((m) =>
+    lines.some((line) => m.test(line.trim())),
+  );
+  if (!marker) {
+    return normalized
+      .split(/\n\s*\n/)
+      .map((block) => block.trim())
+      .filter((block) => block.length > 0 && !/^[\s|:-]+$/.test(block));
+  }
+
+  const items: string[][] = [];
+  for (const line of lines) {
+    if (marker.test(line.trim())) items.push([line]);
+    else if (items.length > 0) items[items.length - 1].push(line);
+  }
+  return items.map((item) => item.join("\n").trim()).filter(Boolean);
+}
+
+/**
+ * Ensures any unverified claim carries `[Chưa kiểm chứng chéo]` when rendered.
+ */
+export function annotateUnverifiedClaim(
+  text: string,
+  unverifiedCrossCheck: boolean,
+): string {
+  const trimmed = text.trim();
+  if (!unverifiedCrossCheck || UNVERIFIED_LABEL_REGEX.test(trimmed)) {
+    return trimmed;
+  }
+  return `${trimmed} ${SINGLE_SOURCE_LABEL}`;
+}
+
+/**
+ * Deterministic per-claim cross-check audit:
+ * Counts independent normalized domains whose citation has `sourceType !== "social"`
+ * (falling back to social hostname detection when `sourceType` is omitted).
+ * Any claim with fewer than 2 independent non-social domains gets `unverifiedCrossCheck: true`.
+ */
+export function evaluateClaimCrossChecks(report: ResearchReport): ClaimCrossCheck[] {
+  const citationById = new Map<string, Citation>();
+  for (const c of report.citations) {
+    const id = c.id.trim().toUpperCase();
+    if (!citationById.has(id)) {
+      citationById.set(id, c);
+    }
+  }
+
+  const checks: ClaimCrossCheck[] = [];
+  for (const section of report.sections) {
+    const heading = section.heading.normalize("NFC").trim();
+    const blocks = splitSectionClaims(section.bodyMarkdown);
+    for (const block of blocks) {
+      const ids = Array.from(new Set(extractCitationIds(block)));
+      if (ids.length === 0) continue;
+
+      const domains = new Set<string>();
+      const evidenceQuotes: ClaimEvidenceQuote[] = [];
+      let conflictSignal = false;
+
+      for (const id of ids) {
+        const citation = citationById.get(id);
+        if (!citation) continue;
+        const domain = extractNormalizedDomain(citation.url);
+        if (!isSocialCitation(citation) && domain) {
+          domains.add(domain);
+        }
+        if (CONFLICT_CUE_REGEX.test(citation.snippet)) {
+          conflictSignal = true;
+        }
+        evidenceQuotes.push({
+          id,
+          title: citation.title,
+          url: citation.url,
+          sourceType: citation.sourceType,
+          domain,
+          publishedAt: citation.publishedAt ?? citation.publishedDate,
+          snippet: citation.snippet,
+        });
+      }
+
+      const independentDomains = Array.from(domains);
+      const claimPreview = block.split(/\r?\n/)[0].trim().slice(0, 220);
+      checks.push({
+        sectionHeading: heading,
+        claim: claimPreview,
+        citationIds: ids,
+        independentDomains,
+        independentSourceCount: independentDomains.length,
+        unverifiedCrossCheck: independentDomains.length < 2,
+        hasLabel: UNVERIFIED_LABEL_REGEX.test(block),
+        evidenceQuotes,
+        conflictSignal,
+      });
+    }
+  }
+
+  return checks;
 }
 
 function statusFromScore(
@@ -364,6 +513,11 @@ export function evaluateReport(
     verdict = "warn";
   }
 
+  const claimCrossChecks = evaluateClaimCrossChecks(report);
+  const unverifiedCrossCheckCount = claimCrossChecks.filter(
+    (c) => c.unverifiedCrossCheck,
+  ).length;
+
   return {
     overallScore,
     verdict,
@@ -376,6 +530,8 @@ export function evaluateReport(
     duplicateUrls,
     shallowUrls,
     unlabeledSingleSourceItems: checkSingleSourceLabels(report).unlabeled,
+    claimCrossChecks,
+    unverifiedCrossCheckCount,
     missingSections: brief.missingSections,
     unknownSources: brief.unknownSources,
   };

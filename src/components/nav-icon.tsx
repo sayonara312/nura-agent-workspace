@@ -14,7 +14,20 @@ import {
   Plug,
   Shield,
 } from "lucide-react";
-import type { NavIconName } from "@/layout/registry";
+
+export type NavIconName =
+  | "message-square"
+  | "bot"
+  | "plug"
+  | "calendar-clock"
+  | "cpu"
+  | "shield"
+  | "file-check"
+  | "activity"
+  | "book-open"
+  | "languages"
+  | "layout-grid"
+  | "database";
 
 const ICON_MAP: Record<NavIconName, typeof MessageSquare> = {
   "message-square": MessageSquare,

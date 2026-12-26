@@ -20,7 +20,7 @@ import {
 } from "@/mastra/channels/registry";
 import { SqliteChannelEventStore } from "@/mastra/channels/sqlite-event-store";
 import { ChannelSupervisor } from "@/mastra/channels/supervisor";
-import { scrubMattermostText } from "@/mastra/integrations/mattermost-shared";
+import { scrubMattermostText } from "@/mastra/channels/adapters/mattermost-shared";
 
 function registerBuiltInAdapters(): void {
   registerChannelAdapterFactory("mattermost", (config, env) => {

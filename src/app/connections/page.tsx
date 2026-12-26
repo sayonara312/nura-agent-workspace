@@ -3,6 +3,7 @@
 import { useState, useEffect, type ChangeEvent } from "react";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
+import { ChannelSetupPanel } from "./components/channel-setup-panel";
 import { ConnectionsHeader } from "./components/connections-header";
 import { McpSetupDrawer } from "./components/mcp-setup-drawer";
 import { McpToolsDrawer } from "./components/mcp-tools-drawer";
@@ -218,6 +219,10 @@ export default function ConnectionsPage() {
             {notice.text}
           </div>
         )}
+
+        <div className="mt-5">
+          <ChannelSetupPanel />
+        </div>
 
         <PlatformFilterTabs filter={filter} onChange={setFilter} />
 
