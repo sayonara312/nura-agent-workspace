@@ -15,7 +15,7 @@ export type UncertaintyReason = (typeof UNCERTAINTY_REASONS)[number];
 
 export const MAX_AMOUNT_VND = 1_000_000_000_000;
 
-export const SPECIALIST_IDS = ["prep", "energy", "money", "people", "ideas"] as const;
+export const SPECIALIST_IDS = ["prep", "energy", "money", "family", "health", "learning", "people", "ideas"] as const;
 export type SpecialistId = (typeof SPECIALIST_IDS)[number];
 
 /** A change to something that already exists, with what undo needs to restore it. */

@@ -681,6 +681,26 @@ async function main() {
       silent: ctx([item("tiền nhà", "2026-10-05T09:00", past), item("tiền nhà", "2026-11-25T09:00", past), item("phở", "2026-11-05T09:00", past), item("phở", "2026-11-06T09:00", past), item("phở", "2026-10-05T09:00", past)]),
       proposes: ["routine", "Tiền nhà", null, "0 8 5 * *"],
     },
+    family: {
+      speaks: ctx([item("sinh nhật mẹ", "2027-01-03T23:59", { ...open, kind: "task", allDay: true })]),
+      silent: ctx([item("giỗ ông nội", "2027-01-03T23:59", { ...open, kind: "task", allDay: true }), item("mua quà", "2027-01-03T09:00", open)]),
+      proposes: ["routine", "chuẩn bị sinh nhật mẹ (3/1)", null, "0 8 27 12 *"],
+    },
+    health: {
+      speaks: ctx(["2026-12-19T23:30", "2026-12-21T01:30", "2026-12-22T23:10"].map((t) => item(`xong ${t}`, t, { doneAt: vn(t) }))),
+      // 23:30 and 01:30 of the same night count once.
+      silent: ctx(["2026-12-19T23:30", "2026-12-20T01:30", "2026-12-22T23:10", "2026-12-21T22:30", "2026-12-10T23:30"].map((t) => item(`xong ${t}`, t, { doneAt: vn(t) }))),
+      proposes: ["event", "nghỉ sớm", vn("2026-12-23T22:00"), null],
+    },
+    learning: {
+      speaks: ctx([item("học từ vựng bài 3", "2026-12-18T20:00"), item("ôn lại: từ vựng bài 3", "2026-12-20T20:00")]),
+      silent: ctx([
+        item("học từ vựng bài 3", "2026-12-18T20:00"), item("ôn lại: từ vựng bài 3", "2026-12-21T20:00"),
+        item("học ngữ pháp bài 1", "2026-12-18T20:00"), item("ôn lại: ngữ pháp bài 1", "2026-12-24T20:00", open),
+        item("học phí kỳ hai", "2026-12-18T20:00"), item("học đàn guitar", "2026-12-18T20:00", { kind: "expense" }),
+      ]),
+      proposes: ["event", "ôn lại: từ vựng bài 3", vn("2026-12-24T09:00"), null],
+    },
     people: {
       speaks: ctx([item("họp với Lan", "2026-11-01T09:00"), item("gọi Lan", "2026-11-08T09:00"), item("ăn trưa với Lan", "2026-11-15T09:00")]),
       silent: ctx([item("họp với Lan", "2026-11-01T09:00"), item("gọi Lan", "2026-11-08T09:00"), item("gặp Lan", "2026-11-15T09:00"), item("gọi Lan", "2026-12-30T09:00", open), item("với tay lấy đồ", "2026-10-01T09:00")]),
@@ -710,6 +730,10 @@ async function main() {
     const yesterday = first.map((p) => h(p.by, p.key));
     assert.deepEqual(convene(everything, yesterday).map((p) => p.by), ["money"], "two waiting leaves room for one");
     assert.deepEqual(convene(everything, yesterday.map((x) => ({ ...x, createdAt: NOW.toISOString() }))), []);
+    const both = ctx([scenes.money, scenes.family].flatMap((s) => [...s.speaks.items]));
+    assert.deepEqual(convene(both, []).map((p) => p.by), ["money", "family"]);
+    const spoke = h("money", "other", { status: "executed", decidedBy: "human", resolvedAt: vn("2026-12-22T10:00") });
+    assert.deepEqual(convene(both, [spoke]).map((p) => p.by), ["family", "money"], "whoever was silent longest goes first");
     const no = (n: number, over: Partial<H> = {}) => h("prep", `old${n}`, { status: "rejected", decidedBy: "human", resolvedAt: vn(`2026-12-1${n}T09:00`), ...over });
     assert.equal(isQuiet("prep", [no(1), no(2)], NOW), false);
     assert.equal(isQuiet("prep", [no(1), no(2), no(3)], NOW), true);
@@ -734,6 +758,13 @@ async function main() {
     await client.execute("INSERT INTO autopilot_grants VALUES ('event', 'x')");
     await service.undoAction(before.pending[0].id, NOW);
     assert.equal((await service.loadSnapshot(NOW)).trust.find((x) => x.kind === "event")!.level, "auto");
+
+    await seedItems("sinh nhật mẹ 12/3");
+    const [yearly] = (await service.loadSnapshot(NOW)).pending;
+    await service.approveAction(yearly.id, noResearch, NOW);
+    const [reminder] = (await service.loadSnapshot(NOW)).routines;
+    assert.deepEqual([reminder.cronExpression, reminder.nextAt], ["0 8 5 3 *", vn("2027-03-05T08:00")]);
+    assert.match((await service.captureText("sinh nhật mẹ khi nào?", noResearch, NOW)).answers[0], /12\/03/);
 
     await seedItems("phỏng vấn ở FPT 9h 25/12");
     await service.loadSnapshot(NOW);

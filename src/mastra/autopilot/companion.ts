@@ -89,8 +89,9 @@ export interface CompanionUpdate {
 const short = (text: string, max = 28) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 function cadence(cron: string): string {
-  const [minute, hour, date, , weekdays] = cron.split(" ");
+  const [minute, hour, date, month, weekdays] = cron.split(" ");
   const time = `${pad(+hour)}:${pad(+minute)}`;
+  if (month !== "*") return `${time} ngày ${date}/${month} hằng năm`;
   if (date !== "*") return `${time} ngày ${date} hằng tháng`;
   if (weekdays === "*") return `${time} mỗi ngày`;
   return `${time} ${weekdays.split(",").map((d) => WEEKDAYS[+d]).join(", ")} hằng tuần`;
@@ -98,6 +99,7 @@ function cadence(cron: string): string {
 
 const SPECIALIST: Record<SpecialistId, string> = {
   prep: "Người chuẩn bị", energy: "Người giữ sức", money: "Thủ quỹ", people: "Người kết nối", ideas: "Người nhặt ý tưởng",
+  family: "Người giữ ngày", health: "Người gác đêm", learning: "Gia sư",
 };
 const OP = { cancel: "Huỷ", move: "Dời", done: "Xong" } as const;
 

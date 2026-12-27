@@ -154,8 +154,83 @@ const ideas: Observe = ({ notes, now, slot }) =>
       payload: make({ kind: "event", title: `bắt đầu: ${n.title.replace(/^ý tưởng\s*:?\s*/iu, "") || n.title}`, dueAt: slot }),
     }));
 
-/** In speaking order: what is most urgent goes first. */
-const SPECIALISTS: Record<SpecialistId, Observe> = { prep, energy, money, people, ideas };
+/**
+ * Offers a yearly reminder a week before a birthday or anniversary. Death anniversaries
+ * ("giỗ") follow the lunar calendar, so a fixed solar date would be wrong; they are left out.
+ */
+const family: Observe = ({ items, routines }) => {
+  const covered = new Set(routines.map((r) => normalizeTitle(r.title)));
+  return items
+    .filter((i) => alive(i) && !i.routineId && /^(sinh nhật|k[ỷỉ] niệm)\s+\S/iu.test(i.title.normalize("NFC")))
+    .flatMap((i) => {
+      const { date, month } = localParts(i.dueAt!);
+      const ahead = localParts(new Date(localDay(i.dueAt!) * DAY_MS - 7 * DAY_MS));
+      const title = `chuẩn bị ${i.title.slice(0, 150)} (${date}/${month})`;
+      if (covered.has(normalizeTitle(title))) return [];
+      return [{
+        key: `${normalizeTitle(i.title)}:${date}/${month}`,
+        why: `Ngày này năm nào cũng có. Tôi nhắc trước một tuần mỗi năm để bạn kịp chuẩn bị nhé?`,
+        payload: make({ kind: "routine", title, cron: `0 8 ${ahead.date} ${ahead.month} *` }),
+      }];
+    });
+};
+
+const LATE_NIGHTS = 3;
+
+/** Sees things being finished deep in the night, several nights in a week. */
+const health: Observe = ({ items, now }) => {
+  const today = localDay(now);
+  const nights = new Set<number>();
+  for (const i of items) {
+    if (i.status !== "done" || !i.doneAt) continue;
+    const { hour } = localParts(i.doneAt);
+    // Two in the morning still belongs to the night before.
+    const night = hour >= 23 ? localDay(i.doneAt) : hour < 4 ? localDay(i.doneAt) - 1 : null;
+    if (night !== null && night >= today - 7) nights.add(night);
+  }
+  if (nights.size < LATE_NIGHTS) return [];
+  const tonight = fromLocal(today, 22);
+  const bedtime = tonight > now ? tonight : fromLocal(today + 1, 22);
+  return [{
+    key: String(Math.floor((today + 3) / 7)),
+    why: `Trong một tuần qua có ${nights.size} đêm bạn còn làm việc sau 23 giờ. Tối nay nghỉ sớm một hôm nhé?`,
+    payload: make({ kind: "event", title: "nghỉ sớm", dueAt: bedtime.toISOString() }),
+  }];
+};
+
+/** Days to wait before each review, counted from the previous one. */
+const REVIEW_AFTER = [1, 3, 7, 16];
+const STUDY = /^(?:ôn lại:|(?:học|ôn|luyện)(?=\s+\S+\s+\S)(?!\s+(?:phí|bổng|sinh|kỳ|kì)(?!\p{L})))\s+/iu;
+
+/** Brings back what was studied just before it would be forgotten. */
+const learning: Observe = ({ items, now, slot }) => {
+  const topics = new Map<string, { title: string; days: Set<number>; planned: boolean }>();
+  for (const i of items) {
+    const title = i.title.normalize("NFC");
+    if (i.kind === "expense" || i.status === "dropped" || i.routineId || !STUDY.test(title)) continue;
+    const topic = title.replace(STUDY, "");
+    const key = normalizeTitle(topic);
+    const entry = topics.get(key) ?? { title: topic, days: new Set<number>(), planned: false };
+    if (i.status === "open") entry.planned = true;
+    else entry.days.add(localDay(i.doneAt ?? i.dueAt ?? i.createdAt));
+    topics.set(key, entry);
+  }
+  return [...topics].flatMap(([key, { title, days, planned }]) => {
+    const wait = REVIEW_AFTER[days.size - 1];
+    if (planned || wait === undefined) return [];
+    const since = localDay(now) - Math.max(...days);
+    if (since < wait) return [];
+    return [{
+      key: `${key}:${days.size}`,
+      why: `Bạn học phần này ${since} ngày trước. Ôn lần ${days.size} lúc này thì nhớ lâu hơn nhiều.`,
+      payload: make({ kind: "event", title: `ôn lại: ${title}`, dueAt: slot }),
+    }];
+  });
+};
+
+const SPECIALISTS: Record<SpecialistId, Observe> = { prep, energy, money, family, health, learning, people, ideas };
+/** Tied to a date that is about to pass, so these never wait their turn. */
+const URGENT = new Set<SpecialistId>(["prep", "energy"]);
 
 export const MAX_NEW_PER_DAY = 2;
 export const MAX_WAITING = 3;
@@ -196,7 +271,11 @@ export function convene(context: Context, history: readonly TeamHistory[]): Arra
   if (room <= 0) return [];
   const known = new Set(history.map((h) => `${h.by}:${h.key}`));
   const chosen: Array<Proposal & { by: SpecialistId }> = [];
-  for (const by of SPECIALIST_IDS) {
+  // After the urgent ones, whoever has been silent longest goes first; otherwise the top of the list would always win.
+  const lastSpoke = (id: SpecialistId) =>
+    URGENT.has(id) ? "" : history.reduce((last, h) => (h.by === id && h.createdAt > last ? h.createdAt : last), "0");
+  const order = [...SPECIALIST_IDS].sort((a, b) => (lastSpoke(a) < lastSpoke(b) ? -1 : lastSpoke(a) > lastSpoke(b) ? 1 : 0));
+  for (const by of order) {
     if (isQuiet(by, history, context.now)) continue;
     try {
       // One voice each, so no part of life drowns out the others.

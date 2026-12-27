@@ -132,13 +132,15 @@ Việc bị dời từ 3 lần, hoặc không hạn và chờ từ 3 ngày, đư
 Mỗi agent là một hàm thuần nhận dữ liệu và trả về đề xuất kèm lý do; không có quyền ghi.
 
 ```text
-prep  energy  money  people  ideas      (mỗi agent một phần, lỗi không lan)
-  └──────┴──────┼──────┴──────┘
+prep energy money family health learning people ideas   (mỗi agent một phần, lỗi không lan)
+  └────┴──────┴─────┼──────┴───────┴──────┴─────┘
          convene(): điều phối ─► tối đa 2 đề xuất mới/ngày, 3 đang chờ, mỗi agent 1 tiếng nói
                 │                 từ chối 3 lần liên tiếp ─► agent đó im 30 ngày
                 ▼
    autopilot_actions (pending) ─► người duyệt ─► làm, hoàn tác, audit như mọi việc khác
 ```
+
+`prep` và `energy` gắn với hạn sắp tới nên luôn nói trước; các agent còn lại, ai im lâu nhất thì được nói trước.
 
 Đề xuất của đội không được tính vào việc kiếm quyền tự chủ, và hết hạn sau 3 ngày mà không bị coi là từ chối. Thêm một phần mới: thêm id vào `SPECIALIST_IDS`, một hàm vào `SPECIALISTS`, và tên trong `messages.ts`, `companion.ts`; TypeScript báo lỗi nếu thiếu chỗ nào.
 

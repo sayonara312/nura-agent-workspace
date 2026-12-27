@@ -179,6 +179,12 @@ const vi = {
     teamEnergyDoes: "Dời bớt khi một ngày quá kín",
     teamMoney: "Thủ quỹ",
     teamMoneyDoes: "Nhớ các khoản chi hằng tháng",
+    teamFamily: "Người giữ ngày",
+    teamFamilyDoes: "Nhớ sinh nhật và kỷ niệm mỗi năm",
+    teamHealth: "Người gác đêm",
+    teamHealthDoes: "Để ý khi bạn thức khuya nhiều đêm",
+    teamLearning: "Gia sư",
+    teamLearningDoes: "Nhắc ôn lại trước khi kịp quên",
     teamPeople: "Người kết nối",
     teamPeopleDoes: "Nhắc người bạn lâu chưa liên lạc",
     teamIdeas: "Người nhặt ý tưởng",
@@ -700,6 +706,12 @@ export type Messages = {
     teamEnergyDoes: string;
     teamMoney: string;
     teamMoneyDoes: string;
+    teamFamily: string;
+    teamFamilyDoes: string;
+    teamHealth: string;
+    teamHealthDoes: string;
+    teamLearning: string;
+    teamLearningDoes: string;
     teamPeople: string;
     teamPeopleDoes: string;
     teamIdeas: string;
@@ -1226,6 +1238,12 @@ const en: Messages = {
     teamEnergyDoes: "Lightens a day that is too full",
     teamMoney: "Treasurer",
     teamMoneyDoes: "Remembers monthly payments",
+    teamFamily: "Date keeper",
+    teamFamilyDoes: "Remembers birthdays and anniversaries every year",
+    teamHealth: "Night watch",
+    teamHealthDoes: "Notices when you work late several nights",
+    teamLearning: "Tutor",
+    teamLearningDoes: "Brings back what you studied before you forget it",
     teamPeople: "Connector",
     teamPeopleDoes: "Notices people you have not contacted lately",
     teamIdeas: "Idea keeper",

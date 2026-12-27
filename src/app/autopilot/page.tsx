@@ -47,6 +47,9 @@ export default function AutopilotPage() {
     prep: [a.teamPrep, a.teamPrepDoes],
     energy: [a.teamEnergy, a.teamEnergyDoes],
     money: [a.teamMoney, a.teamMoneyDoes],
+    family: [a.teamFamily, a.teamFamilyDoes],
+    health: [a.teamHealth, a.teamHealthDoes],
+    learning: [a.teamLearning, a.teamLearningDoes],
     people: [a.teamPeople, a.teamPeopleDoes],
     ideas: [a.teamIdeas, a.teamIdeasDoes],
   };
@@ -71,12 +74,16 @@ export default function AutopilotPage() {
 
   /** "0 21 * * 1,3" → "21:00 · T2, T4"; the parser only produces this shape. */
   function cadence(cron: string): string {
-    const [minute, hour, date, , weekdays] = cron.split(" ");
+    const [minute, hour, date, month, weekdays] = cron.split(" ");
     const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
-    const unit = (value: "day" | "month") =>
+    const unit = (value: "day" | "month" | "year") =>
       new Intl.NumberFormat(intlLocale, { style: "unit", unit: value, unitDisplay: "long" })
         .formatToParts(1)
         .find((p) => p.type === "unit")?.value ?? value;
+    if (month !== "*") {
+      const day = new Date(Date.UTC(2024, Number(month) - 1, Number(date)));
+      return `${time} · ${day.toLocaleDateString(intlLocale, { day: "numeric", month: "numeric", timeZone: "UTC" })} / ${unit("year")}`;
+    }
     if (date !== "*") return `${time} · ${date} / ${unit("month")}`;
     if (weekdays === "*") return `${time} / ${unit("day")}`;
     const names = weekdays
