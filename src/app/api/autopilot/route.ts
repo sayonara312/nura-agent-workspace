@@ -67,11 +67,13 @@ export async function POST(request: NextRequest) {
   const research = (query: string) => startAutopilotResearch(query, auth.role);
   // The audit trail records what happened, never the user's personal text.
   let detail: Record<string, unknown> = {};
+  let answers: string[] = [];
   try {
     switch (command.action) {
       case "capture": {
-        const { executed, pending } = await captureText(command.text, research);
-        detail = { executed, pending };
+        const result = await captureText(command.text, research);
+        answers = result.answers;
+        detail = { executed: result.executed, pending: result.pending, answered: answers.length };
         break;
       }
       case "approve":
@@ -112,5 +114,5 @@ export async function POST(request: NextRequest) {
     targetId: "id" in command ? command.id : "kind" in command ? command.kind : "inbox",
     detail,
   });
-  return NextResponse.json({ result: detail, snapshot: await loadSnapshot() });
+  return NextResponse.json({ result: detail, answers, snapshot: await loadSnapshot() });
 }

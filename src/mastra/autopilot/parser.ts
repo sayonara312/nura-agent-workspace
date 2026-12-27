@@ -33,7 +33,8 @@ const DAY_TOKEN = "(?:thu [2-7](?!\\d)|thu (?:hai|ba|tu|nam|sau|bay)|chu nhat|cn
 const DAY_LIST = `${DAY_TOKEN}(?:\\s*(?:,|va)\\s*(?:${DAY_TOKEN}|[2-7](?!\\d)))*`;
 const PERIOD = "(sang|trua|chieu|toi|dem)";
 const DEFAULT_HOUR: Record<string, number> = { sang: 8, trua: 12, chieu: 14, toi: 19, dem: 22 };
-const CLOCK = "([01]?\\d|2[0-3])(?::([0-5]\\d)|\\s?(?:h|gio)(?:\\s?([0-5]\\d|ruoi))?|g([0-5]\\d))(?!\\w)";
+// "9h 25/12" is nine o'clock on the 25th, not 9:25.
+const CLOCK = "([01]?\\d|2[0-3])(?::([0-5]\\d)|\\s?(?:h|gio)(?:\\s?([0-5]\\d|ruoi)(?!\\s?/\\s?\\d|\\s?thang))?|g([0-5]\\d))(?!\\w)";
 const CLOCK_NO_GROUPS = CLOCK.replace(/\((?!\?)/g, "(?:");
 
 const SPEND_VERBS = /\b(chi|tieu|mua|tra|an|uong|dong tien|nap|do xang|het|thanh toan)\b/;
@@ -187,7 +188,7 @@ function readWhen(
 
     const numeric =
       day === null
-        ? seg.take(/(?:\bngay )?\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?![\d/])/, (m) =>
+        ? seg.take(/(?:\bngay )?\b(\d{1,2})(?:\/| thang )(\d{1,2})(?:\/(\d{4}))?(?![\d/a-z]| (?:ngay|tuan|lan|nguoi|trieu|tr|nghin|ngan|ty|k|dong)\b)/, (m) =>
             dayFromDate(m[3] ? +m[3] : 2028, +m[2], +m[1]) !== null)
         : null;
     if (numeric) {
@@ -403,6 +404,11 @@ export function parseChange(raw: string, now: Date): ChangeRequest | null {
     return { op, words, at: { day, hour, minute }, recurring, to, reasons: [...reasons] };
   }
   return null;
+}
+
+/** The calendar day a sentence names, or null. */
+export function readDay(text: string, now: Date): number | null {
+  return readWhen(new Segment(text), now, new Set()).day;
 }
 
 /** For the live preview only: the browser cannot look up what a change refers to. */

@@ -5,10 +5,11 @@ import Link from "next/link";
 import { Check, Lock, Undo2, X } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
-import { previewCapture } from "@/mastra/autopilot/parser";
+import { previewCapture, splitCapture } from "@/mastra/autopilot/parser";
 import type { ActionView, AutopilotSnapshot, TrustView } from "@/mastra/autopilot/service";
+import { parseQuestion } from "@/mastra/autopilot/questions";
 import { AUTOPILOT_TIME_ZONE } from "@/mastra/autopilot/time";
-import type { ActionKind, ActionPayload, UncertaintyReason } from "@/mastra/autopilot/types";
+import type { ActionKind, ActionPayload, SpecialistId, UncertaintyReason } from "@/mastra/autopilot/types";
 
 type Command =
   | { action: "capture"; text: string }
@@ -30,6 +31,7 @@ export default function AutopilotPage() {
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<ActionPayload[]>([]);
   const [dropped, setDropped] = useState<{ id: string; title: string } | null>(null);
+  const [answers, setAnswers] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
   const kindLabel: Record<ActionKind, string> = {
@@ -40,6 +42,13 @@ export default function AutopilotPage() {
     research: a.kindResearch,
     routine: a.kindRoutine,
     change: a.kindChange,
+  };
+  const specialist: Record<SpecialistId, [name: string, does: string]> = {
+    prep: [a.teamPrep, a.teamPrepDoes],
+    energy: [a.teamEnergy, a.teamEnergyDoes],
+    money: [a.teamMoney, a.teamMoneyDoes],
+    people: [a.teamPeople, a.teamPeopleDoes],
+    ideas: [a.teamIdeas, a.teamIdeasDoes],
   };
   const reasonLabel: Record<UncertaintyReason, string> = {
     ambiguous_hour: a.reasonAmbiguousHour,
@@ -129,12 +138,13 @@ export default function AutopilotPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(command),
       });
-      const body = (await res.json().catch(() => null)) as { snapshot?: AutopilotSnapshot; error?: string } | null;
+      const body = (await res.json().catch(() => null)) as { snapshot?: AutopilotSnapshot; answers?: string[]; error?: string } | null;
       if (!res.ok || !body?.snapshot) {
         setError(body?.error ?? a.failed);
         return false;
       }
       setData(body.snapshot);
+      if (command.action === "capture") setAnswers(body.answers ?? []);
       return true;
     } catch {
       setError(a.failed);
@@ -252,7 +262,9 @@ export default function AutopilotPage() {
                 placeholder={a.placeholder}
                 onChange={(e) => {
                   setText(e.target.value);
-                  setPreview(previewCapture(e.target.value, new Date()));
+                  const now = new Date();
+                  const things = splitCapture(e.target.value).filter((s) => !parseQuestion(s, now));
+                  setPreview(previewCapture(things.join("\n"), now));
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -287,6 +299,14 @@ export default function AutopilotPage() {
                 </button>
               </div>
             </form>
+
+            {answers.length > 0 && (
+              <div role="status" className="mt-3 space-y-1 rounded-lg bg-accent-tint px-4 py-3 text-sm text-ink">
+                {answers.map((line, i) => (
+                  <p key={i} className="break-words">{line}</p>
+                ))}
+              </div>
+            )}
 
             {error && (
               <p role="alert" className="mt-3 rounded-md bg-danger-soft px-3 py-2 text-xs text-danger-text">
@@ -326,6 +346,9 @@ export default function AutopilotPage() {
                           {data.pending.map((action) => (
                             <li key={action.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                               <div className="min-w-0 flex-1 basis-48">
+                                {action.payload.by && (
+                                  <p className="text-xs font-medium text-accent">{specialist[action.payload.by.id][0]}</p>
+                                )}
                                 {action.source === "habit" && (
                                   <p className="text-xs font-medium text-accent">{a.habitBadge}</p>
                                 )}
@@ -333,6 +356,9 @@ export default function AutopilotPage() {
                                 <p className="text-xs text-ink-faint">
                                   {[label(action.payload), facts(action.payload)].filter(Boolean).join(" · ")}
                                 </p>
+                                {action.payload.by && (
+                                  <p className="mt-1 text-xs text-ink-muted">{action.payload.by.why}</p>
+                                )}
                                 {action.payload.reasons.map((r) => (
                                   <p key={r} className="text-xs text-warn-text">{reasonLabel[r]}</p>
                                 ))}
@@ -495,6 +521,26 @@ export default function AutopilotPage() {
                       <h2 className={HEADING}>{a.trustTitle}</h2>
                       <p className="mt-1 text-xs text-ink-faint">{a.trustHint}</p>
                       <ul className={`mt-2 divide-y divide-line-subtle ${PANEL}`}>{data.trust.map(trustRow)}</ul>
+                    </section>
+
+                    <section>
+                      <h2 className={HEADING}>{a.teamTitle}</h2>
+                      <p className="mt-1 text-xs text-ink-faint">{a.teamHint}</p>
+                      <ul className="mt-2 space-y-2">
+                        {data.team.map((member) => (
+                          <li key={member.id} className="flex items-baseline justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm text-ink">{specialist[member.id][0]}</p>
+                              <p className="text-xs text-ink-faint">{specialist[member.id][1]}</p>
+                            </div>
+                            <span className="shrink-0 text-xs text-ink-faint">
+                              {member.quiet
+                                ? a.teamQuiet
+                                : member.proposed > 0 && `${member.accepted}/${member.proposed} ${a.teamAccepted}`}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
                     </section>
 
                     <section>

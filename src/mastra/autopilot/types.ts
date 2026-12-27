@@ -15,6 +15,9 @@ export type UncertaintyReason = (typeof UNCERTAINTY_REASONS)[number];
 
 export const MAX_AMOUNT_VND = 1_000_000_000_000;
 
+export const SPECIALIST_IDS = ["prep", "energy", "money", "people", "ideas"] as const;
+export type SpecialistId = (typeof SPECIALIST_IDS)[number];
+
 /** A change to something that already exists, with what undo needs to restore it. */
 const changeSchema = z.object({
   op: z.enum(["cancel", "move", "done"]),
@@ -41,5 +44,7 @@ export const actionPayloadSchema = z.object({
   cron: z.string().max(80).nullable(),
   reasons: z.array(z.enum(UNCERTAINTY_REASONS)).max(UNCERTAINTY_REASONS.length),
   change: changeSchema.optional(),
+  /** Set when a specialist proposed this, with its reason in plain words. */
+  by: z.object({ id: z.enum(SPECIALIST_IDS), why: z.string().min(1).max(500) }).optional(),
 });
 export type ActionPayload = z.infer<typeof actionPayloadSchema>;

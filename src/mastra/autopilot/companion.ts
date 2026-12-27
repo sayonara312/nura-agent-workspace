@@ -13,6 +13,7 @@ import { getResearchRunById } from "@/db/repository";
 import { autopilotActions, autopilotDeliveries, lifeItems, type LifeItemRow } from "@/db/schema";
 import type { AgentRole } from "@/mastra/auth/scopes";
 import { sanitizeUserFacingOutput } from "@/mastra/security/prompt-guard";
+import { WEEKDAYS, money, pad, when } from "./format";
 import { foldVietnamese } from "./parser";
 import {
   AutopilotError,
@@ -33,7 +34,7 @@ import {
 } from "./service";
 import { ResearchRefusedError, startAutopilotResearch } from "./start-research";
 import { DAY_MS, localDay, localParts } from "./time";
-import { ACTION_KINDS, type ActionKind, type ActionPayload, type UncertaintyReason } from "./types";
+import { ACTION_KINDS, type ActionKind, type ActionPayload, type SpecialistId, type UncertaintyReason } from "./types";
 
 /** Chat apps never act as admin, matching EXTERNAL_CHANNEL_ROLES. */
 const COMPANION_ROLE: AgentRole = "infra";
@@ -54,7 +55,6 @@ const DOUBT: Record<UncertaintyReason, string> = {
   missing_day: "chưa rõ thứ mấy",
   not_new: "⚠ câu này có vẻ là huỷ, đổi, hỏi hoặc kể lại, nhưng tôi không thấy việc nào khớp; duyệt sẽ tạo việc mới",
 };
-const WEEKDAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 const HELP = [
   "Nhắn cho tôi như nhắn cho một người bạn:",
   "• mai 9h họp với Lan",
@@ -64,7 +64,7 @@ const HELP = [
   "• dời họp với Lan sang 10h",
   "• huỷ họp với Lan, hoặc: mua sách xong rồi",
   "",
-  "Hỏi “hôm nay có gì” hoặc gõ /homnay để xem lịch.",
+  "Hỏi “tháng này tiêu bao nhiêu”, “chiều mai rảnh không”, “họp với Lan khi nào”, hoặc gõ /homnay để xem lịch.",
 ].join("\n");
 
 interface Button {
@@ -86,16 +86,7 @@ export interface CompanionUpdate {
   callback_query?: { id: string; from: { id: number }; data?: string; message?: IncomingMessage };
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
 const short = (text: string, max = 28) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
-const money = (value: number) => `${value.toLocaleString("vi-VN")}đ`;
-
-function when(iso: string, allDay: boolean, now: Date): string {
-  const p = localParts(iso);
-  const days = localDay(iso) - localDay(now);
-  const day = days === 0 ? "hôm nay" : days === 1 ? "mai" : `${WEEKDAYS[p.weekday]} ${pad(p.date)}/${pad(p.month)}`;
-  return allDay ? day : `${pad(p.hour)}:${pad(p.minute)} ${day}`;
-}
 
 function cadence(cron: string): string {
   const [minute, hour, date, , weekdays] = cron.split(" ");
@@ -105,6 +96,9 @@ function cadence(cron: string): string {
   return `${time} ${weekdays.split(",").map((d) => WEEKDAYS[+d]).join(", ")} hằng tuần`;
 }
 
+const SPECIALIST: Record<SpecialistId, string> = {
+  prep: "Người chuẩn bị", energy: "Người giữ sức", money: "Thủ quỹ", people: "Người kết nối", ideas: "Người nhặt ý tưởng",
+};
 const OP = { cancel: "Huỷ", move: "Dời", done: "Xong" } as const;
 
 function describe({ payload: p }: ActionView, now: Date): string {
@@ -259,6 +253,7 @@ export class TelegramCompanion {
         TOO_MANY_ITEMS: "Nhiều quá, mỗi lần tối đa 20 việc thôi nhé.",
         NOTHING_TO_CAPTURE: "Tôi chưa thấy việc nào trong tin nhắn này.",
         NOT_ACTIONABLE: "Mục này đã được xử lý rồi.",
+        SUPERSEDED: "Việc này đã đổi tiếp sau đó. Bạn hoàn tác thay đổi mới hơn trước nhé.",
         NOT_EARNED: "Loại việc này chưa đủ 5 lần duyệt liên tiếp.",
       };
       return texts[err.code];
@@ -284,6 +279,8 @@ export class TelegramCompanion {
     await this.audit("capture", "inbox", { executed: result.executed, pending: result.pending });
     const done = result.actions.filter((a) => a.status === "executed");
     const waiting = result.actions.filter((a) => a.status === "pending");
+    for (const reply of result.answers) await this.send(reply);
+    if (result.actions.length === 0) return;
     await this.send(
       [
         ...(done.length > 0 ? ["Đã làm:", ...done.map((a) => `✓ ${describe(a, now)}`)] : []),
@@ -318,9 +315,10 @@ export class TelegramCompanion {
           line = "✕ Đã bỏ";
           break;
         case "u": {
+          const earlier = (await loadSnapshot(now)).activity.find((x) => x.id === id);
           const kind = await undoAction(id, now);
           await this.audit("undo", id, { kind });
-          line = kind === "change" ? "↩ Đã trả lại như cũ" : `↩ Đã hoàn tác. Từ giờ tôi sẽ hỏi trước với ${KIND[kind]}`;
+          line = kind === "change" ? "↩ Đã trả lại như cũ" : earlier?.payload.by ? "↩ Đã hoàn tác" : `↩ Đã hoàn tác. Từ giờ tôi sẽ hỏi trước với ${KIND[kind]}`;
           break;
         }
         case "d":
@@ -439,6 +437,11 @@ export class TelegramCompanion {
         [{ text: "✓ Xong", callback_data: `d:${item.id}` }],
         [{ text: "Hoãn 30 phút", callback_data: `s:${item.id}` }],
       ]);
+    }
+
+    for (const idea of snapshot.pending.filter((a) => a.payload.by)) {
+      const { id, why } = idea.payload.by!;
+      await this.sendOnce(`team:${idea.id}`, now, `${SPECIALIST[id]}:\n${why}\n\n• ${describe(idea, now)}`, [decide(idea)]);
     }
 
     for (const habit of snapshot.pending.filter((a) => a.source === "habit")) {

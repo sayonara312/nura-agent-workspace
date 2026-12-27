@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Cron } from "croner";
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { db, ensureDbInitialized } from "@/db";
 import {
   autopilotActions,
@@ -17,7 +17,6 @@ import {
   detectHabits,
   findSlot,
   findStuck,
-  lastMonthStart,
   productiveHour,
   type Briefing,
   type StuckItem,
@@ -30,13 +29,15 @@ import {
   splitCapture,
   type ChangeRequest,
 } from "./parser";
+import { answer, parseQuestion, type Question } from "./questions";
+import { EXPIRE_DAYS, convene, isQuiet, type TeamHistory } from "./specialists";
 import { AUTOPILOT_TIME_ZONE, DAY_MS, fromLocal, localDay, localParts } from "./time";
 import { ALWAYS_ASK, REQUIRED_STREAK, approvalStreak, canGrant, runsWithoutAsking } from "./trust";
-import { ACTION_KINDS, actionPayloadSchema, type ActionKind, type ActionPayload, type ItemChange } from "./types";
+import { ACTION_KINDS, actionPayloadSchema, type ActionKind, SPECIALIST_IDS, type ActionPayload, type ItemChange, type SpecialistId } from "./types";
 
 export class AutopilotError extends Error {
   constructor(
-    readonly code: "TOO_MANY_ITEMS" | "NOTHING_TO_CAPTURE" | "NOT_ACTIONABLE" | "NOT_EARNED",
+    readonly code: "TOO_MANY_ITEMS" | "NOTHING_TO_CAPTURE" | "NOT_ACTIONABLE" | "NOT_EARNED" | "SUPERSEDED",
     message: string,
     readonly status: number,
   ) {
@@ -65,6 +66,7 @@ export interface AutopilotSnapshot {
   activity: ActionView[];
   agenda: LifeItemRow[];
   stuck: StuckItem[];
+  team: Array<{ id: SpecialistId; quiet: boolean; accepted: number; proposed: number }>;
   /** Where a stuck item would go now. `learned` = based on the user's own completions. */
   slot: { at: string; learned: boolean };
   notes: LifeItemRow[];
@@ -221,18 +223,37 @@ async function applyChange(actionId: string, payload: ActionPayload, change: Ite
   }
 }
 
-async function revertChange(payload: ActionPayload, { target, targetId, before }: ItemChange) {
+/** Returns false, changing nothing, when something newer has happened to the target. */
+async function revertChange(
+  payload: ActionPayload,
+  { op, target, targetId, before }: ItemChange,
+  appliedAt: string,
+): Promise<boolean> {
   if (target === "routine") {
+    // A routine shares its id with the action that created it; if that was undone, it must stay gone.
+    const [origin] = await db.select().from(autopilotActions).where(eq(autopilotActions.id, targetId));
+    if (origin?.status !== "executed") return false;
     await db
       .insert(autopilotRoutines)
       .values({ id: targetId, title: payload.title, cronExpression: payload.cron!, createdAt: before.createdAt })
       .onConflictDoNothing();
-    return;
+    return true;
   }
-  await db
+  const rows = await db
     .update(lifeItems)
     .set({ status: "open", doneAt: null, dueAt: before.dueAt, allDay: before.allDay, postponedCount: before.postponedCount })
-    .where(eq(lifeItems.id, targetId));
+    .where(
+      and(
+        eq(lifeItems.id, targetId),
+        op === "cancel"
+          ? eq(lifeItems.status, "dropped")
+          : op === "done"
+            ? and(eq(lifeItems.status, "done"), eq(lifeItems.doneAt, appliedAt))
+            : and(eq(lifeItems.status, "open"), eq(lifeItems.dueAt, payload.dueAt!), eq(lifeItems.allDay, payload.allDay)),
+      ),
+    )
+    .returning({ id: lifeItems.id });
+  return rows.length > 0;
 }
 
 /** Creates the effect of an action. Rows reuse the action id, so undo needs no lookup. */
@@ -266,7 +287,7 @@ export async function captureText(
   text: string,
   startResearch: StartResearch,
   now = new Date(),
-): Promise<{ executed: number; pending: number; actions: ActionView[] }> {
+): Promise<{ executed: number; pending: number; actions: ActionView[]; answers: string[] }> {
   const count = splitCapture(text).length;
   if (count === 0) throw new AutopilotError("NOTHING_TO_CAPTURE", "Nothing to capture.", 400);
   if (count > MAX_CAPTURE_SEGMENTS) {
@@ -276,7 +297,13 @@ export async function captureText(
   const granted = new Set((await db.select().from(autopilotGrants)).map((g) => g.kind));
   // Redact before parsing so a pasted key never reaches the database.
   const payloads: ActionPayload[] = [];
+  const answers: string[] = [];
   for (const segment of splitCapture(redactSecrets(text))) {
+    const question = parseQuestion(segment, now);
+    if (question) {
+      answers.push(await answerQuestion(question, now));
+      continue;
+    }
     const request = parseChange(segment, now);
     const changes = request ? await resolveChange(request, now) : [];
     const found = changes.length > 0 ? changes : parseCapture(segment, now);
@@ -305,7 +332,7 @@ export async function captureText(
     }
   }
   const rows = await db.select().from(autopilotActions).where(inArray(autopilotActions.id, ids));
-  return { ...result, actions: ids.map((id) => toView(rows.find((row) => row.id === id)!)) };
+  return { ...result, actions: ids.map((id) => toView(rows.find((row) => row.id === id)!)), answers };
 }
 
 async function executeAction(id: string, by: "human" | "auto", startResearch: StartResearch, now: Date) {
@@ -350,6 +377,7 @@ export async function rejectAction(id: string, now = new Date()): Promise<Action
 export async function undoAction(id: string, now = new Date()): Promise<ActionKind> {
   await ensureDbInitialized();
   const at = now.toISOString();
+  const [before] = await db.select().from(autopilotActions).where(eq(autopilotActions.id, id));
   const [row] = await db
     .update(autopilotActions)
     .set({ status: "undone", resolvedAt: at })
@@ -365,12 +393,18 @@ export async function undoAction(id: string, now = new Date()): Promise<ActionKi
   if (!row) throw new AutopilotError("NOT_ACTIONABLE", "This action cannot be undone.", 409);
   if (row.kind === "change") {
     const { payload } = toView(row);
-    await revertChange(payload, payload.change!);
+    if (!(await revertChange(payload, payload.change!, before.resolvedAt!))) {
+      await db
+        .update(autopilotActions)
+        .set({ status: "executed", resolvedAt: before.resolvedAt })
+        .where(eq(autopilotActions.id, id));
+      throw new AutopilotError("SUPERSEDED", "This item changed again later. Undo the newer change first.", 409);
+    }
     return row.kind;
   }
   await db.batch([
-    db.delete(autopilotGrants).where(eq(autopilotGrants.kind, row.kind)),
     db.delete(lifeItems).where(eq(lifeItems.id, id)),
+    ...(row.source === "capture" ? [db.delete(autopilotGrants).where(eq(autopilotGrants.kind, row.kind))] : []),
     db.delete(autopilotRoutines).where(eq(autopilotRoutines.id, id)),
     db
       .delete(lifeItems)
@@ -476,7 +510,14 @@ async function streakFor(kind: ActionKind): Promise<number> {
   const history = await db
     .select({ status: autopilotActions.status, decidedBy: autopilotActions.decidedBy })
     .from(autopilotActions)
-    .where(and(eq(autopilotActions.kind, kind), ne(autopilotActions.status, "pending")))
+    .where(
+      and(
+        eq(autopilotActions.kind, kind),
+        ne(autopilotActions.status, "pending"),
+        // Liking a suggestion says nothing about how well the user's own words were understood.
+        eq(autopilotActions.source, "capture"),
+      ),
+    )
     .orderBy(desc(autopilotActions.resolvedAt))
     .limit(200);
   return approvalStreak(history);
@@ -494,6 +535,42 @@ export async function setAutonomy(kind: ActionKind, auto: boolean, now = new Dat
   await db.insert(autopilotGrants).values({ kind, grantedAt: now.toISOString() }).onConflictDoNothing();
 }
 
+function occurrence(routine: AutopilotRoutineRow, at: Date, now: Date): LifeItemRow {
+  return {
+    id: `${routine.id}:${at.toISOString()}`,
+    kind: "event",
+    title: routine.title,
+    dueAt: at.toISOString(),
+    allDay: false,
+    amountVnd: null,
+    status: "open",
+    routineId: routine.id,
+    doneAt: null,
+    postponedCount: 0,
+    createdAt: now.toISOString(),
+  };
+}
+
+async function answerQuestion(question: Question, now: Date): Promise<string> {
+  const routines = await db.select().from(autopilotRoutines);
+  await materializeRoutines(routines, now);
+  const items = await db.select().from(lifeItems).where(ne(lifeItems.kind, "note"));
+  // Routines are only written a day ahead, so later occurrences are worked out for the answer.
+  const known = new Set(items.map((i) => i.id));
+  const until = question.type === "agenda" ? fromLocal(question.to + 1, 0) : new Date(now.getTime() + 32 * DAY_MS);
+  const ahead =
+    question.type === "spend"
+      ? []
+      : routines.flatMap((r) =>
+          new Cron(r.cronExpression, { timezone: AUTOPILOT_TIME_ZONE })
+            .nextRuns(400, now)
+            .filter((at) => at < until)
+            .map((at) => occurrence(r, at, now))
+            .filter((o) => !known.has(o.id)),
+        );
+  return answer(question, [...items, ...ahead], now);
+}
+
 /**
  * Creates routine items for the 24h either side of now. The id is derived from
  * routine + time, so running this again, or twice at once, adds nothing.
@@ -505,19 +582,7 @@ async function materializeRoutines(routines: readonly AutopilotRoutineRow[], now
     const from = new Date(Math.max(Date.parse(routine.createdAt), now.getTime() - DAY_MS));
     for (const at of new Cron(routine.cronExpression, { timezone: AUTOPILOT_TIME_ZONE }).nextRuns(3, from)) {
       if (at.getTime() > until) break;
-      rows.push({
-        id: `${routine.id}:${at.toISOString()}`,
-        kind: "event",
-        title: routine.title,
-        dueAt: at.toISOString(),
-        allDay: false,
-        amountVnd: null,
-        status: "open",
-        routineId: routine.id,
-        doneAt: null,
-        postponedCount: 0,
-        createdAt: now.toISOString(),
-      });
+      rows.push(occurrence(routine, at, now));
     }
   }
   if (rows.length === 0) return;
@@ -529,6 +594,64 @@ async function materializeRoutines(routines: readonly AutopilotRoutineRow[], now
   if (missing.length > 0) await db.insert(lifeItems).values(missing).onConflictDoNothing();
 }
 
+/** Lets the specialists look, stores what the coordinator lets through, and reports on the team. */
+async function consultTeam(
+  items: readonly LifeItemRow[],
+  routines: readonly AutopilotRoutineRow[],
+  slot: string,
+  now: Date,
+): Promise<AutopilotSnapshot["team"]> {
+  // An unanswered suggestion goes stale; expiring is not a refusal.
+  await db
+    .update(autopilotActions)
+    .set({ status: "rejected", decidedBy: "auto", resolvedAt: now.toISOString() })
+    .where(
+      and(
+        eq(autopilotActions.source, "specialist"),
+        eq(autopilotActions.status, "pending"),
+        lt(autopilotActions.createdAt, new Date(now.getTime() - EXPIRE_DAYS * DAY_MS).toISOString()),
+      ),
+    );
+  const [rows, notes] = await Promise.all([
+    db.select().from(autopilotActions).where(eq(autopilotActions.source, "specialist")),
+    db.select().from(lifeItems).where(eq(lifeItems.kind, "note")),
+  ]);
+  const history = rows.map((row): TeamHistory => {
+    const by = toView(row).payload.by!.id;
+    return {
+      by,
+      key: row.dedupeKey!.slice(`${by}:`.length),
+      status: row.status,
+      decidedBy: row.decidedBy,
+      createdAt: row.createdAt,
+      resolvedAt: row.resolvedAt,
+    };
+  });
+  const proposals = convene({ now, items, notes, routines, slot }, history);
+  if (proposals.length > 0) {
+    await db
+      .insert(autopilotActions)
+      .values(
+        proposals.map(({ by, key, why, payload }) => ({
+          id: crypto.randomUUID(),
+          kind: payload.kind,
+          status: "pending" as const,
+          source: "specialist" as const,
+          payloadJson: JSON.stringify(actionPayloadSchema.parse({ ...payload, by: { id: by, why: why.slice(0, 500) } })),
+          dedupeKey: `${by}:${key}`,
+          createdAt: now.toISOString(),
+        })),
+      )
+      .onConflictDoNothing();
+  }
+  return SPECIALIST_IDS.map((id) => ({
+    id,
+    quiet: isQuiet(id, history, now),
+    accepted: history.filter((h) => h.by === id && h.status === "executed").length,
+    proposed: history.filter((h) => h.by === id).length + proposals.filter((p) => p.by === id).length,
+  }));
+}
+
 export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot> {
   await ensureDbInitialized();
   const routines = await db.select().from(autopilotRoutines).orderBy(autopilotRoutines.createdAt);
@@ -537,12 +660,7 @@ export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot>
   const items = await db
     .select()
     .from(lifeItems)
-    .where(
-      and(
-        ne(lifeItems.kind, "note"),
-        or(isNull(lifeItems.dueAt), gte(lifeItems.dueAt, lastMonthStart(now).toISOString()), eq(lifeItems.status, "open")),
-      ),
-    );
+    .where(ne(lifeItems.kind, "note"));
 
   const habits = detectHabits(items, routines.map((r) => r.title));
   if (habits.length > 0) {
@@ -570,6 +688,9 @@ export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot>
       .onConflictDoNothing();
   }
 
+  const slot = await nextSlot(now);
+  const team = await consultTeam(items, routines, slot.at, now);
+
   const [pending, activity, notes, grants, streaks] = await Promise.all([
     db.select().from(autopilotActions).where(eq(autopilotActions.status, "pending"))
       .orderBy(desc(autopilotActions.createdAt)).limit(100),
@@ -591,7 +712,8 @@ export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot>
       .filter((i) => i.status === "open" && (i.kind === "event" || i.kind === "task"))
       .sort((a, b) => (a.dueAt ?? "9").localeCompare(b.dueAt ?? "9")),
     stuck: findStuck(items, now).slice(0, 3),
-    slot: await nextSlot(now),
+    slot,
+    team,
     notes,
     routines: routines.map((r) => ({
       ...r,

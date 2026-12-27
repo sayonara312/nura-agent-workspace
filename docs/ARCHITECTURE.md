@@ -119,11 +119,28 @@ Văn bản ─► parser.ts (xác định, 0 token) ─► autopilot_actions (pe
 
 Câu tạo mới đi thẳng qua parser. Câu huỷ, đổi, hỏi, điều kiện hoặc kể lại bị `mayNotBeNew()` gắn `not_new`, giữ nguyên văn và luôn chờ người duyệt, kể cả khi loại việc đó đã được cấp quyền.
 
-Câu huỷ, dời hoặc báo xong (`parseChange()`) được đối chiếu với việc đang có (`resolveChange()`): một việc khớp thì hỏi xác nhận, nhiều việc khớp thì đưa tối đa 4 lựa chọn và chọn một sẽ đóng các lựa chọn kia, không khớp thì quay về chốt trên. Loại `change` luôn hỏi, bị từ chối nếu việc đã đổi từ lúc đề xuất, và hoàn tác trả lại đúng trạng thái cũ. Câu hỏi và câu điều kiện chưa được trả lời, chỉ bị chặn.
+Câu huỷ, dời hoặc báo xong (`parseChange()`) được đối chiếu với việc đang có (`resolveChange()`): một việc khớp thì hỏi xác nhận, nhiều việc khớp thì đưa tối đa 4 lựa chọn và chọn một sẽ đóng các lựa chọn kia, không khớp thì quay về chốt trên. Loại `change` luôn hỏi, bị từ chối nếu việc đã đổi từ lúc đề xuất, và hoàn tác trả lại đúng trạng thái cũ. Hoàn tác bị từ chối (`SUPERSEDED`) nếu việc đã đổi tiếp sau đó.
+
+Câu hỏi về chi tiêu, lịch, rảnh hay bận và "khi nào" (`questions.ts`) được trả lời từ dữ liệu, không tạo gì. Khoảng thời gian không cộng được (ví dụ "năm nay") thì không trả lời thay bằng số khác. Câu điều kiện vẫn chỉ bị chặn.
 
 ### Việc đang kẹt
 
 Việc bị dời từ 3 lần, hoặc không hạn và chờ từ 3 ngày, được đưa ra với hai lựa chọn: xếp vào giờ trống kế tiếp, hoặc bỏ hẳn (lấy lại được). Giờ được chọn là giờ người dùng hay hoàn thành việc nhất trong 60 ngày, khi có ít nhất 5 lần hoàn thành; chưa đủ thì dùng 9h và không nói là "đã học". Máy chủ tự tính giờ, không nhận từ client. Telegram nhắc tối đa một việc mỗi ngày, mỗi việc tối đa một lần mỗi tuần.
+
+### Đội chuyên trách (`specialists.ts`)
+
+Mỗi agent là một hàm thuần nhận dữ liệu và trả về đề xuất kèm lý do; không có quyền ghi.
+
+```text
+prep  energy  money  people  ideas      (mỗi agent một phần, lỗi không lan)
+  └──────┴──────┼──────┴──────┘
+         convene(): điều phối ─► tối đa 2 đề xuất mới/ngày, 3 đang chờ, mỗi agent 1 tiếng nói
+                │                 từ chối 3 lần liên tiếp ─► agent đó im 30 ngày
+                ▼
+   autopilot_actions (pending) ─► người duyệt ─► làm, hoàn tác, audit như mọi việc khác
+```
+
+Đề xuất của đội không được tính vào việc kiếm quyền tự chủ, và hết hạn sau 3 ngày mà không bị coi là từ chối. Thêm một phần mới: thêm id vào `SPECIALIST_IDS`, một hàm vào `SPECIALISTS`, và tên trong `messages.ts`, `companion.ts`; TypeScript báo lỗi nếu thiếu chỗ nào.
 
 ### Bạn đồng hành Telegram (`companion.ts`)
 

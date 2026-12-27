@@ -91,6 +91,21 @@ async function main() {
     }
   });
 
+  await check("parser: a date right after the hour is not read as minutes", () => {
+    for (const [text, dueAt] of [
+      ["họp ở FPT 9h 25/12", "2026-12-25T09:00"],
+      ["họp ở FPT 9h 25 tháng 12", "2026-12-25T09:00"],
+      ["họp ở FPT 9h25 ngày 25/12", "2026-12-25T09:25"],
+      ["họp ở FPT 9h 25 mai", "2026-12-24T09:25"],
+    ]) {
+      const [p] = parseCapture(text, NOW);
+      assert.deepEqual([p.title, p.dueAt], ["họp ở FPT", vn(dueAt)], text);
+    }
+    for (const text of ["khám răng 6 tháng 1 lần", "tiết kiệm 3 tháng 10 triệu"]) {
+      assert.ok(!parseCapture(text, NOW)[0].allDay, `${text}: a duration is not a date`);
+    }
+  });
+
   await check("parser: 3,000 random phrases always satisfy the payload schema", async () => {
     const { actionPayloadSchema } = await import("./types");
     const { Cron } = await import("croner");
@@ -502,7 +517,7 @@ async function main() {
   });
 
   /** Creates items through the normal path, all approved. */
-  async function seed(text: string) {
+  async function seedItems(text: string) {
     await reset();
     for (const a of (await service.captureText(text, noResearch, NOW)).actions) await service.approveAction(a.id, noResearch, NOW);
   }
@@ -522,7 +537,7 @@ async function main() {
       ["xong nộp báo cáo", [start[0], start[2]]],
     ];
     for (const [text, after] of expected) {
-      await seed("mai 9h họp với Lan; nộp báo cáo 25/12; mua sữa");
+      await seedItems("mai 9h họp với Lan; nộp báo cáo 25/12; mua sữa");
       const { actions } = await service.captureText(text, noResearch, NOW);
       assert.deepEqual(actions.map((x) => [x.kind, x.status]), [["change", "pending"]], text);
       assert.deepEqual(await agenda(), start, `${text}: nothing may change before approval`);
@@ -534,7 +549,7 @@ async function main() {
   });
 
   await check("change: ambiguous sentences offer alternatives and choosing one closes the rest", async () => {
-    await seed("mai 9h họp với Lan; mai 14h họp với Nam");
+    await seedItems("mai 9h họp với Lan; mai 14h họp với Nam");
     const c = await companion();
     await c.say("huỷ họp");
     assert.equal((await service.loadSnapshot(NOW)).pending.length, 2);
@@ -546,7 +561,7 @@ async function main() {
   });
 
   await check("change: a routine can be skipped once or stopped for good", async () => {
-    await seed("uống thuốc mỗi ngày 21h");
+    await seedItems("uống thuốc mỗi ngày 21h");
     const today = await service.captureText("huỷ uống thuốc hôm nay", noResearch, NOW);
     assert.deepEqual(today.actions.map((x) => x.payload.change?.target), ["item"]);
     await service.approveAction(today.actions[0].id, noResearch, NOW);
@@ -560,7 +575,7 @@ async function main() {
   });
 
   await check("change: a stale proposal is refused, and a sentence with no match still asks", async () => {
-    await seed("mai 9h họp với Lan");
+    await seedItems("mai 9h họp với Lan");
     const [cancel] = (await service.captureText("huỷ họp với Lan", noResearch, NOW)).actions;
     const [move] = (await service.captureText("dời họp với Lan sang 10h", noResearch, NOW)).actions;
     await service.approveAction(move.id, noResearch, NOW);
@@ -572,6 +587,158 @@ async function main() {
       const [made] = (await service.captureText(text, noResearch, NOW)).actions;
       assert.notEqual(made.kind, "change", text);
     }
+  });
+
+  await check("undo: never overwrites something newer, over 40 random histories", async () => {
+    const run = async (text: string, now: Date) => {
+      const [a] = (await service.captureText(text, noResearch, now)).actions;
+      await service.approveAction(a.id, noResearch, now);
+      return a.id;
+    };
+    const state = async () =>
+      JSON.stringify([
+        (await client.execute("SELECT id, status, due_at, all_day, postponed_count, done_at FROM life_items ORDER BY id")).rows,
+        (await client.execute("SELECT id, title, cron_expression, created_at FROM autopilot_routines ORDER BY id")).rows,
+      ]);
+    let seed = 11;
+    const rand = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let round = 0; round < 40; round += 1) {
+      await seedItems("mai 9h họp với Lan");
+      let t = 10;
+      const stack: Array<{ id: string; before: string }> = [];
+      let open = true;
+      for (let step = 0; step < 4 && open; step += 1) {
+        const before = await state();
+        const op = rand(4);
+        const text = op < 2 ? `dời họp với Lan sang ${10 + step}h` : op === 2 ? "huỷ họp với Lan" : "họp với Lan xong rồi";
+        stack.push({ id: await run(text, later((t += 1))), before });
+        open = op < 2;
+      }
+      // Any older change is refused and changes nothing; newest-first restores each state exactly.
+      const final = await state();
+      for (const { id } of stack.slice(0, -1)) {
+        await assert.rejects(service.undoAction(id, later((t += 1))), /changed again/);
+        assert.equal(await state(), final);
+      }
+      for (const { id, before } of stack.reverse()) {
+        await service.undoAction(id, later((t += 1)));
+        assert.equal(await state(), before);
+      }
+    }
+    await seedItems("uống thuốc mỗi ngày 21h");
+    const [{ id: routine }] = (await service.loadSnapshot(NOW)).routines;
+    const stopped = await run("đừng nhắc uống thuốc nữa", later(1));
+    await service.undoAction(routine, later(2));
+    await assert.rejects(service.undoAction(stopped, later(3)), /changed again/);
+    assert.equal((await service.loadSnapshot(later(3))).routines.length, 0);
+  });
+
+  await check("questions: answered from the data, creating nothing", async () => {
+    await seedItems("mua sách 120k; uống cà phê 45k; hôm qua uống cà phê 30k; mai 14h họp với Lan; nộp báo cáo 25/12; họp tuần 9h thứ 6 hàng tuần");
+    const expected: Array<[string, RegExp]> = [
+      ["tháng này tiêu bao nhiêu?", /^Tháng này bạn đã chi 195\.000đ, 3 khoản\. Lớn nhất: mua sách 120\.000đ/],
+      ["hom nay chi bao nhieu", /^Hôm nay bạn đã chi 165\.000đ/],
+      ["tuần này tiêu bao nhiêu cho cà phê?", /^Tuần này bạn đã chi 75\.000đ khớp với “cà phê”, 2 khoản/],
+      ["tháng trước tiêu bao nhiêu?", /chưa ghi khoản chi nào/],
+      ["chiều mai rảnh không?", /^Mai, buổi chiều có 1 việc: 14:00 mai họp với Lan/],
+      ["sáng mai rảnh không", /đang trống/],
+      ["thứ 6 có gì?", /^Ngày 25\/12 có 2 việc: 09:00 T6 25\/12 họp tuần; T6 25\/12 nộp báo cáo/],
+      ["họp với Lan khi nào?", /^họp với Lan: 14:00 mai/],
+      ["khám răng khi nào?", /không thấy việc nào khớp/],
+    ];
+    for (const [text, reply] of expected) {
+      const result = await service.captureText(text, noResearch, NOW);
+      assert.equal(result.actions.length, 0, text);
+      assert.match(result.answers[0], reply, text);
+    }
+    for (const text of ["năm nay tiêu bao nhiêu?", "tháng 3 tiêu bao nhiêu?", "nếu mai rảnh không thì đi chơi", "nghiên cứu khi nào nên mua nhà", "hỏi mẹ mai rảnh không"]) {
+      const result = await service.captureText(text, noResearch, NOW);
+      assert.deepEqual([result.answers.length, result.actions[0].status], [0, "pending"], text);
+    }
+    const c = await companion();
+    await c.say("chiều mai rảnh không?");
+    assert.equal(c.texts().length, 1);
+  });
+
+  const { convene, isQuiet } = await import("./specialists");
+  type Ctx = Parameters<typeof convene>[0];
+  const open = { status: "open" } as const;
+  const ctx = (items: LifeItemRow[], notes: LifeItemRow[] = []): Ctx => ({ now: NOW, items, notes, routines: [], slot: vn("2026-12-24T09:00") });
+  const past = { kind: "expense", amountVnd: 5_000_000 } as const;
+  const scenes: Record<string, { speaks: Ctx; silent: Ctx; proposes: unknown[] }> = {
+    prep: {
+      speaks: ctx([item("phỏng vấn ở FPT", "2026-12-25T09:00", open)]),
+      silent: ctx([item("phỏng vấn ở FPT", "2026-12-25T09:00", open), item("chuẩn bị: phỏng vấn ở FPT", "2026-12-24T20:00", open), item("thi thoảng gọi mẹ", "2026-12-25T10:00", open)]),
+      proposes: ["event", "chuẩn bị: phỏng vấn ở FPT", vn("2026-12-24T20:00"), null],
+    },
+    energy: {
+      speaks: ctx([8, 9, 11, 14, 16].map((h) => item(`việc ${h}`, `2026-12-24T${String(h).padStart(2, "0")}:00`, open))),
+      silent: ctx([8, 9, 11, 14].map((h) => item(`việc ${h}`, `2026-12-24T${String(h).padStart(2, "0")}:00`, open))),
+      proposes: ["change", "việc 16", vn("2026-12-25T16:00"), null],
+    },
+    money: {
+      speaks: ctx([item("tiền nhà", "2026-10-05T09:00", past), item("Tiền nhà", "2026-11-06T09:00", past)]),
+      silent: ctx([item("tiền nhà", "2026-10-05T09:00", past), item("tiền nhà", "2026-11-25T09:00", past), item("phở", "2026-11-05T09:00", past), item("phở", "2026-11-06T09:00", past), item("phở", "2026-10-05T09:00", past)]),
+      proposes: ["routine", "Tiền nhà", null, "0 8 5 * *"],
+    },
+    people: {
+      speaks: ctx([item("họp với Lan", "2026-11-01T09:00"), item("gọi Lan", "2026-11-08T09:00"), item("ăn trưa với Lan", "2026-11-15T09:00")]),
+      silent: ctx([item("họp với Lan", "2026-11-01T09:00"), item("gọi Lan", "2026-11-08T09:00"), item("gặp Lan", "2026-11-15T09:00"), item("gọi Lan", "2026-12-30T09:00", open), item("với tay lấy đồ", "2026-10-01T09:00")]),
+      proposes: ["event", "gọi Lan", vn("2026-12-24T09:00"), null],
+    },
+    ideas: {
+      speaks: ctx([], [item("ý tưởng: app cho mèo", "2026-12-01T09:00", { ...open, kind: "note", createdAt: vn("2026-12-10T09:00") })]),
+      silent: ctx([], [item("ý tưởng: app cho mèo", "2026-12-01T09:00", { ...open, kind: "note", createdAt: vn("2026-12-20T09:00") }), item("nghe nhạc", "2026-12-01T09:00", { ...open, kind: "note", createdAt: vn("2026-12-01T09:00") })]),
+      proposes: ["event", "bắt đầu: app cho mèo", vn("2026-12-24T09:00"), null],
+    },
+  };
+  await check("team: each specialist speaks for its own reason and stays silent otherwise", () => {
+    for (const [id, { speaks, silent, proposes }] of Object.entries(scenes)) {
+      const said = convene(speaks, []);
+      assert.deepEqual(said.map((p) => [p.by, p.payload.kind, p.payload.title, p.payload.dueAt, p.payload.cron]), [[id, ...proposes]], id);
+      assert.deepEqual(convene(silent, []), [], `${id} should stay silent`);
+    }
+  });
+
+  await check("team: two a day, three waiting, never repeated, quiet after three refusals", () => {
+    const all = Object.values(scenes).map((s) => s.speaks);
+    const everything: Ctx = { ...ctx(all.flatMap((c) => [...c.items]), all.flatMap((c) => [...c.notes])) };
+    const first = convene(everything, []);
+    assert.deepEqual(first.map((p) => p.by), ["prep", "energy"]);
+    type H = Parameters<typeof convene>[1][number];
+    const h = (by: H["by"], key: string, over: Partial<H> = {}): H => ({ by, key, status: "pending", decidedBy: null, createdAt: vn("2026-12-22T09:00"), resolvedAt: null, ...over });
+    const yesterday = first.map((p) => h(p.by, p.key));
+    assert.deepEqual(convene(everything, yesterday).map((p) => p.by), ["money"], "two waiting leaves room for one");
+    assert.deepEqual(convene(everything, yesterday.map((x) => ({ ...x, createdAt: NOW.toISOString() }))), []);
+    const no = (n: number, over: Partial<H> = {}) => h("prep", `old${n}`, { status: "rejected", decidedBy: "human", resolvedAt: vn(`2026-12-1${n}T09:00`), ...over });
+    assert.equal(isQuiet("prep", [no(1), no(2)], NOW), false);
+    assert.equal(isQuiet("prep", [no(1), no(2), no(3)], NOW), true);
+    assert.equal(isQuiet("prep", [no(1), no(2), no(3, { decidedBy: "auto" })], NOW), false, "expiry is not a refusal");
+    assert.equal(isQuiet("prep", [no(1), no(2), no(3)], new Date(vn("2027-01-20T09:00"))), false);
+    assert.equal(convene(everything, [no(1), no(2), no(3)])[0].by, "energy");
+  });
+
+  await check("team: proposals go through approval and chat, never touch autonomy, and expire", async () => {
+    await seedItems("phỏng vấn ở FPT 9h 25/12");
+    const c = await companion();
+    const before = await service.loadSnapshot(NOW);
+    assert.equal((await service.loadSnapshot(NOW)).pending.length, 1);
+    assert.deepEqual([before.pending[0].source, before.agenda.length], ["specialist", 1]);
+    await c.bot.speakIfNeeded(NOW);
+    await c.bot.speakIfNeeded(NOW);
+    assert.equal(c.texts().filter((x) => x.startsWith("Người chuẩn bị:")).length, 1);
+    await c.tap("chuẩn bị");
+    const after = await service.loadSnapshot(NOW);
+    assert.equal(after.agenda[0].title, "chuẩn bị: phỏng vấn ở FPT");
+    assert.equal(after.trust.find((x) => x.kind === "event")!.streak, 1, "only the captured interview counts");
+    await client.execute("INSERT INTO autopilot_grants VALUES ('event', 'x')");
+    await service.undoAction(before.pending[0].id, NOW);
+    assert.equal((await service.loadSnapshot(NOW)).trust.find((x) => x.kind === "event")!.level, "auto");
+
+    await seedItems("phỏng vấn ở FPT 9h 25/12");
+    await service.loadSnapshot(NOW);
+    const expired = await service.loadSnapshot(later(4 * 86_400));
+    assert.deepEqual([expired.pending.length, expired.team[0].quiet, expired.team[0].proposed], [0, false, 1]);
   });
 
   client.close();

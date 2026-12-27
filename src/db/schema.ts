@@ -317,9 +317,9 @@ export const autopilotActions = sqliteTable("autopilot_actions", {
     .$type<"pending" | "executed" | "rejected" | "undone">()
     .notNull(),
   decidedBy: text("decided_by").$type<"human" | "auto">(),
-  source: text("source").$type<"capture" | "habit">().notNull(),
+  source: text("source").$type<"capture" | "habit" | "specialist">().notNull(),
   payloadJson: text("payload_json").notNull(),
-  /** Set for habit suggestions so a declined one never comes back. */
+  /** Set for habit and specialist suggestions so a declined one never comes back. */
   dedupeKey: text("dedupe_key").unique(),
   runId: text("run_id"),
   createdAt: text("created_at").notNull(),

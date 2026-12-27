@@ -171,6 +171,20 @@ const vi = {
     focusClear: "Không có gì gấp.",
     spent: "Đã chi tháng này",
     spentBefore: "Cùng kỳ tháng trước",
+    teamTitle: "Đội chuyên trách",
+    teamHint: "Mỗi người để ý một phần. Cả đội nói tối đa 2 điều mỗi ngày.",
+    teamPrep: "Người chuẩn bị",
+    teamPrepDoes: "Dành thời gian trước việc quan trọng",
+    teamEnergy: "Người giữ sức",
+    teamEnergyDoes: "Dời bớt khi một ngày quá kín",
+    teamMoney: "Thủ quỹ",
+    teamMoneyDoes: "Nhớ các khoản chi hằng tháng",
+    teamPeople: "Người kết nối",
+    teamPeopleDoes: "Nhắc người bạn lâu chưa liên lạc",
+    teamIdeas: "Người nhặt ý tưởng",
+    teamIdeasDoes: "Cứu ý hay nằm quên trong ghi chú",
+    teamQuiet: "Đang im lặng",
+    teamAccepted: "được nhận",
     trustTitle: "Quyền tự chủ",
     trustHint: "Duyệt 5 lần liên tiếp để mở khoá. Hoàn tác một lần là mất quyền.",
     levelAsk: "Hỏi trước",
@@ -678,6 +692,20 @@ export type Messages = {
     focusClear: string;
     spent: string;
     spentBefore: string;
+    teamTitle: string;
+    teamHint: string;
+    teamPrep: string;
+    teamPrepDoes: string;
+    teamEnergy: string;
+    teamEnergyDoes: string;
+    teamMoney: string;
+    teamMoneyDoes: string;
+    teamPeople: string;
+    teamPeopleDoes: string;
+    teamIdeas: string;
+    teamIdeasDoes: string;
+    teamQuiet: string;
+    teamAccepted: string;
     trustTitle: string;
     trustHint: string;
     levelAsk: string;
@@ -1190,6 +1218,20 @@ const en: Messages = {
     focusClear: "Nothing urgent.",
     spent: "Spent this month",
     spentBefore: "Same point last month",
+    teamTitle: "Specialists",
+    teamHint: "Each watches one part. Together they speak at most twice a day.",
+    teamPrep: "Preparer",
+    teamPrepDoes: "Makes time before things that matter",
+    teamEnergy: "Pacer",
+    teamEnergyDoes: "Lightens a day that is too full",
+    teamMoney: "Treasurer",
+    teamMoneyDoes: "Remembers monthly payments",
+    teamPeople: "Connector",
+    teamPeopleDoes: "Notices people you have not contacted lately",
+    teamIdeas: "Idea keeper",
+    teamIdeasDoes: "Rescues good ideas lost in your notes",
+    teamQuiet: "Keeping quiet",
+    teamAccepted: "accepted",
     trustTitle: "Autonomy",
     trustHint: "Approve 5 in a row to unlock. One undo takes it away.",
     levelAsk: "Asks first",

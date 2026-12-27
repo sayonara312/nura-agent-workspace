@@ -1,0 +1,211 @@
+/**
+ * A team of small specialists. Each one watches a single part of life and may only
+ * propose, always with a reason; approval, undo and audit stay in the service.
+ * To add a part: add an id, add an entry to SPECIALISTS, and give it a name in messages.ts.
+ */
+import type { AutopilotRoutineRow, LifeItemRow } from "@/db/schema";
+import { normalizeTitle } from "./parser";
+import { DAY_MS, fromLocal, localDay, localParts } from "./time";
+import { SPECIALIST_IDS, type ActionPayload, type SpecialistId } from "./types";
+
+export interface Context {
+  now: Date;
+  /** Everything except notes, dropped items included. */
+  items: readonly LifeItemRow[];
+  notes: readonly LifeItemRow[];
+  routines: readonly AutopilotRoutineRow[];
+  /** Next free moment at the user's productive hour. */
+  slot: string;
+}
+
+export interface Proposal {
+  /** Stable for the same situation, so it is proposed once. */
+  key: string;
+  why: string;
+  payload: Omit<ActionPayload, "by">;
+}
+
+type Observe = (context: Context) => Proposal[];
+
+const BIG_DAY = 5;
+const make = (over: Partial<ActionPayload> & Pick<ActionPayload, "kind" | "title">): Proposal["payload"] => ({
+  dueAt: null, allDay: false, amountVnd: null, cron: null, reasons: [], ...over, title: over.title.slice(0, 200),
+});
+const alive = (i: LifeItemRow) => i.status !== "dropped" && (i.kind === "event" || i.kind === "task") && i.dueAt !== null;
+const upcoming = ({ items, now }: Context) =>
+  items.filter((i) => alive(i) && i.status === "open" && i.dueAt! > now.toISOString());
+
+/** Makes room to prepare the evening before something that matters. */
+const prep: Observe = (context) => {
+  const matters =
+    /(?<!\p{L})(phỏng vấn|thuyết trình|bảo vệ|kiểm tra cuối kỳ|đi thi|thi (?:cuối|giữa|học|đại|bằng|lái)|bay|ra mắt|ký hợp đồng|demo)(?!\p{L})/iu;
+  return upcoming(context)
+    .filter((i) => !i.allDay && !i.routineId && matters.test(i.title) && !/^chuẩn bị/i.test(i.title))
+    .filter((i) => !context.items.some((o) => o !== i && normalizeTitle(o.title) === `chuan bi ${normalizeTitle(i.title)}`))
+    .flatMap((i) => {
+      const evening = fromLocal(localDay(i.dueAt!) - 1, 20);
+      if (evening <= context.now || Date.parse(i.dueAt!) - context.now.getTime() > 3 * DAY_MS) return [];
+      return [{
+        key: i.id,
+        why: `Sắp tới có “${i.title}”. Dành tối hôm trước để chuẩn bị thì hôm đó đỡ vội.`,
+        payload: make({ kind: "event", title: `chuẩn bị: ${i.title}`, dueAt: evening.toISOString() }),
+      }];
+    });
+};
+
+/** Lightens an overfull day by moving the newest thing in it to the next day. */
+const energy: Observe = (context) => {
+  const today = localDay(context.now);
+  const out: Proposal[] = [];
+  for (let day = today; day <= today + 3; day += 1) {
+    const busy = upcoming(context).filter((i) => !i.allDay && localDay(i.dueAt!) === day);
+    const tomorrow = upcoming(context).filter((i) => !i.allDay && localDay(i.dueAt!) === day + 1);
+    if (busy.length < BIG_DAY || tomorrow.length >= BIG_DAY - 1) continue;
+    const item = busy.filter((i) => !i.routineId).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.dueAt!.localeCompare(a.dueAt!))[0];
+    if (!item) continue;
+    out.push({
+      key: String(day),
+      why: `Ngày này có tới ${busy.length} việc hẹn giờ, hôm sau chỉ có ${tomorrow.length}. Dời bớt một việc cho dễ thở nhé?`,
+      payload: make({
+        kind: "change",
+        title: item.title,
+        dueAt: new Date(Date.parse(item.dueAt!) + DAY_MS).toISOString(),
+        change: {
+          op: "move", target: "item", targetId: item.id, group: `energy:${day}`,
+          before: { dueAt: item.dueAt, allDay: false, postponedCount: item.postponedCount, createdAt: item.createdAt },
+        },
+      }),
+    });
+  }
+  return out;
+};
+
+/** Spots a payment made once a month around the same date and offers to remember it. */
+const money: Observe = ({ items, routines, now }) => {
+  const covered = new Set(routines.map((r) => normalizeTitle(r.title)));
+  const month = (iso: string) => localParts(iso).year * 12 + localParts(iso).month;
+  const groups = new Map<string, LifeItemRow[]>();
+  for (const i of items) {
+    if (i.kind !== "expense" || i.status === "dropped" || !i.dueAt) continue;
+    const key = normalizeTitle(i.title);
+    if (key && !covered.has(key)) groups.set(key, [...(groups.get(key) ?? []), i]);
+  }
+  const current = month(now.toISOString());
+  return [...groups].flatMap(([key, rows]) => {
+    const months = new Map(rows.map((r) => [month(r.dueAt!), r]));
+    if (months.size !== rows.length || months.size < 2) return [];
+    const last = Math.max(...months.keys());
+    if (last < current - 1 || !months.has(last - 1)) return [];
+    const recent = [months.get(last)!, months.get(last - 1)!];
+    const dates = recent.map((r) => localParts(r.dueAt!).date);
+    if (Math.abs(dates[0] - dates[1]) > 4) return [];
+    const date = Math.min(...dates, 28);
+    return [{
+      key,
+      why: `Hai tháng liền bạn đều chi khoản này quanh ngày ${date}. Tôi nhắc trước để khỏi trễ nhé?`,
+      payload: make({ kind: "routine", title: recent[0].title, cron: `0 8 ${date} * *` }),
+    }];
+  });
+};
+
+const KIN = "bố|ba|mẹ|má|ông|bà|anh|chị|em|cô|chú|bác|dì|cậu";
+const PERSON = new RegExp(
+  `(?<!\\p{L})(?:[Vv]ới|[Gg]ọi(?: điện)?(?: cho)?|[Gg]ặp|[Tt]hăm) ((?:${KIN})(?: \\p{Lu}\\p{L}*)?|\\p{Lu}\\p{L}*(?: \\p{Lu}\\p{L}*)*)(?!\\p{L})`,
+  "u",
+);
+
+/** Notices someone who used to appear regularly and has gone quiet. */
+const people: Observe = (context) => {
+  const nowIso = context.now.toISOString();
+  const today = localDay(context.now);
+  const met = new Map<string, { name: string; days: Set<number>; ahead: boolean }>();
+  for (const i of context.items) {
+    if (!alive(i)) continue;
+    const name = PERSON.exec(i.title.normalize("NFC"))?.[1];
+    if (!name) continue;
+    const entry = met.get(normalizeTitle(name)) ?? { name, days: new Set<number>(), ahead: false };
+    if (i.dueAt! > nowIso) entry.ahead ||= i.status === "open";
+    else entry.days.add(localDay(i.dueAt!));
+    met.set(normalizeTitle(name), entry);
+  }
+  return [...met].flatMap(([key, { name, days, ahead }]) => {
+    if (ahead || days.size < 3) return [];
+    const sorted = [...days].sort((a, b) => a - b);
+    const usual = (sorted[sorted.length - 1] - sorted[0]) / (sorted.length - 1);
+    const silent = today - sorted[sorted.length - 1];
+    if (silent < Math.max(14, usual * 2)) return [];
+    return [{
+      key: `${key}:${sorted[sorted.length - 1]}`,
+      why: `Trước đây khoảng ${Math.max(1, Math.round(usual))} ngày bạn lại gặp hoặc gọi ${name} một lần. Giờ đã ${silent} ngày rồi.`,
+      payload: make({ kind: "event", title: `gọi ${name}`, dueAt: context.slot }),
+    }];
+  });
+};
+
+/** Rescues an idea that has been lying in the notes. */
+const ideas: Observe = ({ notes, now, slot }) =>
+  notes
+    .filter((n) => n.status === "open" && /^(ý tưởng|muốn|thử|hay là|nên)(?!\p{L})/iu.test(n.title.normalize("NFC")))
+    .filter((n) => now.getTime() - Date.parse(n.createdAt) >= 7 * DAY_MS)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .map((n) => ({
+      key: n.id,
+      why: `Bạn ghi ý này ${Math.floor((now.getTime() - Date.parse(n.createdAt)) / DAY_MS)} ngày trước mà chưa đụng tới. Thử bắt đầu một chút nhé?`,
+      payload: make({ kind: "event", title: `bắt đầu: ${n.title.replace(/^ý tưởng\s*:?\s*/iu, "") || n.title}`, dueAt: slot }),
+    }));
+
+/** In speaking order: what is most urgent goes first. */
+const SPECIALISTS: Record<SpecialistId, Observe> = { prep, energy, money, people, ideas };
+
+export const MAX_NEW_PER_DAY = 2;
+export const MAX_WAITING = 3;
+export const EXPIRE_DAYS = 3;
+const QUIET_AFTER = 3;
+const QUIET_DAYS = 30;
+
+/** Past proposals, any order. */
+export interface TeamHistory {
+  by: SpecialistId;
+  key: string;
+  status: "pending" | "executed" | "rejected" | "undone";
+  decidedBy: "human" | "auto" | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+/** Three refusals in a row and a specialist keeps quiet for a month. */
+export function isQuiet(id: SpecialistId, history: readonly TeamHistory[], now: Date): boolean {
+  const answered = history
+    .filter((h) => h.by === id && h.resolvedAt && h.decidedBy === "human")
+    .sort((a, b) => b.resolvedAt!.localeCompare(a.resolvedAt!))
+    .slice(0, QUIET_AFTER);
+  return (
+    answered.length === QUIET_AFTER &&
+    answered.every((h) => h.status !== "executed") &&
+    now.getTime() - Date.parse(answered[0].resolvedAt!) < QUIET_DAYS * DAY_MS
+  );
+}
+
+/** The coordinator: asks everyone, then lets only a few through. */
+export function convene(context: Context, history: readonly TeamHistory[]): Array<Proposal & { by: SpecialistId }> {
+  const today = localDay(context.now);
+  const room = Math.min(
+    MAX_NEW_PER_DAY - history.filter((h) => localDay(h.createdAt) === today).length,
+    MAX_WAITING - history.filter((h) => h.status === "pending").length,
+  );
+  if (room <= 0) return [];
+  const known = new Set(history.map((h) => `${h.by}:${h.key}`));
+  const chosen: Array<Proposal & { by: SpecialistId }> = [];
+  for (const by of SPECIALIST_IDS) {
+    if (isQuiet(by, history, context.now)) continue;
+    try {
+      // One voice each, so no part of life drowns out the others.
+      const first = SPECIALISTS[by](context).find((p) => !known.has(`${by}:${p.key}`));
+      if (first) chosen.push({ ...first, by });
+    } catch (err) {
+      // One broken specialist must not silence the rest.
+      console.error(`[autopilot] specialist ${by}:`, err instanceof Error ? err.message : String(err));
+    }
+  }
+  return chosen.slice(0, room);
+}
