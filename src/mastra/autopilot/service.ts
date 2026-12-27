@@ -662,7 +662,7 @@ export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot>
     .from(lifeItems)
     .where(ne(lifeItems.kind, "note"));
 
-  const habits = detectHabits(items, routines.map((r) => r.title));
+  const habits = detectHabits(items, routines.map((r) => r.title), now);
   if (habits.length > 0) {
     await db
       .insert(autopilotActions)

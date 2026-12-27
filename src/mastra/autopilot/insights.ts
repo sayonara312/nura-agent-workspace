@@ -13,7 +13,7 @@ export interface Habit {
 }
 
 /** The same title on 3+ dates whose last gaps are all 1 day or all 7 days. */
-export function detectHabits(items: readonly LifeItemRow[], routineTitles: readonly string[]): Habit[] {
+export function detectHabits(items: readonly LifeItemRow[], routineTitles: readonly string[], now: Date): Habit[] {
   const covered = new Set(routineTitles.map(normalizeTitle));
   const groups = new Map<string, LifeItemRow[]>();
   for (const item of items) {
@@ -30,6 +30,8 @@ export function detectHabits(items: readonly LifeItemRow[], routineTitles: reado
     const gaps = new Set(recent.slice(1).map((day, i) => day - recent[i]));
     const gap = gaps.size === 1 ? [...gaps][0] : 0;
     if (gap !== 1 && gap !== 7) continue;
+    // Something that has stopped is no longer a habit.
+    if (localDay(now) - recent[recent.length - 1] > gap * 2) continue;
     const last = byDay.get(recent[recent.length - 1])!;
     const { hour, minute, weekday } = localParts(last.dueAt!);
     const time = last.allDay ? "0 8" : `${minute} ${hour}`;

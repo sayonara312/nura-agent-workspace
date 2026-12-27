@@ -211,10 +211,11 @@ async function main() {
       item("khám răng", "2026-12-01T09:00"), item("khám răng", "2026-12-04T09:00"), item("khám răng", "2026-12-20T09:00"),
       item("gọi mẹ", "2026-12-20T20:00"), item("gọi mẹ", "2026-12-21T20:00"),
     ];
-    assert.deepEqual(detectHabits(items, []).map((h) => [h.key, h.cron]), [
+    assert.deepEqual(detectHabits(items, [], NOW).map((h) => [h.key, h.cron]), [
       ["hop team", "30 9 * * 1"], ["chay bo", "0 6 * * *"],
     ]);
-    assert.deepEqual(detectHabits(items, ["Họp Team", "chạy bộ"]), []);
+    assert.deepEqual(detectHabits(items, ["Họp Team", "chạy bộ"], NOW), []);
+    assert.deepEqual(detectHabits(items, [], new Date(vn("2027-01-20T09:00"))), [], "a habit that stopped is not suggested");
   });
 
   await check("habits: a declined suggestion never returns; an accepted one runs without duplicates", async () => {
