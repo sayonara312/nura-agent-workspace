@@ -88,6 +88,15 @@ const API_RBAC_MATRIX: MatrixEntry[] = [
     note: "canDecideApprovals",
   },
   {
+    route: "/api/autopilot",
+    method: "POST",
+    allowedRoles: ["infra", "admin"],
+    authMode: "rbac",
+    auditActionOnDeny: "autopilot.command_denied",
+    auditActionOnAllow: "autopilot.capture",
+    note: "canDecideApprovals; every action in the body shares the one gate",
+  },
+  {
     route: "/api/database/maintenance",
     method: "POST",
     allowedRoles: ["infra", "admin"],
@@ -412,6 +421,7 @@ async function main() {
   const agentIdRoute = await import("@/app/api/agents/[id]/route");
   const approvalsRoute = await import("@/app/api/approvals/route");
   const approvalIdRoute = await import("@/app/api/approvals/[id]/route");
+  const autopilotRoute = await import("@/app/api/autopilot/route");
   const dbMaintenanceRoute = await import("@/app/api/database/maintenance/route");
   const dbPruneRoute = await import("@/app/api/database/prune/route");
   const i18nRoute = await import("@/app/api/i18n/route");
@@ -470,7 +480,7 @@ async function main() {
     const stale = Array.from(matrixKeys).filter((k) => !discoveredKeys.has(k));
     assert.deepEqual(unmapped, [], `Unmapped mutating routes: ${unmapped.join(", ")}`);
     assert.deepEqual(stale, [], `Stale matrix entries: ${stale.join(", ")}`);
-    assert.equal(discovered.length, 36, `Expected 36 mutating endpoints, found ${discovered.length}`);
+    assert.equal(discovered.length, 37, `Expected 37 mutating endpoints, found ${discovered.length}`);
   });
 
   await check("every mutating route file references code-level auth/audit guard", async () => {
@@ -525,6 +535,15 @@ async function main() {
         agentIdRoute.DELETE(
           makeReq("http://localhost/api/agents/custom-x", "DELETE", role),
           { params: Promise.resolve({ id: "custom-x" }) },
+        ),
+    },
+    {
+      label: "POST /api/autopilot",
+      roles: ["viewer", "product"],
+      expectedAction: "autopilot.command_denied",
+      invoke: (role) =>
+        autopilotRoute.POST(
+          makeReq("http://localhost/api/autopilot", "POST", role, { action: "capture", text: "mua sữa" }),
         ),
     },
     {

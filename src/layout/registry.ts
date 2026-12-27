@@ -11,6 +11,7 @@ export type NavGroupId = (typeof NAV_GROUP_IDS)[number];
 
 export const NAV_ITEM_IDS = [
   "chat",
+  "autopilot",
   "agents",
   "connections",
   "schedules",
@@ -28,6 +29,7 @@ export type NavItemId = (typeof NAV_ITEM_IDS)[number];
 
 export type NavIconName =
   | "message-square"
+  | "sparkles"
   | "bot"
   | "plug"
   | "calendar-clock"
@@ -74,6 +76,13 @@ export const NAV_REGISTRY: readonly NavRegistryEntry[] = [
     icon: "message-square",
     defaultGroup: "core",
     defaultRoles: ["viewer", "product", "infra", "admin"],
+  },
+  {
+    id: "autopilot",
+    href: "/autopilot",
+    icon: "sparkles",
+    defaultGroup: "core",
+    defaultRoles: ["infra", "admin"],
   },
   {
     id: "agents",

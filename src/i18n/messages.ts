@@ -23,6 +23,7 @@ const vi = {
     chat: "Trò chuyện",
     agents: "Agent",
     connections: "Kết nối",
+    autopilot: "Autopilot",
     schedules: "Lịch chạy",
     models: "Mô hình",
     permissions: "Phân quyền",
@@ -123,6 +124,58 @@ const vi = {
     missingEnv: (count: number) => `Thiếu ${count} biến env`,
     probeSummary: (active: number, tools: number) =>
       `Kiểm tra: ${active} đang hoạt động · ${tools} tool đã phát hiện`,
+  },
+  autopilot: {
+    title: "Autopilot",
+    subtitle: "Viết một dòng. Autopilot lo phần còn lại, và chỉ tự làm những gì bạn đã cho phép.",
+    placeholder: "mai 9h họp với Lan; mua sách 120k; nhắc tôi uống thuốc mỗi ngày 21h",
+    send: "Giao việc",
+    hint: "Mỗi việc một dòng, hoặc ngăn cách bằng dấu chấm phẩy.",
+    kindEvent: "Lịch hẹn",
+    kindTask: "Việc cần làm",
+    kindExpense: "Chi tiêu",
+    kindNote: "Ghi chú",
+    kindResearch: "Nghiên cứu",
+    kindRoutine: "Việc định kỳ",
+    pendingTitle: "Chờ bạn quyết định",
+    pendingEmpty: "Không có gì cần duyệt.",
+    habitBadge: "Nhận ra từ thói quen của bạn",
+    reasonAmbiguousHour: "Giờ sáng hay chiều?",
+    reasonTimePassed: "Giờ này hôm nay đã qua, tôi chuyển sang ngày mai",
+    reasonInPast: "Thời điểm này đã qua",
+    reasonAmountOnly: "Có phải khoản chi không?",
+    reasonMissingDay: "Chưa rõ thứ mấy",
+    agendaTitle: "Sắp tới",
+    agendaEmpty: "Lịch đang trống.",
+    noDue: "Không hạn",
+    overdue: "Quá hạn",
+    markDone: "Đánh dấu xong",
+    focusConflict: "Hai việc sát giờ nhau",
+    focusOverdue: "Quá hạn, nên xử lý trước",
+    focusNext: "Tiếp theo",
+    focusClear: "Không có gì gấp.",
+    spent: "Đã chi tháng này",
+    spentBefore: "Cùng kỳ tháng trước",
+    trustTitle: "Quyền tự chủ",
+    trustHint: "Duyệt 5 lần liên tiếp để mở khoá. Hoàn tác một lần là mất quyền.",
+    levelAsk: "Hỏi trước",
+    levelAuto: "Tự làm",
+    levelAlwaysAsk: "Luôn hỏi",
+    grant: "Cho phép tự làm",
+    revoke: "Thu hồi",
+    routinesTitle: "Đang chạy định kỳ",
+    routinesEmpty: "Chưa có việc định kỳ nào.",
+    notesTitle: "Ghi chú gần đây",
+    activityTitle: "Nhật ký",
+    activityEmpty: "Chưa có hoạt động.",
+    undo: "Hoàn tác",
+    byAuto: "tự làm",
+    byHuman: "bạn duyệt",
+    statusRejected: "đã từ chối",
+    statusUndone: "đã hoàn tác",
+    openRun: "Mở báo cáo",
+    forbidden: "Autopilot chứa dữ liệu cá nhân nên cần vai trò infra hoặc admin. Khi chạy trên máy của bạn, đặt NURA_DEFAULT_ROLE=admin trong .env.local rồi khởi động lại.",
+    failed: "Không thực hiện được. Hãy thử lại.",
   },
   schedules: {
     title: "Lịch chạy",
@@ -468,6 +521,7 @@ export type Messages = {
     chat: string;
     agents: string;
     connections: string;
+    autopilot: string;
     schedules: string;
     models: string;
     permissions: string;
@@ -562,6 +616,58 @@ export type Messages = {
     lastChecked: string;
     missingEnv: (count: number) => string;
     probeSummary: (active: number, tools: number) => string;
+  };
+  autopilot: {
+    title: string;
+    subtitle: string;
+    placeholder: string;
+    send: string;
+    hint: string;
+    kindEvent: string;
+    kindTask: string;
+    kindExpense: string;
+    kindNote: string;
+    kindResearch: string;
+    kindRoutine: string;
+    pendingTitle: string;
+    pendingEmpty: string;
+    habitBadge: string;
+    reasonAmbiguousHour: string;
+    reasonTimePassed: string;
+    reasonInPast: string;
+    reasonAmountOnly: string;
+    reasonMissingDay: string;
+    agendaTitle: string;
+    agendaEmpty: string;
+    noDue: string;
+    overdue: string;
+    markDone: string;
+    focusConflict: string;
+    focusOverdue: string;
+    focusNext: string;
+    focusClear: string;
+    spent: string;
+    spentBefore: string;
+    trustTitle: string;
+    trustHint: string;
+    levelAsk: string;
+    levelAuto: string;
+    levelAlwaysAsk: string;
+    grant: string;
+    revoke: string;
+    routinesTitle: string;
+    routinesEmpty: string;
+    notesTitle: string;
+    activityTitle: string;
+    activityEmpty: string;
+    undo: string;
+    byAuto: string;
+    byHuman: string;
+    statusRejected: string;
+    statusUndone: string;
+    openRun: string;
+    forbidden: string;
+    failed: string;
   };
   schedules: {
     title: string;
@@ -906,6 +1012,7 @@ const en: Messages = {
     chat: "Chat",
     agents: "Agents",
     connections: "Connections",
+    autopilot: "Autopilot",
     schedules: "Schedules",
     models: "Models",
     permissions: "Permissions",
@@ -1006,6 +1113,58 @@ const en: Messages = {
     missingEnv: (count: number) => `Missing ${count} env`,
     probeSummary: (active: number, tools: number) =>
       `Probe: ${active} active · ${tools} tools discovered`,
+  },
+  autopilot: {
+    title: "Autopilot",
+    subtitle: "Write one line. Autopilot handles the rest, and acts alone only where you allowed it.",
+    placeholder: "mai 9h họp với Lan; mua sách 120k; nhắc tôi uống thuốc mỗi ngày 21h",
+    send: "Hand over",
+    hint: "One item per line, or separate with semicolons. Understands Vietnamese.",
+    kindEvent: "Event",
+    kindTask: "Task",
+    kindExpense: "Expense",
+    kindNote: "Note",
+    kindResearch: "Research",
+    kindRoutine: "Routine",
+    pendingTitle: "Waiting for you",
+    pendingEmpty: "Nothing to decide.",
+    habitBadge: "Noticed from your habits",
+    reasonAmbiguousHour: "Morning or afternoon?",
+    reasonTimePassed: "That time has passed today, so I moved it to tomorrow",
+    reasonInPast: "This time has already passed",
+    reasonAmountOnly: "Is this an expense?",
+    reasonMissingDay: "Which weekday?",
+    agendaTitle: "Coming up",
+    agendaEmpty: "Your agenda is empty.",
+    noDue: "No due date",
+    overdue: "Overdue",
+    markDone: "Mark done",
+    focusConflict: "Two things too close together",
+    focusOverdue: "Overdue, handle this first",
+    focusNext: "Next",
+    focusClear: "Nothing urgent.",
+    spent: "Spent this month",
+    spentBefore: "Same point last month",
+    trustTitle: "Autonomy",
+    trustHint: "Approve 5 in a row to unlock. One undo takes it away.",
+    levelAsk: "Asks first",
+    levelAuto: "Acts alone",
+    levelAlwaysAsk: "Always asks",
+    grant: "Let it act alone",
+    revoke: "Revoke",
+    routinesTitle: "Running routines",
+    routinesEmpty: "No routines yet.",
+    notesTitle: "Recent notes",
+    activityTitle: "Activity",
+    activityEmpty: "No activity yet.",
+    undo: "Undo",
+    byAuto: "acted alone",
+    byHuman: "you approved",
+    statusRejected: "rejected",
+    statusUndone: "undone",
+    openRun: "Open report",
+    forbidden: "Autopilot holds personal data, so it needs the infra or admin role. When running on your own machine, set NURA_DEFAULT_ROLE=admin in .env.local and restart.",
+    failed: "That did not work. Please try again.",
   },
   schedules: {
     title: "Schedules",

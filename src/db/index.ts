@@ -287,6 +287,50 @@ export function ensureDbInitialized(): Promise<void> {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_versions_agent_version
         ON prompt_versions (agent_id, version);
       `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS autopilot_actions (
+          id TEXT PRIMARY KEY NOT NULL,
+          kind TEXT NOT NULL,
+          status TEXT NOT NULL,
+          decided_by TEXT,
+          source TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          dedupe_key TEXT,
+          run_id TEXT,
+          created_at TEXT NOT NULL,
+          resolved_at TEXT
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS autopilot_grants (
+          kind TEXT PRIMARY KEY NOT NULL,
+          granted_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS autopilot_routines (
+          id TEXT PRIMARY KEY NOT NULL,
+          title TEXT NOT NULL,
+          cron_expression TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(`
+        CREATE TABLE IF NOT EXISTS life_items (
+          id TEXT PRIMARY KEY NOT NULL,
+          kind TEXT NOT NULL,
+          title TEXT NOT NULL,
+          due_at TEXT,
+          all_day INTEGER NOT NULL,
+          amount_vnd INTEGER,
+          status TEXT NOT NULL,
+          routine_id TEXT,
+          created_at TEXT NOT NULL
+        );
+      `);
+      await client.execute(
+        `CREATE UNIQUE INDEX IF NOT EXISTS autopilot_actions_dedupe_key_unique ON autopilot_actions (dedupe_key);`,
+      );
 
       const now = new Date().toISOString();
       const seedAgents = [

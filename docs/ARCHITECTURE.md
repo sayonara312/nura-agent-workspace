@@ -90,6 +90,33 @@ Pattern: **Orchestrator-Workers (song song, context cô lập) + Evaluator-Optim
 | **Budget Cap Fail-Closed** | `enforceBudgetCap()` kiểm tra `maxCostUsdPerRun`, `maxCostUsdPerDay`, `maxSteps` trước mỗi lời gọi LLM; vượt ngưỡng sẽ dừng ngay, tạo `approval_requests` (`pending`) và ghi `audit_logs` đã redact | `src/mastra/governance/budget.ts`, `src/mastra/models/runner.ts` |
 | **Persistence & Zero-Secret** | Telemetry, circuit breaker, probe snapshot lưu bền vững vào SQLite (`runtime_telemetry`, `provider_circuit_breakers`, `provider_probe_snapshots`); mọi log/approval/probe đều qua `redactSecrets()` | `src/db/telemetry-repository.ts`, `src/db/governance-repository.ts` |
 
+## 4b. Autopilot: quyền tự chủ phải tự kiếm được
+
+Trang `/autopilot` nhận tiếng Việt tự nhiên và biến thành lịch hẹn, việc cần làm, chi tiêu, ghi chú, nghiên cứu hoặc việc định kỳ.
+
+```text
+Văn bản ─► parser.ts (xác định, 0 token) ─► autopilot_actions (pending)
+                                               │
+                 trust.ts: đã cấp quyền + không có điểm nghi ngờ?
+                      │ có                              │ không
+                      ▼                                 ▼
+                  tự thực hiện                      chờ người duyệt
+                      └──────────► life_items / routines / research run
+                                               │
+                 insights.ts: lặp đều 3 lần ─► đề nghị thành việc định kỳ
+```
+
+| Bất biến | Cơ chế ép |
+|---|---|
+| Quyền chỉ mở sau 5 lần duyệt liên tiếp, tính từ nhật ký, không tin client | `trust.ts`, `setAutonomy()` |
+| Hệ thống không bao giờ tự nâng quyền; một lần hoàn tác là thu hồi | `undoAction()` |
+| `research` (tốn tiền) và `routine` (tác động lâu dài) luôn hỏi | `ALWAYS_ASK` |
+| Điều gì parser phải đoán đều nằm trong `reasons` và buộc người duyệt | `runsWithoutAsking()` |
+| Bấm duyệt đồng thời chỉ thực hiện một lần | `executeAction()` claim trước, hoàn nguyên khi lỗi |
+| Dữ liệu cá nhân: đọc và ghi đều cần `canDecideApprovals`; audit không chứa nội dung | `src/app/api/autopilot/route.ts` |
+
+Giới hạn hiện tại: parser chỉ hiểu tiếng Việt và múi giờ `Asia/Ho_Chi_Minh`; chưa gửi thông báo ra ngoài, việc đến hạn chỉ hiện khi mở trang; dữ liệu dùng chung cho cả workspace vì hệ thống chưa có danh tính người dùng.
+
 ## 5. Cổng kiểm chứng & Biên giới trung thực (*Honest Floor*)
 
 Lệnh kiểm chứng bắt buộc khi sửa logic lõi (blocking trong `.github/workflows/ci.yml`):
