@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const ACTION_KINDS = ["event", "task", "expense", "note", "research", "routine", "change"] as const;
+export const ACTION_KINDS = ["event", "task", "expense", "note", "research", "routine", "change", "memory"] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
 export const UNCERTAINTY_REASONS = [
@@ -41,6 +41,19 @@ const changeSchema = z.object({
 });
 export type ItemChange = z.infer<typeof changeSchema>;
 
+/** Something the user wants kept: a fact about them, or a kind of search they taught. */
+export const memorySchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("fact"), topic: z.string().min(1).max(20), value: z.string().min(1).max(120) }),
+  z.object({
+    type: z.literal("skill"),
+    name: z.string().min(3).max(60),
+    check: z.string().min(2).max(200),
+    avoid: z.string().max(200),
+    place: z.boolean(),
+  }),
+]);
+export type Memory = z.infer<typeof memorySchema>;
+
 /** One structured intent. `reasons` is non-empty exactly when a human must check it. */
 export const actionPayloadSchema = z.object({
   kind: z.enum(ACTION_KINDS),
@@ -51,6 +64,7 @@ export const actionPayloadSchema = z.object({
   cron: z.string().max(80).nullable(),
   reasons: z.array(z.enum(UNCERTAINTY_REASONS)).max(UNCERTAINTY_REASONS.length),
   change: changeSchema.optional(),
+  memory: memorySchema.optional(),
   /** The template this came from or would teach; approving keeps it, refusing forgets it. */
   phrase: z.object({ pattern: z.string().min(1).max(200), meaning: z.string().min(1).max(200) }).optional(),
   /** Steps of one plan share an id, so they can be approved together. */
@@ -59,11 +73,12 @@ export const actionPayloadSchema = z.object({
   mission: z
     .object({
       id: z.enum(MISSION_IDS),
+      name: z.string().min(1).max(80).optional(),
       topic: z.string().min(1).max(200),
       place: z.string().max(60).nullable(),
       budget: z.string().max(40).nullable(),
-      plan: z.string().max(500),
-      brief: z.string().max(1200),
+      plan: z.string().max(900),
+      brief: z.string().max(1600),
       /** From the user's own spending; shown to them and never sent out. */
       memory: z.string().max(300).nullable().default(null),
       tracks: z.number().int().min(1).max(3),

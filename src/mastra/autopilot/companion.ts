@@ -36,6 +36,7 @@ import {
   type AutopilotSnapshot,
   type StartResearch,
 } from "./service";
+import { describeMemory } from "./memory";
 import { itemLinks, missionLinks, missionName, type MissionLink } from "./missions";
 import { ResearchRefusedError, startAutopilotResearch } from "./start-research";
 import { DAY_MS, localDay, localParts } from "./time";
@@ -50,7 +51,7 @@ const POLL_SECONDS = 20;
 const MAX_LINES = 15;
 
 const KIND: Record<ActionKind, string> = {
-  event: "lịch hẹn", task: "việc cần làm", expense: "chi tiêu", note: "ghi chú", research: "nghiên cứu", routine: "việc định kỳ", change: "thay đổi",
+  event: "lịch hẹn", task: "việc cần làm", expense: "chi tiêu", note: "ghi chú", research: "nghiên cứu", routine: "việc định kỳ", change: "thay đổi", memory: "ghi nhớ",
 };
 const DOUBT: Record<UncertaintyReason, string> = {
   ambiguous_hour: "sáng hay chiều?",
@@ -70,6 +71,8 @@ const HELP = [
   "• tìm voucher Shopee cho tai nghe dưới 500k",
   "• quán phở nào ngon ở quận 3, làm hộ chiếu cần giấy tờ gì",
   "• nghiên cứu xu hướng xe điện 2027",
+  "• nhớ là tôi dị ứng hải sản; hoặc hỏi: bạn nhớ gì về tôi?",
+  "• dạy: tìm sân bóng thì kiểm tra giá giờ, đèn, loại sân xuống cấp, hỏi khu vực",
   "• lên kế hoạch ôn thi trước thứ 6, 3 buổi",
   "• dời họp với Lan sang 10h",
   "Nói tiếp cũng được: “à nhầm, 10h”, “dời nó sang mai”, “xong rồi”, “ừ”.",
@@ -115,6 +118,7 @@ const SPECIALIST: Record<SpecialistId, string> = {
 const OP = { cancel: "Huỷ", move: "Dời", done: "Xong" } as const;
 
 function describe({ payload: p }: ActionView, now: Date): string {
+  if (p.memory) return `Nhớ: ${describeMemory(p.memory)}`;
   if (p.change) {
     const { op, before, target } = p.change;
     const from = before.dueAt ? when(before.dueAt, before.allDay, now) : null;
@@ -125,7 +129,7 @@ function describe({ payload: p }: ActionView, now: Date): string {
     return `${OP[op]}: ${p.title}${[facts, ...p.reasons.map((r) => DOUBT[r])].filter(Boolean).map((x) => ` · ${x}`).join("")}`;
   }
   const facts = [
-    p.mission ? missionName(p.mission.id).toLowerCase() : KIND[p.kind],
+    p.mission ? (p.mission.name ?? missionName(p.mission.id)).toLowerCase() : KIND[p.kind],
     p.amountVnd && money(p.amountVnd),
     p.dueAt && p.kind !== "expense" && when(p.dueAt, p.allDay, now),
     p.cron && cadence(p.cron),

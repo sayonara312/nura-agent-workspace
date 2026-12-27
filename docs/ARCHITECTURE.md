@@ -147,6 +147,13 @@ câu nói
 - Mô hình chỉ trả về tối đa 3 câu, không gọi công cụ, không quyết định. Tắt mặc định vì câu nói và tối đa 12 tên việc sẽ rời khỏi máy; bật bằng `NURA_AUTOPILOT_AI=on`. Giới hạn 50 lần mỗi ngày, chờ tối đa 5 giây, có nhớ đệm; lỗi hoặc không chắc thì giữ kết quả của luật.
 - Việc định kỳ đã lỡ quá 12 giờ và đề xuất có giờ đã qua hơn một ngày tự khép lại.
 
+### Nền tảng chung (`memory.ts`, `src/db/backup.ts`)
+
+- **Trí nhớ:** "tôi ở quận 7", "nhớ là tôi dị ứng hải sản" được giữ sau khi duyệt, trong bảng `autopilot_memory`. Nơi ở mới thay nơi ở cũ; hoàn tác thì trả lại. Chỉ ba chủ đề (nơi ở, ăn kiêng, cỡ đồ) được gửi kèm khi tìm kiếm, và thẻ duyệt luôn hiện trước. Mọi điều khác không rời máy.
+- **Dạy kỹ năng:** "dạy: tìm sân bóng thì kiểm tra giá giờ, đèn, loại sân xuống cấp, hỏi khu vực" thêm một loại tìm kiếm mà không cần sửa code; nó được ưu tiên hơn loại có sẵn.
+- **Sao lưu:** mỗi ngày một bản đầy đủ trong `data/backups/`, đã kiểm tra mở được, giữ 7 bản. Khôi phục: dừng Nura, xoá `nura.db-wal` và `nura.db-shm` nếu có, rồi chép file đã chọn đè lên `data/nura.db`.
+- **Tình trạng:** bảng "Nền tảng" cho biết phần nào sẵn sàng và phần nào còn thiếu cấu hình.
+
 ### Tìm kiếm ngoài đời (`missions.ts`)
 
 ```text

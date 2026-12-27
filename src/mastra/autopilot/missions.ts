@@ -6,6 +6,7 @@
  */
 import { money } from "./format";
 import { foldVietnamese, mayNotBeNew } from "./parser";
+import { factsFor, type Fact, type Taught } from "./memory";
 import { localParts } from "./time";
 import type { ActionPayload, MissionId } from "./types";
 
@@ -151,7 +152,22 @@ export interface Mission {
   place: string | null;
   budget: string | null;
   missing: boolean;
+  /** Set when the user taught this kind of search; it then replaces the built-in one. */
+  taught?: Taught;
 }
+
+const fromTaught = (t: Taught): Skill => {
+  const base = skillOf("general");
+  return {
+    ...base, name: `Tìm ${t.name}`, needs: t.place ? "place" : "object", ask: "Bạn muốn ở khu vực nào?", check: t.check, avoid: t.avoid || base.avoid,
+  };
+};
+const skillFor = (m: { id: MissionId; taught?: Taught }) => (m.taught ? fromTaught(m.taught) : skillOf(m.id));
+/** The longest taught name wins, so "sân bóng rổ" beats "sân bóng". */
+const taughtFor = (folded: string, taught: readonly Taught[]) =>
+  taught
+    .filter((t) => ` ${folded.replace(/[^a-z0-9]+/g, " ")} `.includes(` ${foldVietnamese(t.name).replace(/[^a-z0-9]+/g, " ").trim()} `))
+    .sort((a, b) => b.name.length - a.name.length)[0];
 
 const LEAD = /^(?:(?!cho (?:(?:toi|minh|em) )?hoi\b|muon thue\b)(?:hay|nho|nura|agent|ban|oi|a|giup|gium|ho|cho|toi|minh|em|anh|chi|dang|can|muon|voi)[ ,]+)+/;
 const VERB =
@@ -189,11 +205,13 @@ const PLACE_NAME = /\b(?:quan \d{1,2}|q\.? ?\d{1,2}|sai gon|ha noi|da nang|hai p
 
 /** Words that say what kind of help is wanted, but not what for. */
 const EMPTY = new Set(
-  ("thong tin voucher ma giam gia sale deal coupon flash flashsale freeship khuyen mai uu dai hoac va hay san pham re tot ngon ben dep uy tin chat luong hang " +
-    "mua ban do loai cai mon mot nhung cac cho toi minh em nao gi o dau hom nay moi nhat nhat vua lai khoa hoc hoc bong viec lam cong tuyen dung thuc tap thu tuc ho so giay to " +
-    "cach lam the sao de huong dan can nen dung chon thuoc trieu chung ve may bay tau xe khach san homestay tour chuyen nghien cuu voi di dang tim kiem giup hieu bao nhieu nhe nha a").split(" "),
+  ("thong tin voucher ma giam gia sale deal coupon flash flashsale freeship khuyen mai uu dai hoac va hay re tot ngon ben dep uy tin chat luong hang " +
+    "mua ban do loai cai mon mot nhung cac cho toi minh em nao gi o dau hom nay moi nhat nhat vua lai viec lam cong tuyen dung thuc tap thu tuc ho so giay to " +
+    "cach lam the sao de huong dan can nen dung chon thuoc trieu chung ve xe homestay tour nghien cuu voi di dang tim kiem giup hieu bao nhieu nhe nha a").split(" "),
 );
-const says = (folded: string) => (folded.match(/[a-z0-9]+/g) ?? []).some((w) => !EMPTY.has(w));
+/** Single syllables of these mean other things: "sân", "bóng", "máy". */
+const EMPTY_PAIRS = /\b(?:san pham|khoa hoc|hoc bong|khach san|may bay|chuyen bay|ve tau)\b/g;
+const says = (folded: string) => (folded.replace(EMPTY_PAIRS, " ").match(/[a-z0-9]+/g) ?? []).some((w) => !EMPTY.has(w));
 
 function cut(text: string, m: { index: number; 0: string } | null): string {
   return m ? `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`.replace(/\s+/g, " ").trim() : text;
@@ -217,9 +235,9 @@ function findPlace(text: string): { index: number; 0: string; place: string } | 
   return name && { index: name.index, 0: text.slice(name.index, name.index + name[0].length), place: text.slice(name.index, name.index + name[0].length) };
 }
 
-function read(sentence: string, body: string, forced?: MissionId): Mission {
+function read(sentence: string, body: string, forced?: MissionId, own?: Taught): Mission {
   const folded = foldVietnamese(body);
-  let skill = forced ? skillOf(forced) : SKILLS.find((s) => s.match.test(folded))!;
+  let skill = own ? fromTaught(own) : forced ? skillOf(forced) : SKILLS.find((s) => s.match.test(folded))!;
   const amount = BUDGET.exec(folded);
   const budget = amount ? body.slice(amount.index, amount.index + amount[0].length).trim() : null;
   let topic = cut(body, amount);
@@ -228,12 +246,12 @@ function read(sentence: string, body: string, forced?: MissionId): Mission {
   const where = found && skill.id === "travel" && !/^(?:ở|o|gần|gan|tại|quanh)(?!\p{L})/iu.test(found[0]) ? null : found;
   topic = cut(topic, where).replace(/[\s,.:;?!–-]+$/u, "").replace(/(?: (?:nhé|nha|ạ|đi|giúp tôi|giùm tôi|cho tôi|với))+$/iu, "").trim();
   const place = where?.place ?? null;
-  if (skill.id === "general" && (budget || /\bnao\b/.test(folded))) skill = skillOf("product");
+  if (!own && skill.id === "general" && (budget || /\bnao\b/.test(folded))) skill = skillOf("product");
   const missing = skill.needs === "place" ? place === null : !says(foldVietnamese(topic)) && !(place && skill.id !== "deal" && skill.id !== "product");
-  return { id: skill.id, sentence: sentence.slice(0, 200), topic: (topic || body).slice(0, 120), place: place?.slice(0, 60) ?? null, budget: budget?.slice(0, 40) ?? null, missing };
+  return { id: skill.id, sentence: sentence.slice(0, 200), topic: (topic || body).slice(0, 120), place: place?.slice(0, 60) ?? null, budget: budget?.slice(0, 40) ?? null, missing, ...(own && { taught: own }) };
 }
 
-export function parseMission(raw: string): Mission | null {
+export function parseMission(raw: string, taught: readonly Taught[] = []): Mission | null {
   const text = raw.normalize("NFC").trim().replace(/\s+/g, " ");
   if (text.length < 4 || text.length > 300) return null;
   const folded = foldVietnamese(text);
@@ -241,9 +259,10 @@ export function parseMission(raw: string): Mission | null {
   const from = LEAD.exec(folded)?.[0].length ?? 0;
   const asked = folded.slice(from);
   if (NOT_LOOKUP.test(asked)) return null;
+  const own = taughtFor(asked, taught);
   const plainly = asked.replace(DAY_FIRST, "");
-  if (ASKS.test(asked) && !REPORTED.test(plainly) && !VERB.test(asked) && WORLD.has(SKILLS.find((s) => s.match.test(plainly))!.id)) {
-    return read(text, text.slice(from + asked.length - plainly.length));
+  if (ASKS.test(asked) && !REPORTED.test(plainly) && !VERB.test(asked) && (own || WORLD.has(SKILLS.find((s) => s.match.test(plainly))!.id))) {
+    return read(text, text.slice(from + asked.length - plainly.length), undefined, own);
   }
   if (REPORTED.test(asked)) return null;
   const verb = VERB.exec(asked);
@@ -252,12 +271,12 @@ export function parseMission(raw: string): Mission | null {
     const word = text.slice(from).split(" ")[0].toLowerCase();
     if (/[^\x00-\x7f]/.test(word) && !["tìm", "kiếm", "săn", "gợi", "tư", "muốn"].includes(word)) return null;
     const body = text.slice(from + verb[0].length).trim();
-    return read(text, /^tim (?:kiem )?viec\b/.test(asked) ? `việc làm ${body.replace(/^việc(?: làm)?\s*/iu, "")}`.trim() : body);
+    return read(text, /^tim (?:kiem )?viec\b/.test(asked) ? `việc làm ${body.replace(/^việc(?: làm)?\s*/iu, "")}`.trim() : body, undefined, own);
   }
   if (from > 0 && !BARE.some((p) => p.test(asked))) return null;
   // Words such as "không" in front change the meaning; a question mark or "nào" does not.
   if (!BARE.some((p) => p.test(asked)) || (mayNotBeNew(text) && /(?<!\p{L})(?:đừng|nếu|huỷ|hủy|nói là|bảo là)(?!\p{L})/iu.test(text))) return null;
-  return read(text, text.slice(from).replace(/ tìm (?:giúp|hộ|giùm)(?: (?:tôi|mình|em))?$/iu, ""));
+  return read(text, text.slice(from).replace(/ tìm (?:giúp|hộ|giùm)(?: (?:tôi|mình|em))?$/iu, ""), undefined, own);
 }
 
 /** The next message, read as the missing detail. Null when it is about something else. */
@@ -265,7 +284,7 @@ export function completeMission(asked: Mission, raw: string): Mission | null {
   const text = raw.normalize("NFC").trim().replace(/[.!\s]+$/, "").replace(/\s+/g, " ");
   const folded = foldVietnamese(text);
   if (text.split(" ").length > 14 || (REPORTED.test(folded) && asked.id !== "travel") || (CLOCK.test(folded) && asked.id !== "travel") || REPEATS.test(folded)) return null;
-  const skill = skillOf(asked.id);
+  const skill = skillFor(asked);
   if (skill.needs === "place") {
     if (/^(?:dau|cho nao|o dau) cung (?:duoc|dc)$/.test(folded)) return { ...asked, missing: false };
     // A task or an expense is not the name of a place.
@@ -273,37 +292,40 @@ export function completeMission(asked: Mission, raw: string): Mission | null {
     const place = text.replace(/^(?:ở|gần|tại|quanh|khu vực|o|gan)\s+/iu, "").slice(0, 60);
     return { ...asked, sentence: `${asked.sentence} (${text})`.slice(0, 200), place, missing: false };
   }
-  const said = read(`${asked.sentence} (${text})`, text.replace(/^(?:tôi |mình )?(?:cần |muốn )?(?:mua |tìm )?/iu, "") || text, asked.id);
+  const said = read(`${asked.sentence} (${text})`, text.replace(/^(?:tôi |mình )?(?:cần |muốn )?(?:mua |tìm )?/iu, "") || text, asked.id, asked.taught);
   if (said.missing) return null;
   return { ...said, topic: asked.id === "deal" ? `voucher ${said.topic}` : said.topic, place: said.place ?? asked.place, budget: said.budget ?? asked.budget };
 }
 
-export const needsPlace = ({ id }: { id: MissionId }) => skillOf(id).needs === "place";
-export const missingQuestion = (mission: Mission) => skillOf(mission.id).ask;
+export const needsPlace = (m: { id: MissionId; taught?: Taught }) => skillFor(m).needs === "place";
+export const missingQuestion = (mission: Mission) => skillFor(mission).ask;
 
 /** The full instruction for the researchers; the user sees the short version in `plan`. */
-export function toPayload(mission: Mission, now: Date, { remembered = false, memory = null }: { remembered?: boolean; memory?: string | null } = {}): ActionPayload {
+export function toPayload(mission: Mission, now: Date, { remembered = null, memory = null, facts = [] }: { remembered?: string | null; memory?: string | null; facts?: readonly Fact[] } = {}): ActionPayload {
   const { id, sentence, topic, place, budget } = mission;
-  const skill = skillOf(id);
+  const skill = skillFor(mission);
+  const about = factsFor(id, `${topic} ${sentence}`, facts).slice(0, 5).join("; ");
   const { date, month, year } = localParts(now);
   const limits = [place && `khu vực ${place}`, budget && `ngân sách ${budget}`].filter(Boolean).join("; ");
   const brief = [
     `Yêu cầu: ${sentence}`,
     `Loại việc: ${skill.name}. Ngày hỏi: ${date}/${month}/${year}. Thị trường: Việt Nam nếu người hỏi không nói khác.`,
     ...(limits ? [`Giới hạn: ${limits}.`] : []),
+    ...(about ? [`Người hỏi: ${about}. Loại lựa chọn không hợp.`] : []),
     `Cần kiểm chứng: ${skill.check}.`,
     `Loại bỏ: ${skill.avoid}.`,
     `Trình bày: mở đầu bằng một câu nên chọn gì và vì sao, rồi bảng tối đa 5 dòng gồm ${skill.show}.`,
     "Điều gì không xác minh được thì ghi rõ là chưa xác minh, không đoán giá, mã hay ngày.",
   ].join("\n");
   const plan = [
-    limits && `${limits[0].toUpperCase()}${limits.slice(1)}${remembered ? " (như lần trước)" : ""}.`,
+    limits && `${limits[0].toUpperCase()}${limits.slice(1)}${remembered ? ` (${remembered})` : ""}.`,
+    about && `Tính cả điều bạn dặn: ${about}.`,
     `Tôi sẽ kiểm tra ${skill.check}.`,
     `Loại ${skill.avoid}.`,
   ].filter(Boolean).join(" ");
   return {
     kind: "research", title: sentence, dueAt: null, allDay: false, amountVnd: null, cron: null, reasons: [],
-    mission: { id, topic, place, budget, plan, brief, memory, tracks: skill.tracks },
+    mission: { id, ...(mission.taught && { name: skill.name }), topic, place, budget, plan, brief, memory, tracks: skill.tracks },
   };
 }
 
@@ -387,6 +409,6 @@ export function missionLinks({ id, topic, place, budget }: Pick<Mission, "id" | 
     case "paperwork":
       return [google(`${topic} site:gov.vn`, "Trang nhà nước"), google(all)];
     default:
-      return [google(all)];
+      return id === "general" && place ? [map, google(all)] : [google(all)];
   }
 }

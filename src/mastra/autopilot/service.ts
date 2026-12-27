@@ -5,6 +5,7 @@ import { db, ensureDbInitialized } from "@/db";
 import {
   autopilotActions,
   autopilotGrants,
+  autopilotMemory,
   autopilotPhrases,
   autopilotRoutines,
   lifeItems,
@@ -37,6 +38,9 @@ import {
   type Correction,
   type When,
 } from "./parser";
+import { backupDatabase, listBackups } from "@/db/backup";
+import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
+import { current, keyOf, parseFact, parseTeaching, recall, type Fact, type Taught } from "./memory";
 import { completeQuestion, parseFollowUp } from "./context";
 import { applyPhrase, learnPhrase } from "./phrases";
 import { deadlineFrom, freeSlots, parseGoal, spread, type Goal } from "./planner";
@@ -47,7 +51,7 @@ import type { Rewrite } from "./understand";
 import { EXPIRE_DAYS, convene, isQuiet, type TeamHistory } from "./specialists";
 import { AUTOPILOT_TIME_ZONE, DAY_MS, fromLocal, localDay, localParts } from "./time";
 import { ALWAYS_ASK, REQUIRED_STREAK, approvalStreak, canGrant, runsWithoutAsking } from "./trust";
-import { ACTION_KINDS, actionPayloadSchema, type ActionKind, SPECIALIST_IDS, type ActionPayload, type ItemChange, type SpecialistId } from "./types";
+import { ACTION_KINDS, actionPayloadSchema, type ActionKind, SPECIALIST_IDS, type ActionPayload, type ItemChange, type Memory, type SpecialistId, memorySchema } from "./types";
 
 export class AutopilotError extends Error {
   constructor(
@@ -82,6 +86,9 @@ export interface AutopilotSnapshot {
   stuck: StuckItem[];
   team: Array<{ id: SpecialistId; quiet: boolean; accepted: number; proposed: number }>;
   phrases: AutopilotPhraseRow[];
+  memory: Array<{ id: string; memory: Memory }>;
+  /** Which parts can run now, so nothing fails by surprise. */
+  foundation: { backup: string | null; ai: boolean; search: boolean; telegram: boolean };
   /** Where a stuck item would go now. `learned` = based on the user's own completions. */
   slot: { at: string; learned: boolean };
   notes: LifeItemRow[];
@@ -276,6 +283,40 @@ async function revertChange(
   return rows.length > 0;
 }
 
+async function memories(): Promise<Array<{ id: string; memory: Memory }>> {
+  const rows = await db.select().from(autopilotMemory).orderBy(desc(autopilotMemory.createdAt));
+  return current(rows.map((row) => ({ id: row.id, memory: memorySchema.parse(JSON.parse(row.memoryJson)) })));
+}
+
+/** Also drops the older answers it replaced: forgetting where someone lives must not bring back where they used to. */
+export async function forgetMemory(id: string): Promise<void> {
+  await ensureDbInitialized();
+  const rows = await db.select().from(autopilotMemory);
+  const target = rows.find((row) => row.id === id);
+  if (!target) throw new AutopilotError("NOT_ACTIONABLE", "Memory not found.", 404);
+  const key = (row: typeof target) => keyOf(memorySchema.parse(JSON.parse(row.memoryJson)));
+  const same = rows.filter((row) => key(row) === key(target)).map((row) => row.id);
+  await db.delete(autopilotMemory).where(inArray(autopilotMemory.id, same));
+}
+
+/** The date in Vietnam, as used in backup names. */
+const dateName = (now: Date) => {
+  const p = localParts(now);
+  return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.date).padStart(2, "0")}`;
+};
+
+export async function backUpNow(now = new Date()): Promise<boolean> {
+  await ensureDbInitialized();
+  return backupDatabase(dateName(now), true);
+}
+
+/** A failed backup is reported by its missing date, and never stops the user's work. */
+async function backUpDaily(now: Date): Promise<void> {
+  await backupDatabase(dateName(now)).catch((err: unknown) =>
+    console.error("[autopilot] backup failed:", err instanceof Error ? err.message : String(err)),
+  );
+}
+
 /** Creates the effect of an action. Rows reuse the action id, so undo needs no lookup. */
 async function applyEffect(id: string, payload: ActionPayload, at: string, startResearch: StartResearch) {
   if (payload.kind === "research") {
@@ -285,6 +326,10 @@ async function applyEffect(id: string, payload: ActionPayload, at: string, start
     await db
       .insert(autopilotRoutines)
       .values({ id, title: payload.title, cronExpression: payload.cron!, createdAt: at });
+    return null;
+  }
+  if (payload.kind === "memory") {
+    await db.insert(autopilotMemory).values({ id, memoryJson: JSON.stringify(payload.memory), createdAt: at });
     return null;
   }
   if (payload.kind === "change") {
@@ -390,18 +435,24 @@ async function mentionsExisting(segment: string, title: string): Promise<boolean
 }
 
 /** Asks for the one missing detail, or proposes the search with everything it needs. */
-async function propose(mission: Mission, now: Date): Promise<Read> {
+async function propose(mission: Mission, known: readonly Memory[], now: Date): Promise<Read> {
+  const facts = known.filter((m): m is Fact => m.type === "fact");
   let ready = mission;
+  let remembered: string | null = null;
   if (mission.missing && needsPlace(mission)) {
+    const home = facts.find((f) => f.topic === "home")?.value;
     const past = await db
       .select()
       .from(autopilotActions)
       .where(and(eq(autopilotActions.kind, "research"), eq(autopilotActions.status, "executed")))
       .orderBy(desc(autopilotActions.createdAt))
       .limit(20);
-    // Only a search the user approved says where they usually are.
-    const place = past.map((row) => toView(row).payload.mission).find((m) => m?.place && needsPlace(m))?.place;
-    if (place) ready = { ...mission, place, missing: false };
+    // What the user said about themselves first, then the last search they approved.
+    const place = home ?? past.map((row) => toView(row).payload.mission).find((m) => m?.place && needsPlace(m))?.place;
+    if (place) {
+      ready = { ...mission, place: place.slice(0, 60), missing: false };
+      remembered = home ? "nơi bạn ở" : "như lần trước";
+    }
   }
   if (ready.missing) {
     focus().mission = { mission, at: now.getTime() };
@@ -409,13 +460,18 @@ async function propose(mission: Mission, now: Date): Promise<Read> {
   }
   const spent = await db.select().from(lifeItems).where(eq(lifeItems.kind, "expense"));
   const memory = pastPurchase(ready, spent.filter((e) => e.status !== "dropped"));
-  return { found: [toPayload(ready, now, { remembered: ready !== mission, memory })], reply: [], unsure: false };
+  return { found: [toPayload(ready, now, { remembered, memory, facts })], reply: [], unsure: false };
 }
 
 /** Costs nothing. */
 async function readByRules(segment: string, now: Date): Promise<Read> {
-  const mission = parseMission(segment);
-  if (mission) return propose(mission, now);
+  const known = (await memories()).map((m) => m.memory);
+  const told = recall(segment, known);
+  if (told) return { found: [], reply: [told], unsure: false };
+  const fact = parseFact(segment, now);
+  if (fact) return { found: [fact], reply: [], unsure: false };
+  const mission = parseMission(segment, known.filter((m): m is Taught => m.type === "skill"));
+  if (mission) return propose(mission, known, now);
   const question = parseQuestion(segment, now);
   if (question) {
     focus().question = { value: question, at: now.getTime() };
@@ -646,7 +702,7 @@ async function followUpOn(
 
 /** Applies a correction to a proposal that is still waiting; null when it makes no sense there. */
 function amend(payload: ActionPayload, { only, when, payload: said }: Correction, now: Date): ActionPayload | null {
-  if (payload.kind === "routine" || payload.kind === "research") return null;
+  if (payload.kind === "routine" || payload.kind === "research" || payload.kind === "memory") return null;
   if (only === "amount") return payload.amountVnd === null ? null : { ...payload, amountVnd: said.amountVnd };
   const timed = when.relative !== null || when.day !== null || when.hour !== null;
   const moved = timed ? movedTo(payload, when, now) : { dueAt: payload.dueAt, allDay: payload.allDay };
@@ -680,7 +736,10 @@ export async function captureText(
   const payloads: ActionPayload[] = [];
   const answers: string[] = [];
   let unclear: string | null = null;
-  const segments = splitCapture(redactSecrets(text));
+  const safe = redactSecrets(text);
+  const teaching = parseTeaching(safe);
+  const segments = teaching ? [] : splitCapture(safe);
+  if (teaching) payloads.push(teaching);
   const plan = segments.length === 1 ? await planFor(segments[0], now, ask) : null;
   if (plan) {
     payloads.push(...plan.payloads);
@@ -695,7 +754,7 @@ export async function captureText(
         ? null
         : completeMission(waiting.mission, segments[0])
       : null;
-  if (detail) payloads.push(...(await propose(detail, now)).found);
+  if (detail) payloads.push(...(await propose(detail, (await memories()).map((m) => m.memory), now)).found);
   if (waiting && segments.length === 1 && parseFollowUp(segments[0])?.type === "never_mind") {
     return { executed: 0, pending: 0, actions: [], answers: ["Vâng, tôi không tìm nữa."] };
   }
@@ -828,6 +887,7 @@ export async function undoAction(id: string, now = new Date()): Promise<ActionKi
     db.delete(lifeItems).where(eq(lifeItems.id, id)),
     ...(row.source === "capture" ? [db.delete(autopilotGrants).where(eq(autopilotGrants.kind, row.kind))] : []),
     db.delete(autopilotRoutines).where(eq(autopilotRoutines.id, id)),
+    db.delete(autopilotMemory).where(eq(autopilotMemory.id, id)),
     db
       .delete(lifeItems)
       .where(and(eq(lifeItems.routineId, id), eq(lifeItems.status, "open"), gt(lifeItems.dueAt, at))),
@@ -1132,6 +1192,7 @@ export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot>
   const routines = await db.select().from(autopilotRoutines).orderBy(autopilotRoutines.createdAt);
   await materializeRoutines(routines, now);
   await closeWhatHasPassed(now);
+  await backUpDaily(now);
 
   const items = await db
     .select()
@@ -1191,6 +1252,13 @@ export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot>
     slot,
     team,
     phrases: await db.select().from(autopilotPhrases).orderBy(desc(autopilotPhrases.uses)).limit(20),
+    memory: await memories(),
+    foundation: {
+      backup: listBackups()[0]?.slice(5, 15) ?? null,
+      ai: process.env.NURA_AUTOPILOT_AI?.trim().toLowerCase() === "on",
+      search: checkLiveResearchReadiness().ready,
+      telegram: Boolean(process.env.NURA_AUTOPILOT_TELEGRAM_TOKEN?.trim() && process.env.NURA_AUTOPILOT_TELEGRAM_CHAT_ID?.trim()),
+    },
     notes,
     routines: routines.map((r) => ({
       ...r,

@@ -8,8 +8,8 @@ import type { ActionKind } from "./types";
 
 export const REQUIRED_STREAK = 5;
 
-/** Research spends money, routines keep acting later, and a change touches what the user already has. */
-export const ALWAYS_ASK: ReadonlySet<ActionKind> = new Set(["research", "routine", "change"]);
+/** Memory shapes every later answer, research spends money, routines keep acting later, and a change touches what the user already has. */
+export const ALWAYS_ASK: ReadonlySet<ActionKind> = new Set(["research", "routine", "change", "memory"]);
 
 export interface TrustEvidence {
   status: "pending" | "executed" | "rejected" | "undone";

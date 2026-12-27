@@ -46,7 +46,7 @@ async function main() {
   const counts = (r: { executed: number; pending: number }) => [r.executed, r.pending];
   const reset = () => {
     delete (globalThis as { __nuraFocus?: unknown }).__nuraFocus;
-    return client.batch(["autopilot_actions", "autopilot_grants", "autopilot_routines", "life_items", "autopilot_deliveries", "autopilot_phrases"].map((t) => `DELETE FROM ${t}`));
+    return client.batch(["autopilot_actions", "autopilot_grants", "autopilot_routines", "life_items", "autopilot_deliveries", "autopilot_phrases", "autopilot_memory"].map((t) => `DELETE FROM ${t}`));
   };
 
   process.stdout.write("\n=== Nura Autopilot Contract Tests ===\n");
@@ -150,7 +150,7 @@ async function main() {
     assert.equal(approvalStreak([{ status: "rejected", decidedBy: "human" }, ok, ok]), 0);
     assert.equal(canGrant("expense", 4), false);
     assert.equal(canGrant("expense", 5), true);
-    for (const kind of ["research", "routine", "change"] as const) {
+    for (const kind of ["research", "routine", "change", "memory"] as const) {
       assert.equal(canGrant(kind, 999), false);
       assert.equal(runsWithoutAsking(kind, true, []), false);
     }
@@ -1135,6 +1135,101 @@ async function main() {
     for (const title of ["họp với Lan", "mua sữa", "uống thuốc", "gọi thợ sửa điều hoà", "nộp hồ sơ"]) assert.deepEqual(itemLinks(title, NOW), [], title);
   });
 
+  await check("memory: facts are kept after approval, used where they matter, and private ones stay here", async () => {
+    await reset();
+    const { parseFact } = await import("./memory");
+    const topic = (text: string) => {
+      const m = parseFact(text, NOW)?.memory;
+      return m?.type === "fact" ? [m.topic, m.value] : null;
+    };
+    assert.deepEqual(topic("tôi ở quận 7"), ["home", "quận 7"]);
+    assert.deepEqual(topic("nhà mình ở Cầu Giấy, Hà Nội"), ["home", "Cầu Giấy, Hà Nội"]);
+    assert.deepEqual(topic("nhớ là tôi dị ứng với hải sản nhé"), ["diet", "dị ứng hải sản"]);
+    assert.deepEqual(topic("mình đi giày size 42"), ["size:giày", "giày size 42"]);
+    assert.deepEqual(topic("tôi thích cà phê ít đường"), ["other", "tôi thích cà phê ít đường"]);
+    assert.equal(parseFact("nhớ là xe đậu ở tầng hầm B2", NOW)?.title, "xe đậu ở tầng hầm B2");
+    assert.deepEqual(topic("nhớ là xe đậu ở tầng hầm B2"), ["other", "xe đậu ở tầng hầm B2"]);
+    for (const text of ["nhớ mua sữa", "nhớ là mai họp 9h", "tối ở nhà Lan", "tôi ở nhà", "mình ở công ty", "tôi không ăn tối", "tôi ăn phở 60k", "tôi ở đâu?", "nhớ gọi mẹ", "tôi đi họp", "tôi ở lại công ty 20h"]) {
+      assert.equal(topic(text), null, text);
+    }
+
+    const say = async (text: string, s: number) => service.captureText(text, noResearch, later(s), null);
+    for (const [i, text] of ["tôi ở quận 7", "tôi dị ứng hải sản", "nhớ là mã cửa nhà là 2468", "tôi đi giày size 42"].entries()) {
+      assert.equal((await say(text, i * 2)).actions[0].status, "pending", text);
+      await say("ừ", i * 2 + 1);
+    }
+    const card = async (text: string, s: number) => (await say(text, s)).actions[0].payload.mission!;
+    const food = await card("tìm quán ăn trưa ngon", 20);
+    assert.equal(food.place, "quận 7");
+    assert.match(food.plan, /nơi bạn ở.*dị ứng hải sản/);
+    assert.match(food.brief, /Người hỏi: dị ứng hải sản/);
+    assert.match((await card("tìm giày chạy bộ loại tốt", 21)).brief, /giày size 42/);
+    // A door code never travels, even when the search mentions the same words.
+    const door = await card("tìm khoá cửa nhà mã số loại tốt", 22);
+    assert.ok(!/2468|hải sản|size 42/.test(JSON.stringify(door)));
+    assert.match((await say("bạn nhớ gì về tôi?", 23)).answers[0], /quận 7[\s\S]*/);
+    assert.match((await say("bạn nhớ gì về mã cửa?", 24)).answers[0], /^mã cửa nhà là 2468$/);
+
+    // Moving house replaces the old address; undo brings it back, forgetting removes both.
+    const moved = (await say("tôi ở Thủ Đức", 30)).actions[0];
+    await service.approveAction(moved.id, noResearch, later(31));
+    assert.equal((await card("tìm quán phở", 32)).place, "Thủ Đức");
+    await service.undoAction(moved.id, later(33));
+    assert.equal((await card("tìm quán phở", 34)).place, "quận 7");
+    const again = (await say("tôi ở Thủ Đức", 35)).actions[0];
+    await service.approveAction(again.id, noResearch, later(36));
+    await service.forgetMemory(again.id);
+    assert.match((await say("tìm quán phở", 37)).answers[0], /khu vực nào/);
+  });
+
+  await check("memory: one sentence teaches a new kind of search, better than the built-in guess", async () => {
+    await reset();
+    const say = async (text: string, s: number) => service.captureText(text, noResearch, later(s), null);
+    const before = (await say("tìm sân bóng", 0)).actions[0].payload.mission!;
+    assert.equal(before.name, undefined);
+    const [lesson] = (await say("dạy: tìm sân bóng thì kiểm tra giá giờ tối, đèn, chỗ gửi xe; loại sân xuống cấp, hỏi khu vực", 1)).actions;
+    assert.deepEqual(lesson.payload.memory, { type: "skill", name: "sân bóng", check: "giá giờ tối, đèn, chỗ gửi xe", avoid: "sân xuống cấp", place: true });
+    assert.equal((await say("tìm sân bóng", 2)).actions[0].payload.mission!.name, undefined, "not before approval");
+    await service.approveAction(lesson.id, noResearch, later(3));
+    assert.match((await say("tìm sân bóng", 4)).answers[0], /khu vực nào/);
+    const learned = (await say("Gò Vấp", 5)).actions[0].payload.mission!;
+    assert.deepEqual([learned.name, learned.place], ["Tìm sân bóng", "Gò Vấp"]);
+    assert.match(learned.brief, /giá giờ tối, đèn, chỗ gửi xe[\s\S]*sân xuống cấp/);
+    assert.equal((await say("sân bóng nào còn trống ở quận 7", 6)).actions[0].payload.mission!.name, "Tìm sân bóng");
+    assert.equal((await say("tìm quán phở ở quận 7", 7)).actions[0].payload.mission!.id, "food");
+    await service.forgetMemory(lesson.id);
+    assert.equal((await say("tìm sân bóng", 8)).actions[0].payload.mission!.name, undefined);
+  });
+
+  await check("foundation: a daily backup opens on its own with the same data, and only seven are kept", async () => {
+    const { createClient } = await import("@libsql/client");
+    const { backupDatabase, backupDir, listBackups } = await import("@/db/backup");
+    await seedItems("mai 9h họp với Lan");
+    const dir = backupDir()!;
+    // Earlier tests played with later dates; the copy made now must survive them.
+    assert.equal(listBackups().length, 7);
+    await service.backUpNow(NOW);
+    assert.ok(dir.startsWith(tempDir));
+    const file = path.join(dir, "nura-2026-12-23.db");
+    const copy = createClient({ url: `file:${file}` });
+    assert.ok(listBackups().includes("nura-2026-12-23.db") && listBackups().length === 7);
+    assert.equal((await copy.execute("SELECT title FROM life_items")).rows[0].title, "họp với Lan");
+    copy.close();
+    if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o077, 0, "personal data is readable by its owner only");
+    // The same day is not copied twice unless asked, and the user's other files are left alone.
+    assert.equal(await backupDatabase("2026-12-23"), false);
+    for (const f of listBackups()) fs.rmSync(path.join(dir, f));
+    fs.writeFileSync(path.join(dir, "ghi-chu.db"), "x");
+    await Promise.all([backupDatabase("2026-12-24"), backupDatabase("2026-12-24")]);
+    for (let d = 1; d <= 9; d += 1) await backupDatabase(`2027-01-0${d}`);
+    assert.deepEqual(listBackups(), [9, 8, 7, 6, 5, 4, 3].map((d) => `nura-2027-01-0${d}.db`));
+    assert.ok(fs.existsSync(path.join(dir, "ghi-chu.db")));
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith(".")), [], "no half-written files");
+    assert.equal(await backupDatabase("../../etc"), false);
+    const { foundation } = await service.loadSnapshot(new Date("2027-01-20T03:00:00Z"));
+    assert.deepEqual(foundation, { backup: "2027-01-20", ai: false, search: false, telegram: false });
+  });
+
   await check("mission: every brief fits its limits and passes the research gates", async () => {
     const { isPromptExtractionAttempt } = await import("@/mastra/security/prompt-guard");
     const { detectRecencyHours } = await import("@/mastra/workflows/source-reconcile");
@@ -1143,7 +1238,7 @@ async function main() {
     const base = parseMission(`tìm ${"đồ chơi gỗ ".repeat(25)}`)!;
     for (const id of MISSION_IDS) {
       const payload = actionPayloadSchema.parse(toPayload({ ...base, id, place: "x".repeat(60), budget: "9".repeat(40) }, NOW));
-      assert.ok(payload.mission!.brief.length <= 1000, `${id} ${payload.mission!.brief.length}`);
+      assert.ok(payload.mission!.brief.length <= 1600, `${id} ${payload.mission!.brief.length}`);
       assert.equal(isPromptExtractionAttempt(payload.mission!.brief), false, id);
       assert.equal(detectRecencyHours(payload.mission!.brief), undefined, id);
     }

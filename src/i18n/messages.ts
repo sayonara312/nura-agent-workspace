@@ -179,6 +179,20 @@ const vi = {
     planBadge: "Kế hoạch",
     planApprove: "Nhận cả kế hoạch",
     planReject: "Bỏ kế hoạch",
+    kindMemory: "Ghi nhớ",
+    memoryTitle: "Tôi biết về bạn",
+    memoryHint: "Nói “nhớ là tôi dị ứng hải sản”, hoặc dạy tôi: “dạy: tìm sân bóng thì kiểm tra giá giờ, đèn, hỏi khu vực”.",
+    memoryForget: "Quên điều này",
+    baseTitle: "Nền tảng",
+    baseBackup: "Bản sao lưu gần nhất",
+    baseNoBackup: "Chưa có",
+    baseBackupNow: "Sao lưu ngay",
+    baseRules: "Hiểu câu, lịch, chi tiêu, trí nhớ",
+    baseSearch: "Tự tìm trên mạng",
+    baseAi: "AI đọc câu khó",
+    baseTelegram: "Nhắn qua Telegram",
+    baseOn: "Sẵn sàng",
+    baseOff: "Chưa bật",
     phrasesTitle: "Cách nói riêng của bạn",
     phrasesHint: "Khi tôi không hiểu, bạn nói lại rõ hơn rồi duyệt; tôi sẽ nhớ.",
     phraseMeans: "nghĩa là",
@@ -723,6 +737,20 @@ export type Messages = {
     planBadge: string;
     planApprove: string;
     planReject: string;
+    kindMemory: string;
+    memoryTitle: string;
+    memoryHint: string;
+    memoryForget: string;
+    baseTitle: string;
+    baseBackup: string;
+    baseNoBackup: string;
+    baseBackupNow: string;
+    baseRules: string;
+    baseSearch: string;
+    baseAi: string;
+    baseTelegram: string;
+    baseOn: string;
+    baseOff: string;
     phrasesTitle: string;
     phrasesHint: string;
     phraseMeans: string;
@@ -1272,6 +1300,20 @@ const en: Messages = {
     planBadge: "Plan",
     planApprove: "Accept the whole plan",
     planReject: "Discard plan",
+    kindMemory: "Memory",
+    memoryTitle: "What I know about you",
+    memoryHint: "Say “nhớ là tôi dị ứng hải sản”, or teach me: “dạy: tìm sân bóng thì kiểm tra giá giờ, đèn, hỏi khu vực”.",
+    memoryForget: "Forget this",
+    baseTitle: "Foundation",
+    baseBackup: "Latest backup",
+    baseNoBackup: "None yet",
+    baseBackupNow: "Back up now",
+    baseRules: "Sentences, calendar, spending, memory",
+    baseSearch: "Searching the web",
+    baseAi: "AI for hard sentences",
+    baseTelegram: "Chat on Telegram",
+    baseOn: "Ready",
+    baseOff: "Off",
     phrasesTitle: "Your own phrases",
     phrasesHint: "When I do not understand, say it more plainly and approve; I will remember.",
     phraseMeans: "means",

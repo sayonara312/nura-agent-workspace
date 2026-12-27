@@ -343,6 +343,9 @@ export function ensureDbInitialized(): Promise<void> {
         `CREATE TABLE IF NOT EXISTS autopilot_phrases (id TEXT PRIMARY KEY NOT NULL, pattern TEXT NOT NULL, meaning TEXT NOT NULL, uses INTEGER NOT NULL, created_at TEXT NOT NULL);`,
       );
       await client.execute(
+        `CREATE TABLE IF NOT EXISTS autopilot_memory (id TEXT PRIMARY KEY NOT NULL, memory_json TEXT NOT NULL, created_at TEXT NOT NULL);`,
+      );
+      await client.execute(
         `CREATE UNIQUE INDEX IF NOT EXISTS autopilot_phrases_pattern_unique ON autopilot_phrases (pattern);`,
       );
       await client.execute(

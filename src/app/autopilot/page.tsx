@@ -7,6 +7,7 @@ import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
 import { previewCapture, splitCapture } from "@/mastra/autopilot/parser";
 import type { ActionView, AutopilotSnapshot, TrustView } from "@/mastra/autopilot/service";
+import { describeMemory } from "@/mastra/autopilot/memory";
 import { itemLinks, missionLinks, missionName, type MissionLink } from "@/mastra/autopilot/missions";
 import { needsContext } from "@/mastra/autopilot/context";
 import { parseQuestion } from "@/mastra/autopilot/questions";
@@ -15,7 +16,8 @@ import type { ActionKind, ActionPayload, SpecialistId, UncertaintyReason } from 
 
 type Command =
   | { action: "capture"; text: string }
-  | { action: "approve" | "reject" | "undo" | "schedule" | "drop" | "forget_phrase" | "approve_plan" | "reject_plan"; id: string }
+  | { action: "approve" | "reject" | "undo" | "schedule" | "drop" | "forget_phrase" | "forget_memory" | "approve_plan" | "reject_plan"; id: string }
+  | { action: "backup" }
   | { action: "set_done"; id: string; done: boolean }
   | { action: "set_autonomy"; kind: ActionKind; auto: boolean };
 
@@ -44,6 +46,7 @@ export default function AutopilotPage() {
     research: a.kindResearch,
     routine: a.kindRoutine,
     change: a.kindChange,
+    memory: a.kindMemory,
   };
   const specialist: Record<SpecialistId, [name: string, does: string]> = {
     replan: [a.teamReplan, a.teamReplanDoes],
@@ -99,6 +102,7 @@ export default function AutopilotPage() {
   }
 
   function facts(p: ActionPayload): string {
+    if (p.memory) return describeMemory(p.memory);
     if (p.kind === "change") {
       if (!p.change) return a.changePreview;
       const { op, target, before } = p.change;
@@ -189,7 +193,7 @@ export default function AutopilotPage() {
   }
 
   function label(p: ActionPayload): string {
-    if (p.mission) return missionName(p.mission.id);
+    if (p.mission) return p.mission.name ?? missionName(p.mission.id);
     if (!p.change) return kindLabel[p.kind];
     return { cancel: a.opCancel, move: a.opMove, done: a.opDone }[p.change.op];
   }
@@ -646,6 +650,61 @@ export default function AutopilotPage() {
                           ))}
                         </ul>
                       )}
+                    </section>
+
+                    <section>
+                      <h2 className={HEADING}>{a.memoryTitle}</h2>
+                      <p className="mt-1 text-xs text-ink-faint">{a.memoryHint}</p>
+                      {data.memory.length > 0 && (
+                        <ul className="mt-2 space-y-2">
+                          {data.memory.map(({ id, memory }) => (
+                            <li key={id} className="flex items-start justify-between gap-3 text-sm">
+                              <span className="min-w-0 break-words text-ink">{describeMemory(memory)}</span>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                aria-label={`${a.memoryForget}: ${describeMemory(memory)}`}
+                                title={a.memoryForget}
+                                onClick={() => void send({ action: "forget_memory", id })}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-faint hover:text-ink"
+                              >
+                                ×
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+
+                    <section>
+                      <h2 className={HEADING}>{a.baseTitle}</h2>
+                      <ul className="mt-2 space-y-2 text-sm">
+                        <li className="flex items-center justify-between gap-3">
+                          <span className="min-w-0 text-ink-muted">
+                            {a.baseBackup}
+                            <span className="block text-xs text-ink-faint">{data.foundation.backup ?? a.baseNoBackup}</span>
+                          </span>
+                          <button type="button" disabled={busy} onClick={() => void send({ action: "backup" })} className={QUIET_BUTTON}>
+                            {a.baseBackupNow}
+                          </button>
+                        </li>
+                        {(
+                          [
+                            [a.baseRules, true, ""],
+                            [a.baseSearch, data.foundation.search, "TAVILY_API_KEY + AI key"],
+                            [a.baseAi, data.foundation.ai, "NURA_AUTOPILOT_AI=on"],
+                            [a.baseTelegram, data.foundation.telegram, "NURA_AUTOPILOT_TELEGRAM_*"],
+                          ] as const
+                        ).map(([name, on, how]) => (
+                          <li key={name} className="flex items-start justify-between gap-3">
+                            <span className="min-w-0 break-words text-ink-muted">
+                              {name}
+                              {!on && <span className="block break-all text-xs text-ink-faint">{how}</span>}
+                            </span>
+                            <span className={`shrink-0 text-xs font-medium ${on ? "text-accent" : "text-ink-faint"}`}>{on ? a.baseOn : a.baseOff}</span>
+                          </li>
+                        ))}
+                      </ul>
                     </section>
 
                     {data.phrases.length > 0 && (

@@ -371,6 +371,14 @@ export const autopilotPhrases = sqliteTable("autopilot_phrases", {
   createdAt: text("created_at").notNull(),
 });
 
+/** 24) autopilot_memory: Facts and searches the user asked Autopilot to remember. */
+export const autopilotMemory = sqliteTable("autopilot_memory", {
+  /** The id of the action that was approved, so undo needs no lookup. */
+  id: text("id").primaryKey(),
+  memoryJson: text("memory_json").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
 export type AutopilotPhraseRow = typeof autopilotPhrases.$inferSelect;
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;

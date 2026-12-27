@@ -8,6 +8,8 @@ import {
   captureText,
   dropItem,
   decidePlan,
+  backUpNow,
+  forgetMemory,
   forgetPhrase,
   loadSnapshot,
   rejectAction,
@@ -28,6 +30,8 @@ const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("schedule"), id }),
   z.object({ action: z.literal("drop"), id }),
   z.object({ action: z.literal("forget_phrase"), id }),
+  z.object({ action: z.literal("forget_memory"), id }),
+  z.object({ action: z.literal("backup") }),
   z.object({ action: z.literal("approve_plan"), id }),
   z.object({ action: z.literal("reject_plan"), id }),
   z.object({ action: z.literal("set_done"), id, done: z.boolean() }),
@@ -102,6 +106,12 @@ export async function POST(request: NextRequest) {
         break;
       case "forget_phrase":
         await forgetPhrase(command.id);
+        break;
+      case "forget_memory":
+        await forgetMemory(command.id);
+        break;
+      case "backup":
+        detail = { saved: await backUpNow() };
         break;
       case "set_done":
         await setItemDone(command.id, command.done);
