@@ -154,8 +154,9 @@ câu nói
   ─► hạn chót: từ câu nói, hoặc từ lịch (đã có "phỏng vấn ở FPT"), hoặc hỏi lại
   ─► code liệt kê giờ trống trước hạn (tránh việc đang có, việc định kỳ, ngày đã kín)
   ─► mô hình chọn số thứ tự giờ và đặt tên bước ─► code soát ─► sai thì trả lại đúng một lần
-        tắt, lỗi hoặc vẫn sai ─► chia đều các buổi, không cần mô hình
+        tắt, lỗi hoặc vẫn sai ─► bước có sẵn cho 8 loại mục tiêu (playbooks.ts), còn lại thì chia đều các buổi
   ─► các bước chờ duyệt; duyệt từng bước, cả kế hoạch, hoặc nói "ừ"
+  ─► lỡ một buổi quá 2 giờ ─► agent `replan` đề xuất giờ khác vẫn trước hạn
 ```
 
 Mô hình không bao giờ tự viết ra giờ, nên không thể xếp trùng, trễ hạn hay bịa thời gian. Bước của kế hoạch có `source: "plan"`, luôn phải duyệt và không tính vào quyền tự chủ.
@@ -165,7 +166,7 @@ Mô hình không bao giờ tự viết ra giờ, nên không thể xếp trùng,
 Mỗi agent là một hàm thuần nhận dữ liệu và trả về đề xuất kèm lý do; không có quyền ghi.
 
 ```text
-prep energy money family health learning people ideas   (mỗi agent một phần, lỗi không lan)
+replan prep energy money family health learning people ideas   (mỗi agent một phần, lỗi không lan)
   └────┴──────┴─────┼──────┴───────┴──────┴─────┘
          convene(): điều phối ─► tối đa 2 đề xuất mới/ngày, 3 đang chờ, mỗi agent 1 tiếng nói
                 │                 từ chối 3 lần liên tiếp ─► agent đó im 30 ngày
@@ -173,7 +174,7 @@ prep energy money family health learning people ideas   (mỗi agent một phầ
    autopilot_actions (pending) ─► người duyệt ─► làm, hoàn tác, audit như mọi việc khác
 ```
 
-`prep` và `energy` gắn với hạn sắp tới nên luôn nói trước; các agent còn lại, ai im lâu nhất thì được nói trước.
+`replan`, `prep` và `energy` gắn với hạn sắp tới nên luôn nói trước; các agent còn lại, ai im lâu nhất thì được nói trước.
 
 Đề xuất của đội không được tính vào việc kiếm quyền tự chủ, và hết hạn sau 3 ngày mà không bị coi là từ chối. Thêm một phần mới: thêm id vào `SPECIALIST_IDS`, một hàm vào `SPECIALISTS`, và tên trong `messages.ts`, `companion.ts`; TypeScript báo lỗi nếu thiếu chỗ nào.
 

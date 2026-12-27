@@ -186,6 +186,8 @@ const vi = {
     slotTime: "[lúc]",
     teamTitle: "Đội chuyên trách",
     teamHint: "Mỗi người để ý một phần. Cả đội nói tối đa 2 điều mỗi ngày.",
+    teamReplan: "Người bám kế hoạch",
+    teamReplanDoes: "Sửa kế hoạch khi bạn lỡ một buổi",
     teamPrep: "Người chuẩn bị",
     teamPrepDoes: "Dành thời gian trước việc quan trọng",
     teamEnergy: "Người giữ sức",
@@ -726,6 +728,8 @@ export type Messages = {
     slotTime: string;
     teamTitle: string;
     teamHint: string;
+    teamReplan: string;
+    teamReplanDoes: string;
     teamPrep: string;
     teamPrepDoes: string;
     teamEnergy: string;
@@ -1271,6 +1275,8 @@ const en: Messages = {
     slotTime: "[time]",
     teamTitle: "Specialists",
     teamHint: "Each watches one part. Together they speak at most twice a day.",
+    teamReplan: "Plan keeper",
+    teamReplanDoes: "Repairs a plan when you miss a step",
     teamPrep: "Preparer",
     teamPrepDoes: "Makes time before things that matter",
     teamEnergy: "Pacer",

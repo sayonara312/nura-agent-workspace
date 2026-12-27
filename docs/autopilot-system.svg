@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 872" width="1200" height="872" role="img" aria-label="Sơ đồ Autopilot: câu nói lần lượt qua ngữ cảnh, luật, cách nói đã dạy rồi mới tới mô hình nhỏ; mọi đề xuất, kể cả từ 8 agent, dừng ở một cửa duyệt trước khi ghi vào dữ liệu." font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
-<title>Sơ đồ Autopilot: câu nói lần lượt qua ngữ cảnh, luật, cách nói đã dạy rồi mới tới mô hình nhỏ; mọi đề xuất, kể cả từ 8 agent, dừng ở một cửa duyệt trước khi ghi vào dữ liệu.</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 872" width="1200" height="872" role="img" aria-label="Sơ đồ Autopilot: câu nói lần lượt qua ngữ cảnh, luật, cách nói đã dạy rồi mới tới mô hình nhỏ; mọi đề xuất, kể cả từ 9 agent, dừng ở một cửa duyệt trước khi ghi vào dữ liệu." font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<title>Sơ đồ Autopilot: câu nói lần lượt qua ngữ cảnh, luật, cách nói đã dạy rồi mới tới mô hình nhỏ; mọi đề xuất, kể cả từ 9 agent, dừng ở một cửa duyệt trước khi ghi vào dữ liệu.</title>
 <defs><marker id="k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#17201d"/></marker><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0f5f52"/></marker></defs>
 <rect width="1200" height="872" rx="14" fill="#fbfcfb"/>
 <rect x="30" y="90" width="160" height="84" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
@@ -47,7 +47,7 @@
 <text x="296" y="596" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">Mục tiêu nhiều bước</text>
 <text x="554" y="596" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="end">0 đồng</text>
 <text x="296" y="619" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Code tìm giờ trống, chia bước, soát lỗi</text>
-<text x="296" y="638" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Có mô hình thì từng bước cụ thể hơn</text>
+<text x="296" y="638" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Lỡ một buổi thì tự xếp lại cho kịp</text>
 <path d="M60 174 V612 H277" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
 <text x="70" y="560" font-size="12" fill="#55625d" font-weight="400" text-anchor="start">“lên kế hoạch…”</text>
 <path d="M570 612 H687" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
@@ -78,9 +78,9 @@
 <path d="M1085 90 V48 H110 V87" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
 <text x="600" y="40" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="middle">trả lời câu hỏi, nhắc việc, bản tin sáng và tối</text>
 <rect x="690" y="740" width="480" height="104" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
-<text x="706" y="766" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">8 agent chuyên trách</text>
+<text x="706" y="766" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">9 agent chuyên trách</text>
 <text x="1154" y="766" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="end">0 đồng</text>
-<text x="706" y="791" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Chuẩn bị · Giữ sức · Thủ quỹ · Giữ ngày</text>
+<text x="706" y="791" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Bám kế hoạch · Chuẩn bị · Giữ sức · Thủ quỹ · Giữ ngày</text>
 <text x="706" y="811" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Gác đêm · Gia sư · Kết nối · Nhặt ý tưởng</text>
 <text x="706" y="831" font-size="12.5" fill="#17201d" font-weight="600" text-anchor="start">Không agent nào có quyền tự làm</text>
 <path d="M1085 300 V737" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>

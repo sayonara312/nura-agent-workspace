@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { WEEKDAYS, pad } from "./format";
 import { normalizeTitle, readDay, titleHas } from "./parser";
+import { PLAYBOOK_LENGTH, hasPlaybook, playbookSteps } from "./playbooks";
 import { fromLocal, localDay, localParts } from "./time";
 
 export const MAX_STEPS = 8;
@@ -74,7 +75,8 @@ export function freeSlots(before: number, busy: readonly string[], hour: number,
   for (let day = today; day < Math.min(before, today + MAX_DAYS); day += 1) {
     if (busy.filter((at) => localDay(at) === day).length >= FULL_DAY) continue;
     const ofDay: number[] = [];
-    for (const h of [hour, 20, 9, 15, 19, 10, 14, 16, 8, 21].filter((x, i, all) => all.indexOf(x) === i)) {
+    // A step snoozed to 23:30 says nothing about when the user likes to work.
+    for (const h of [hour >= 7 && hour <= 21 ? hour : 20, 20, 9, 15, 19, 10, 14, 16, 8, 21].filter((x, i, all) => all.indexOf(x) === i)) {
       const at = fromLocal(day, h).getTime();
       if (at < now.getTime() + GAP_MS) continue;
       if ([...taken, ...ofDay].every((t) => Math.abs(t - at) >= GAP_MS)) ofDay.push(at);
@@ -90,10 +92,10 @@ export interface Step {
   at: string;
 }
 
-/** Without a model: sessions spread evenly over the time there is. */
+/** Without a model: known steps when there is a playbook, spread evenly over the time there is. */
 export function spread(goal: Goal, slots: readonly Slot[]): Step[] {
   const days = [...new Set(slots.map((s) => s.day))];
-  const wanted = goal.sessions ?? Math.min(5, Math.max(2, Math.ceil(days.length / 2)));
+  const wanted = goal.sessions ?? (hasPlaybook(goal.topic) ? PLAYBOOK_LENGTH : null) ?? Math.min(5, Math.max(2, Math.ceil(days.length / 2)));
   const count = Math.min(wanted, slots.length);
   const first = days.map((d) => slots.find((s) => s.day === d)!);
   // One a day while days last; only then a second one on the same day.
@@ -101,9 +103,10 @@ export function spread(goal: Goal, slots: readonly Slot[]): Step[] {
     count <= first.length
       ? Array.from({ length: count }, (_, i) => first[Math.floor(((i + 0.5) * first.length) / count)])
       : [...first, ...slots.filter((s) => !first.includes(s))].slice(0, count);
+  const named = count > 0 ? playbookSteps(goal.topic, count) : null;
   return picked
     .sort((a, b) => a.at.localeCompare(b.at))
-    .map((s, i) => ({ title: count > 1 ? `${goal.topic} (${i + 1}/${count})` : goal.topic, at: s.at }));
+    .map((s, i) => ({ title: named ? named[i] : count > 1 ? `${goal.topic} (${i + 1}/${count})` : goal.topic, at: s.at }));
 }
 
 export const draftSchema = z.object({

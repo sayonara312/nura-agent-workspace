@@ -106,7 +106,7 @@ function cadence(cron: string): string {
 }
 
 const SPECIALIST: Record<SpecialistId, string> = {
-  prep: "Người chuẩn bị", energy: "Người giữ sức", money: "Thủ quỹ", people: "Người kết nối", ideas: "Người nhặt ý tưởng",
+  replan: "Người bám kế hoạch", prep: "Người chuẩn bị", energy: "Người giữ sức", money: "Thủ quỹ", people: "Người kết nối", ideas: "Người nhặt ý tưởng",
   family: "Người giữ ngày", health: "Người gác đêm", learning: "Gia sư",
 };
 const OP = { cancel: "Huỷ", move: "Dời", done: "Xong" } as const;

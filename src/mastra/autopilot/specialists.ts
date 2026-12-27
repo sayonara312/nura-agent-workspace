@@ -5,6 +5,7 @@
  */
 import type { AutopilotRoutineRow, LifeItemRow } from "@/db/schema";
 import { normalizeTitle, titleHas } from "./parser";
+import { deadlineFrom, freeSlots } from "./planner";
 import { DAY_MS, fromLocal, localDay, localParts } from "./time";
 import { SPECIALIST_IDS, type ActionPayload, type SpecialistId } from "./types";
 
@@ -14,6 +15,11 @@ export interface Context {
   items: readonly LifeItemRow[];
   notes: readonly LifeItemRow[];
   routines: readonly AutopilotRoutineRow[];
+  /** Items that are a step of a plan, by item id. */
+  plans: ReadonlyMap<string, { id: string; goal: string; before: number; planned: string }>;
+  /** Proposals still waiting: the times they offer, and the items they would change. */
+  offeredAt: readonly string[];
+  offeredFor: ReadonlySet<string>;
   /** Next free moment at the user's productive hour. */
   slot: string;
 }
@@ -35,12 +41,49 @@ const alive = (i: LifeItemRow) => i.status !== "dropped" && (i.kind === "event" 
 const upcoming = ({ items, now }: Context) =>
   items.filter((i) => alive(i) && i.status === "open" && i.dueAt! > now.toISOString());
 
+const MISSED_AFTER_MS = 2 * 3_600_000;
+
+/** Repairs a plan when a step was missed, while there is still time before its deadline. */
+const replan: Observe = ({ items, plans, offeredAt, offeredFor, now }) =>
+  items
+    .filter((i) => i.status === "open" && !i.allDay && i.dueAt !== null && plans.has(i.id))
+    .filter((i) => Date.parse(i.dueAt!) < now.getTime() - MISSED_AFTER_MS)
+    .sort((a, b) => a.dueAt!.localeCompare(b.dueAt!))
+    .flatMap((i) => {
+      const { id, goal, before, planned } = plans.get(i.id)!;
+      const others = items.filter((o) => o.id !== i.id && o.status === "open" && o.dueAt && plans.get(o.id)?.id === id);
+      const earlier = others.filter((o) => plans.get(o.id)!.planned < planned);
+      // Tickets are not booked before the dates are settled: the earlier step is placed first.
+      if (earlier.some((o) => offeredFor.has(o.id))) return [];
+      const busy = items.filter((o) => alive(o) && o.status === "open" && !o.allDay && o.id !== i.id).map((o) => o.dueAt!).concat(offeredAt);
+      const slots = freeSlots(before, busy, localParts(i.dueAt!).hour, now);
+      const inOrder = slots.filter((s) => earlier.every((o) => o.dueAt! < s.at));
+      const next = others.filter((o) => plans.get(o.id)!.planned > planned && o.dueAt! > now.toISOString()).map((o) => o.dueAt!);
+      const slot = inOrder.find((s) => next.every((at) => s.at < at)) ?? inOrder[0];
+      if (!slot) return [];
+      const left = before - localDay(now);
+      return [{
+        key: `${i.id}:${i.dueAt}`,
+        why: `Buổi này trong kế hoạch “${goal}” đã lỡ, nhưng còn ${left} ngày. Dời sang đây thì vẫn kịp.`,
+        payload: make({
+          kind: "change",
+          title: i.title,
+          dueAt: slot.at,
+          change: {
+            op: "move", target: "item", targetId: i.id, group: `replan:${i.id}`.slice(0, 60),
+            before: { dueAt: i.dueAt, allDay: false, postponedCount: i.postponedCount, createdAt: i.createdAt },
+          },
+        }),
+      }];
+    });
+
 /** Makes room to prepare the evening before something that matters. */
 const prep: Observe = (context) => {
   const matters =
     /(?<!\p{L})(phỏng vấn|thuyết trình|bảo vệ|kiểm tra cuối kỳ|đi thi|thi (?:cuối|giữa|học|đại|bằng|lái)|bay|ra mắt|ký hợp đồng|demo)(?!\p{L})/iu;
   return upcoming(context)
     .filter((i) => !i.allDay && !i.routineId && matters.test(i.title) && !/^chuẩn bị/i.test(i.title))
+    .filter((i) => ![...context.plans.values()].some(({ goal }) => deadlineFrom(goal, [i], context.now) !== null))
     .filter(
       (i) =>
         !context.items.some((o) => {
@@ -234,9 +277,9 @@ const learning: Observe = ({ items, now, slot }) => {
   });
 };
 
-const SPECIALISTS: Record<SpecialistId, Observe> = { prep, energy, money, family, health, learning, people, ideas };
+const SPECIALISTS: Record<SpecialistId, Observe> = { replan, prep, energy, money, family, health, learning, people, ideas };
 /** Tied to a date that is about to pass, so these never wait their turn. */
-const URGENT = new Set<SpecialistId>(["prep", "energy"]);
+const URGENT = new Set<SpecialistId>(["replan", "prep", "energy"]);
 
 export const MAX_NEW_PER_DAY = 2;
 export const MAX_WAITING = 3;

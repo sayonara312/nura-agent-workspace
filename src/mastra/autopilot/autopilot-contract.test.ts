@@ -666,7 +666,7 @@ async function main() {
   const { convene, isQuiet } = await import("./specialists");
   type Ctx = Parameters<typeof convene>[0];
   const open = { status: "open" } as const;
-  const ctx = (items: LifeItemRow[], notes: LifeItemRow[] = []): Ctx => ({ now: NOW, items, notes, routines: [], slot: vn("2026-12-24T09:00") });
+  const ctx = (items: LifeItemRow[], notes: LifeItemRow[] = []): Ctx => ({ now: NOW, items, notes, routines: [], plans: new Map(), offeredAt: [], offeredFor: new Set(), slot: vn("2026-12-24T09:00") });
   const past = { kind: "expense", amountVnd: 5_000_000 } as const;
   const scenes: Record<string, { speaks: Ctx; silent: Ctx; proposes: unknown[] }> = {
     prep: {
@@ -772,7 +772,7 @@ async function main() {
     await seedItems("phỏng vấn ở FPT 9h 25/12");
     await service.loadSnapshot(NOW);
     const expired = await service.loadSnapshot(later(4 * 86_400));
-    assert.deepEqual([expired.pending.length, expired.team[0].quiet, expired.team[0].proposed], [0, false, 1]);
+    assert.deepEqual([expired.pending.length, expired.team.find((m) => m.id === "prep")!.quiet, expired.team.find((m) => m.id === "prep")!.proposed], [0, false, 1]);
   });
 
   /** Plays a conversation; each line is [what is said, expected agenda or reply]. */
@@ -927,7 +927,11 @@ async function main() {
     const say = (text: string, s: number, ask: null | (() => Promise<unknown>) = null) => service.captureText(text, noResearch, later(s), ask);
     // The deadline comes from the calendar: nobody said when the interview is.
     const r = await say("lên kế hoạch chuẩn bị phỏng vấn, 3 buổi", 5);
-    assert.deepEqual(r.actions.map((x) => x.payload.title), [1, 2, 3].map((i) => `chuẩn bị phỏng vấn (${i}/3)`));
+    assert.deepEqual(r.actions.map((x) => x.payload.title), [
+      "phỏng vấn: tìm hiểu công ty và vị trí",
+      "phỏng vấn: soạn ví dụ về việc mình từng làm; tập trả lời câu hỏi thường gặp",
+      "phỏng vấn: phỏng vấn thử với một người; soạn giấy tờ, trang phục và đường đi",
+    ]);
     assert.ok(r.actions.every((x) => x.status === "pending" && x.payload.dueAt! < vn("2026-12-28T00:00")));
     const [before] = [(await agenda()).length];
     assert.match((await say("ừ", 6)).answers[0], /Đã xếp 3 buổi/);
@@ -941,6 +945,54 @@ async function main() {
     assert.ok(answered.actions.length >= 2 && answered.actions.every((x) => x.payload.plan?.goal === "dọn nhà"));
     assert.match((await say("thôi", 12)).answers[0], /Đã bỏ kế hoạch/);
     assert.match((await say("lên kế hoạch ôn thi trước hôm nay", 13)).answers[0], /không còn thấy giờ trống/);
+  });
+
+  await check("plan: a missed step is moved to a time that still works, once, and never past the deadline", async () => {
+    await seedItems("lên kế hoạch ôn thi trong 6 ngày, 3 buổi");
+    const steps = (await service.loadSnapshot(NOW)).agenda;
+    assert.equal(steps.length, 3);
+    const missed = new Date(Date.parse(steps[0].dueAt!) + 3 * 3_600_000);
+    const [fix] = (await service.loadSnapshot(missed)).pending;
+    assert.deepEqual([fix.payload.by?.id, fix.payload.change?.op, fix.payload.title], ["replan", "move", steps[0].title]);
+    assert.ok(fix.payload.dueAt! > missed.toISOString() && fix.payload.dueAt! < vn("2026-12-30T00:00"));
+    assert.ok(steps.slice(1).every((s) => Math.abs(Date.parse(s.dueAt!) - Date.parse(fix.payload.dueAt!)) >= 3_600_000), "does not land on another step");
+    assert.equal((await service.loadSnapshot(missed)).pending.length, 1);
+    await service.approveAction(fix.id, noResearch, missed);
+    assert.equal((await service.loadSnapshot(missed)).pending.length, 0);
+    // Two missed steps are repaired one after the other: in order, apart, and never in the middle of the night.
+    await seedItems("lên kế hoạch học vẽ trong 8 ngày, 4 buổi");
+    const all = (await service.loadSnapshot(NOW)).agenda;
+    await service.snoozeItem(all[0].id, 0, new Date(vn("2026-12-24T23:30")));
+    let t = new Date(Date.parse(all[1].dueAt!) + 3 * 3_600_000);
+    const offers: string[] = [];
+    for (const title of [all[0].title, all[1].title]) {
+      const pending = (await service.loadSnapshot(t)).pending;
+      assert.deepEqual(pending.map((p) => p.payload.title), [title]);
+      assert.equal((await service.loadSnapshot(t)).pending.length, 1, "the later step waits for the earlier one");
+      offers.push(pending[0].payload.dueAt!);
+      t = new Date(t.getTime() + 60_000);
+      await service.approveAction(pending[0].id, noResearch, t);
+    }
+    assert.ok(Date.parse(offers[1]) - Date.parse(offers[0]) >= 3_600_000, offers.join());
+    assert.ok(offers.every((at) => { const h = (new Date(at).getUTCHours() + 7) % 24; return h >= 7 && h <= 21; }), offers.join());
+    await seedItems("lên kế hoạch ôn thi trong 6 ngày, 3 buổi");
+    const tooLate = await service.loadSnapshot(new Date(vn("2026-12-30T12:00")));
+    assert.equal(tooLate.pending.filter((p) => p.payload.by?.id === "replan").length, 0);
+  });
+
+  await check("plan: playbooks keep every step in order for any number of sessions", async () => {
+    const { playbookSteps } = await import("./playbooks");
+    for (const topic of ["chuẩn bị phỏng vấn", "ôn thi cuối kỳ", "đi du lịch Đà Lạt", "chuyển nhà", "tổ chức sinh nhật Hà", "viết báo cáo quý", "dọn nhà đón Tết", "làm bài thuyết trình"]) {
+      const full = playbookSteps(topic, 5)!.map((s) => s.slice(s.indexOf(": ") + 2));
+      for (let n = 1; n <= 8; n += 1) {
+        const steps = playbookSteps(topic, n)!;
+        assert.equal(steps.length, n);
+        const text = steps.join(" ");
+        assert.ok(full.every((s, i) => text.includes(s) && (i === 0 || text.indexOf(s) > text.indexOf(full[i - 1]))), `${topic} ${n}`);
+        assert.ok(steps.every((s) => s.length <= 200));
+      }
+    }
+    for (const topic of ["thi công nhà", "học lái xe", "tiết kiệm tiền"]) assert.equal(playbookSteps(topic, 3), null, topic);
   });
 
   await check("plan: the model may only choose from free times, and is corrected once by code", async () => {

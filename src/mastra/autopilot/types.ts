@@ -17,7 +17,7 @@ export type UncertaintyReason = (typeof UNCERTAINTY_REASONS)[number];
 
 export const MAX_AMOUNT_VND = 1_000_000_000_000;
 
-export const SPECIALIST_IDS = ["prep", "energy", "money", "family", "health", "learning", "people", "ideas"] as const;
+export const SPECIALIST_IDS = ["replan", "prep", "energy", "money", "family", "health", "learning", "people", "ideas"] as const;
 export type SpecialistId = (typeof SPECIALIST_IDS)[number];
 
 /** A change to something that already exists, with what undo needs to restore it. */
@@ -49,7 +49,7 @@ export const actionPayloadSchema = z.object({
   /** The template this came from or would teach; approving keeps it, refusing forgets it. */
   phrase: z.object({ pattern: z.string().min(1).max(200), meaning: z.string().min(1).max(200) }).optional(),
   /** Steps of one plan share an id, so they can be approved together. */
-  plan: z.object({ id: z.string().min(1).max(60), goal: z.string().min(1).max(200) }).optional(),
+  plan: z.object({ id: z.string().min(1).max(60), goal: z.string().min(1).max(200), before: z.number().int() }).optional(),
   /** Set when a specialist proposed this, with its reason in plain words. */
   by: z.object({ id: z.enum(SPECIALIST_IDS), why: z.string().min(1).max(500) }).optional(),
 });

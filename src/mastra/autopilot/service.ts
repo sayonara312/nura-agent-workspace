@@ -336,7 +336,7 @@ async function planFor(segment: string, now: Date, ask?: Rewrite | null): Promis
     ? await (await import("./understand")).draftPlan(goal, slots, open.map((i) => i.title), now, ask)
     : null;
   const steps = drafted ?? spread(goal, slots);
-  const plan = { id: crypto.randomUUID(), goal: goal.topic };
+  const plan = { id: crypto.randomUUID(), goal: goal.topic, before };
   const short = goal.sessions !== null && steps.length < goal.sessions ? ` Lịch chỉ còn đủ chỗ cho ${steps.length} buổi.` : "";
   return {
     payloads: steps.map((s) => ({
@@ -996,10 +996,21 @@ async function consultTeam(
         lt(autopilotActions.createdAt, new Date(now.getTime() - EXPIRE_DAYS * DAY_MS).toISOString()),
       ),
     );
-  const [rows, notes] = await Promise.all([
+  const [rows, notes, steps] = await Promise.all([
     db.select().from(autopilotActions).where(eq(autopilotActions.source, "specialist")),
     db.select().from(lifeItems).where(eq(lifeItems.kind, "note")),
+    db
+      .select()
+      .from(autopilotActions)
+      .where(and(eq(autopilotActions.source, "plan"), eq(autopilotActions.status, "executed"))),
   ]);
+  const plans = new Map(steps.map((row) => {
+    const { plan, dueAt } = toView(row).payload;
+    return [row.id, { ...plan!, planned: dueAt! }] as const;
+  }));
+  const waiting = await db.select().from(autopilotActions).where(eq(autopilotActions.status, "pending"));
+  const offeredAt = waiting.map((row) => toView(row).payload).flatMap((p) => (p.dueAt && !p.allDay && p.kind !== "expense" ? [p.dueAt] : []));
+  const offeredFor = new Set(waiting.flatMap((row) => toView(row).payload.change?.targetId ?? []));
   const history = rows.map((row): TeamHistory => {
     const by = toView(row).payload.by!.id;
     return {
@@ -1011,7 +1022,7 @@ async function consultTeam(
       resolvedAt: row.resolvedAt,
     };
   });
-  const proposals = convene({ now, items, notes, routines, slot }, history);
+  const proposals = convene({ now, items, notes, routines, plans, offeredAt, offeredFor, slot }, history);
   if (proposals.length > 0) {
     await db
       .insert(autopilotActions)

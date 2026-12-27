@@ -45,6 +45,7 @@ export default function AutopilotPage() {
     change: a.kindChange,
   };
   const specialist: Record<SpecialistId, [name: string, does: string]> = {
+    replan: [a.teamReplan, a.teamReplanDoes],
     prep: [a.teamPrep, a.teamPrepDoes],
     energy: [a.teamEnergy, a.teamEnergyDoes],
     money: [a.teamMoney, a.teamMoneyDoes],
