@@ -325,9 +325,17 @@ export function ensureDbInitialized(): Promise<void> {
           amount_vnd INTEGER,
           status TEXT NOT NULL,
           routine_id TEXT,
+          done_at TEXT,
+          postponed_count INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL
         );
       `);
+      // Databases created before these columns existed.
+      const lifeCols = (await client.execute(`PRAGMA table_info(life_items);`)).rows.map((r) => String(r.name));
+      if (!lifeCols.includes("done_at")) await client.execute(`ALTER TABLE life_items ADD COLUMN done_at TEXT;`);
+      if (!lifeCols.includes("postponed_count")) {
+        await client.execute(`ALTER TABLE life_items ADD COLUMN postponed_count INTEGER NOT NULL DEFAULT 0;`);
+      }
       await client.execute(
         `CREATE TABLE IF NOT EXISTS autopilot_deliveries (key TEXT PRIMARY KEY NOT NULL, created_at TEXT NOT NULL);`,
       );

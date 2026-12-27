@@ -169,7 +169,7 @@ async function main() {
 
   const item = (title: string, dueAt: string, over: Partial<LifeItemRow> = {}): LifeItemRow => ({
     id: `${title}-${dueAt}`, kind: "event", title, dueAt: vn(dueAt), allDay: false, amountVnd: null,
-    status: "done", routineId: null, createdAt: NOW.toISOString(), ...over,
+    status: "done", routineId: null, doneAt: null, postponedCount: 0, createdAt: NOW.toISOString(), ...over,
   });
 
   await check("habits: steady weekly/daily repeats are found, irregular or covered ones are not", () => {
@@ -419,6 +419,69 @@ async function main() {
     await c.bot.speakIfNeeded(NOW);
     await c.bot.speakIfNeeded(NOW);
     assert.equal(c.texts().filter((x) => x.includes("Nghiên cứu chưa thành công")).length, 1);
+  });
+
+  await check("stuck: the slot follows the user's own finishing hour and avoids clashes", async () => {
+    const { productiveHour, findSlot } = await import("./insights");
+    const at = (hour: string, n: number) => Array.from({ length: n }, (_, i) => vn(`2026-12-1${i}T${hour}:20`));
+    assert.equal(productiveHour(at("15", 4)), null, "4 completions prove nothing");
+    assert.equal(productiveHour([...at("15", 4), ...at("09", 2), ...at("02", 9)]), 15, "night hours never count");
+    assert.equal(findSlot(15, [], NOW), vn("2026-12-23T15:00"));
+    assert.equal(findSlot(10, [], NOW), vn("2026-12-23T11:00"), "10:00 is now, so the next hour");
+    assert.equal(findSlot(15, [vn("2026-12-23T15:30")], NOW), vn("2026-12-23T14:00"));
+    assert.equal(findSlot(8, [], NOW), vn("2026-12-24T08:00"));
+  });
+
+  await check("stuck: three postponements surface an item; scheduling resets it, dropping is reversible", async () => {
+    await reset();
+    const c = await companion();
+    await service.captureText("nộp báo cáo hôm nay; dọn tủ", noResearch, NOW);
+    for (const p of (await service.loadSnapshot(NOW)).pending) await service.approveAction(p.id, noResearch, NOW);
+    const today = Math.floor((NOW.getTime() + 7 * 3_600_000) / 86_400_000);
+    const night = (i: number) => new Date(vn("2026-12-23T22:00")).getTime() + i * 86_400_000;
+    for (let i = 0; i < 2; i += 1) assert.equal(await service.postponeOpenItems(today + i, new Date(night(i))), 1);
+    assert.equal((await service.loadSnapshot(new Date(night(1)))).stuck.length, 0);
+    assert.equal(await service.postponeOpenItems(today + 2, new Date(night(2))), 1);
+
+    const morning = new Date(vn("2026-12-26T08:30"));
+    const { stuck, slot } = await service.loadSnapshot(morning);
+    assert.deepEqual(stuck.map((s) => [s.title, s.reason, s.count]), [["nộp báo cáo", "postponed", 3]]);
+    assert.deepEqual(slot, { at: vn("2026-12-26T09:00"), learned: false });
+    const nudges = () => c.texts().filter((x) => x.includes("bỏ hẳn")).length;
+    await c.bot.speakIfNeeded(morning);
+    await c.bot.speakIfNeeded(morning);
+    assert.equal(nudges(), 1);
+    await c.tap("Xếp 09:00", morning);
+    const moved = (await service.loadSnapshot(morning)).agenda.find((x) => x.title === "nộp báo cáo")!;
+    assert.deepEqual([moved.dueAt, moved.allDay, moved.postponedCount], [vn("2026-12-26T09:00"), false, 0]);
+
+    const nextDay = new Date(vn("2026-12-27T12:00"));
+    await c.bot.speakIfNeeded(nextDay);
+    assert.equal(nudges(), 2);
+    assert.match(c.texts().filter((x) => x.includes("bỏ hẳn")).at(-1)!, /dọn tủ/);
+    await c.tap("Bỏ hẳn", nextDay);
+    assert.equal((await service.loadSnapshot(nextDay)).agenda.some((x) => x.title === "dọn tủ"), false);
+    await c.bot.speakIfNeeded(new Date(vn("2026-12-28T12:00")));
+    assert.equal(nudges(), 2);
+    const edited = c.sent.filter((s) => s.method === "editMessageText").at(-1)!;
+    const restore = edited.body.reply_markup!.inline_keyboard.flat().find((b) => b.text === "↩ Lấy lại")!;
+    assert.ok(restore);
+    await service.setItemDone(restore.callback_data.slice(2), false, nextDay);
+    assert.equal((await service.loadSnapshot(nextDay)).agenda.some((x) => x.title === "dọn tủ"), true);
+  });
+
+  await check("upgrade: a life_items table from the previous version gains the new columns", async () => {
+    const { createClient } = await import("@libsql/client");
+    const url = `file:${path.join(tempDir, "old.db").replace(/\\/g, "/")}`;
+    const old = createClient({ url });
+    await old.execute("CREATE TABLE life_items (id TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, due_at TEXT, all_day INTEGER NOT NULL, amount_vnd INTEGER, status TEXT NOT NULL, routine_id TEXT, created_at TEXT NOT NULL)");
+    await old.execute("INSERT INTO life_items VALUES ('a','task','mua sữa',NULL,0,NULL,'open',NULL,'2026-12-01T00:00:00.000Z')");
+    old.close();
+    const { execFileSync } = await import("node:child_process");
+    const script = 'import("@/db").then(async (m) => { await m.ensureDbInitialized(); const r = await m.client.execute("SELECT postponed_count, done_at FROM life_items"); console.log(JSON.stringify(r.rows[0])); process.exit(0); });';
+    const file = path.join(process.cwd(), "node_modules/.bin/tsx");
+    const out = execFileSync(file, ["-e", script], { env: { ...process.env, DATABASE_URL: url }, encoding: "utf8" });
+    assert.deepEqual(JSON.parse(out), { postponed_count: 0, done_at: null });
   });
 
   client.close();

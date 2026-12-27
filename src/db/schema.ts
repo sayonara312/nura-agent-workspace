@@ -348,8 +348,10 @@ export const lifeItems = sqliteTable("life_items", {
   dueAt: text("due_at"),
   allDay: integer("all_day", { mode: "boolean" }).notNull(),
   amountVnd: integer("amount_vnd"),
-  status: text("status").$type<"open" | "done">().notNull(),
+  status: text("status").$type<"open" | "done" | "dropped">().notNull(),
   routineId: text("routine_id"),
+  doneAt: text("done_at"),
+  postponedCount: integer("postponed_count").notNull().default(0),
   createdAt: text("created_at").notNull(),
 });
 

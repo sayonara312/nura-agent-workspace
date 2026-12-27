@@ -12,7 +12,7 @@ import type { ActionKind, ActionPayload, UncertaintyReason } from "@/mastra/auto
 
 type Command =
   | { action: "capture"; text: string }
-  | { action: "approve" | "reject" | "undo"; id: string }
+  | { action: "approve" | "reject" | "undo" | "schedule" | "drop"; id: string }
   | { action: "set_done"; id: string; done: boolean }
   | { action: "set_autonomy"; kind: ActionKind; auto: boolean };
 
@@ -29,6 +29,7 @@ export default function AutopilotPage() {
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<ActionPayload[]>([]);
+  const [dropped, setDropped] = useState<{ id: string; title: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const kindLabel: Record<ActionKind, string> = {
@@ -347,6 +348,63 @@ export default function AutopilotPage() {
                         </ul>
                       )}
                     </section>
+
+                    {(data.stuck.length > 0 || dropped) && (
+                      <section>
+                        <h2 className={HEADING}>{a.stuckTitle}</h2>
+                        {data.stuck.length > 0 && (
+                          <ul className={`mt-2 divide-y divide-line-subtle ${PANEL}`}>
+                            {data.stuck.map((item) => (
+                              <li key={item.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                                <div className="min-w-0 flex-1 basis-48">
+                                  <p className="break-words text-sm font-medium text-ink">{item.title}</p>
+                                  <p className="text-xs text-ink-faint">
+                                    {item.reason === "postponed" ? a.stuckPostponed : a.stuckWaiting}: {item.count}
+                                    {data.slot.learned && ` · ${a.slotLearned}`}
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={async () => {
+                                      if (await send({ action: "drop", id: item.id })) setDropped(item);
+                                    }}
+                                    className={QUIET_BUTTON}
+                                  >
+                                    {a.drop}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => send({ action: "schedule", id: item.id })}
+                                    className="rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                                  >
+                                    {a.scheduleAt} {when(data.slot.at, false)}
+                                  </button>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {dropped && (
+                          <p role="status" className="mt-2 flex items-center gap-3 text-xs text-ink-muted">
+                            <span className="min-w-0 break-words">{a.dropped}: {dropped.title}</span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                if (await send({ action: "set_done", id: dropped.id, done: false })) setDropped(null);
+                              }}
+                              className={QUIET_BUTTON}
+                            >
+                              <Undo2 className="h-3.5 w-3.5" aria-hidden />
+                              {a.restore}
+                            </button>
+                          </p>
+                        )}
+                      </section>
+                    )}
 
                     <section>
                       <h2 className={HEADING}>{a.agendaTitle}</h2>

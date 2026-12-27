@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Cron } from "croner";
-import { and, desc, eq, gt, gte, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db, ensureDbInitialized } from "@/db";
 import {
   autopilotActions,
@@ -12,7 +12,16 @@ import {
   type LifeItemRow,
 } from "@/db/schema";
 import { redactSecrets } from "@/mastra/models/registry";
-import { buildBriefing, detectHabits, lastMonthStart, type Briefing } from "./insights";
+import {
+  buildBriefing,
+  detectHabits,
+  findSlot,
+  findStuck,
+  lastMonthStart,
+  productiveHour,
+  type Briefing,
+  type StuckItem,
+} from "./insights";
 import { MAX_CAPTURE_SEGMENTS, normalizeTitle, parseCapture, splitCapture } from "./parser";
 import { AUTOPILOT_TIME_ZONE, DAY_MS, fromLocal, localDay, localParts } from "./time";
 import { ALWAYS_ASK, REQUIRED_STREAK, approvalStreak, canGrant, runsWithoutAsking } from "./trust";
@@ -48,6 +57,9 @@ export interface AutopilotSnapshot {
   pending: ActionView[];
   activity: ActionView[];
   agenda: LifeItemRow[];
+  stuck: StuckItem[];
+  /** Where a stuck item would go now. `learned` = based on the user's own completions. */
+  slot: { at: string; learned: boolean };
   notes: LifeItemRow[];
   routines: Array<AutopilotRoutineRow & { nextAt: string | null }>;
   trust: TrustView[];
@@ -196,11 +208,12 @@ export async function undoAction(id: string, now = new Date()): Promise<ActionKi
   return row.kind;
 }
 
-export async function setItemDone(id: string, done: boolean): Promise<void> {
+/** Also reopens a dropped item (`done: false`). */
+export async function setItemDone(id: string, done: boolean, now = new Date()): Promise<void> {
   await ensureDbInitialized();
   const rows = await db
     .update(lifeItems)
-    .set({ status: done ? "done" : "open" })
+    .set({ status: done ? "done" : "open", doneAt: done ? now.toISOString() : null })
     .where(eq(lifeItems.id, id))
     .returning({ id: lifeItems.id });
   if (rows.length === 0) throw new AutopilotError("NOT_ACTIONABLE", "Item not found.", 404);
@@ -211,7 +224,7 @@ export async function snoozeItem(id: string, delayMs: number, now = new Date()):
   const dueAt = new Date(now.getTime() + delayMs).toISOString();
   const rows = await db
     .update(lifeItems)
-    .set({ dueAt, allDay: false })
+    .set({ dueAt, allDay: false, postponedCount: sql`${lifeItems.postponedCount} + 1` })
     .where(and(eq(lifeItems.id, id), eq(lifeItems.status, "open")))
     .returning({ id: lifeItems.id });
   if (rows.length === 0) throw new AutopilotError("NOT_ACTIONABLE", "Item is not open.", 409);
@@ -233,10 +246,59 @@ export async function postponeOpenItems(day: number, now = new Date()): Promise<
     const { hour, minute } = localParts(item.dueAt!);
     await db
       .update(lifeItems)
-      .set({ dueAt: fromLocal(target, hour, minute).toISOString() })
+      .set({
+        dueAt: fromLocal(target, hour, minute).toISOString(),
+        postponedCount: sql`${lifeItems.postponedCount} + 1`,
+      })
       .where(and(eq(lifeItems.id, item.id), eq(lifeItems.status, "open")));
   }
   return left.length;
+}
+
+async function nextSlot(now: Date): Promise<AutopilotSnapshot["slot"]> {
+  const [finished, open] = await Promise.all([
+    db
+      .select({ doneAt: lifeItems.doneAt })
+      .from(lifeItems)
+      .where(and(eq(lifeItems.status, "done"), gte(lifeItems.doneAt, new Date(now.getTime() - 60 * DAY_MS).toISOString()))),
+    db
+      .select({ dueAt: lifeItems.dueAt })
+      .from(lifeItems)
+      .where(
+        and(
+          eq(lifeItems.status, "open"),
+          inArray(lifeItems.kind, ["event", "task"]),
+          eq(lifeItems.allDay, false),
+          isNotNull(lifeItems.dueAt),
+        ),
+      ),
+  ]);
+  const hour = productiveHour(finished.map((i) => i.doneAt!));
+  return { at: findSlot(hour ?? 9, open.map((i) => i.dueAt!), now), learned: hour !== null };
+}
+
+/** Gives a stuck item the next free slot, chosen here and never by the client. */
+export async function scheduleItem(id: string, now = new Date()): Promise<string> {
+  await ensureDbInitialized();
+  const { at } = await nextSlot(now);
+  const rows = await db
+    .update(lifeItems)
+    .set({ dueAt: at, allDay: false, postponedCount: 0 })
+    .where(and(eq(lifeItems.id, id), eq(lifeItems.status, "open")))
+    .returning({ id: lifeItems.id });
+  if (rows.length === 0) throw new AutopilotError("NOT_ACTIONABLE", "Item is not open.", 409);
+  return at;
+}
+
+/** Lets go of an item. The row stays, so `setItemDone(id, false)` brings it back. */
+export async function dropItem(id: string): Promise<void> {
+  await ensureDbInitialized();
+  const rows = await db
+    .update(lifeItems)
+    .set({ status: "dropped" })
+    .where(and(eq(lifeItems.id, id), eq(lifeItems.status, "open")))
+    .returning({ id: lifeItems.id });
+  if (rows.length === 0) throw new AutopilotError("NOT_ACTIONABLE", "Item is not open.", 409);
 }
 
 async function streakFor(kind: ActionKind): Promise<number> {
@@ -281,6 +343,8 @@ async function materializeRoutines(routines: readonly AutopilotRoutineRow[], now
         amountVnd: null,
         status: "open",
         routineId: routine.id,
+        doneAt: null,
+        postponedCount: 0,
         createdAt: now.toISOString(),
       });
     }
@@ -355,6 +419,8 @@ export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot>
     agenda: items
       .filter((i) => i.status === "open" && (i.kind === "event" || i.kind === "task"))
       .sort((a, b) => (a.dueAt ?? "9").localeCompare(b.dueAt ?? "9")),
+    stuck: findStuck(items, now).slice(0, 3),
+    slot: await nextSlot(now),
     notes,
     routines: routines.map((r) => ({
       ...r,

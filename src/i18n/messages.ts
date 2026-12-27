@@ -145,6 +145,14 @@ const vi = {
     reasonInPast: "Thời điểm này đã qua",
     reasonAmountOnly: "Có phải khoản chi không?",
     reasonMissingDay: "Chưa rõ thứ mấy",
+    stuckTitle: "Đang kẹt",
+    stuckPostponed: "Số lần đã dời",
+    stuckWaiting: "Số ngày đã chờ",
+    slotLearned: "Bạn hay xong việc quanh giờ này",
+    scheduleAt: "Xếp vào",
+    drop: "Bỏ hẳn",
+    dropped: "Đã bỏ",
+    restore: "Lấy lại",
     agendaTitle: "Sắp tới",
     agendaEmpty: "Lịch đang trống.",
     noDue: "Không hạn",
@@ -637,6 +645,14 @@ export type Messages = {
     reasonInPast: string;
     reasonAmountOnly: string;
     reasonMissingDay: string;
+    stuckTitle: string;
+    stuckPostponed: string;
+    stuckWaiting: string;
+    slotLearned: string;
+    scheduleAt: string;
+    drop: string;
+    dropped: string;
+    restore: string;
     agendaTitle: string;
     agendaEmpty: string;
     noDue: string;
@@ -1134,6 +1150,14 @@ const en: Messages = {
     reasonInPast: "This time has already passed",
     reasonAmountOnly: "Is this an expense?",
     reasonMissingDay: "Which weekday?",
+    stuckTitle: "Stuck",
+    stuckPostponed: "Times postponed",
+    stuckWaiting: "Days waiting",
+    slotLearned: "You usually finish things around this hour",
+    scheduleAt: "Schedule for",
+    drop: "Let it go",
+    dropped: "Let go",
+    restore: "Bring back",
     agendaTitle: "Coming up",
     agendaEmpty: "Your agenda is empty.",
     noDue: "No due date",

@@ -6,8 +6,10 @@ import {
   AutopilotError,
   approveAction,
   captureText,
+  dropItem,
   loadSnapshot,
   rejectAction,
+  scheduleItem,
   setAutonomy,
   setItemDone,
   undoAction,
@@ -21,6 +23,8 @@ const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("approve"), id }),
   z.object({ action: z.literal("reject"), id }),
   z.object({ action: z.literal("undo"), id }),
+  z.object({ action: z.literal("schedule"), id }),
+  z.object({ action: z.literal("drop"), id }),
   z.object({ action: z.literal("set_done"), id, done: z.boolean() }),
   z.object({ action: z.literal("set_autonomy"), kind: z.enum(ACTION_KINDS), auto: z.boolean() }),
 ]);
@@ -78,6 +82,12 @@ export async function POST(request: NextRequest) {
         break;
       case "undo":
         detail = { kind: await undoAction(command.id) };
+        break;
+      case "schedule":
+        detail = { at: await scheduleItem(command.id) };
+        break;
+      case "drop":
+        await dropItem(command.id);
         break;
       case "set_done":
         await setItemDone(command.id, command.done);

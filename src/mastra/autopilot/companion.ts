@@ -18,9 +18,11 @@ import {
   AutopilotError,
   approveAction,
   captureText,
+  dropItem,
   loadSnapshot,
   postponeOpenItems,
   rejectAction,
+  scheduleItem,
   setAutonomy,
   setItemDone,
   snoozeItem,
@@ -171,10 +173,12 @@ export class TelegramCompanion {
     return rows.length > 0;
   }
 
-  private async sendOnce(key: string, now: Date, text: string, keyboard: Keyboard = []) {
-    if (!(await this.claim(key, now))) return;
+  /** Returns whether this call was the one that sent it. */
+  private async sendOnce(key: string, now: Date, text: string, keyboard: Keyboard = []): Promise<boolean> {
+    if (!(await this.claim(key, now))) return false;
     try {
       await this.send(text, keyboard);
+      return true;
     } catch (err) {
       await db.delete(autopilotDeliveries).where(eq(autopilotDeliveries.key, key));
       throw err;
@@ -298,13 +302,28 @@ export class TelegramCompanion {
           break;
         }
         case "d":
-          await setItemDone(id, true);
+          await setItemDone(id, true, now);
           await this.audit("set_done", id, { done: true });
           line = "✓ Xong";
           break;
         case "s":
           line = `⏰ Đã hoãn tới ${when(await snoozeItem(id, SNOOZE_MS, now), false, now)}`;
           await this.audit("snooze", id, {});
+          break;
+        case "l":
+          line = `📌 Đã xếp vào ${when(await scheduleItem(id, now), false, now)}, tôi sẽ nhắc`;
+          await this.audit("schedule", id, {});
+          break;
+        case "x":
+          await dropItem(id);
+          await this.audit("drop", id, {});
+          line = "Đã bỏ. Nhẹ đầu hơn rồi";
+          next = [{ text: "↩ Lấy lại", callback_data: `o:${id}` }];
+          break;
+        case "o":
+          await setItemDone(id, false, now);
+          await this.audit("set_done", id, { done: false });
+          line = "↩ Đã lấy lại";
           break;
         case "p": {
           const moved = await postponeOpenItems(Number(id), now);
@@ -335,7 +354,7 @@ export class TelegramCompanion {
       const row = rows.findIndex((r) => r.some((b) => b.callback_data === data));
       const label = rows[row]?.[0].text.replace(/^(✓|↩ Hoàn tác:?|↩)\s*/, "") ?? "";
       const named = verb === "a" || verb === "r" || verb === "u";
-      if (next.length > 0 && label) next[0].text = `↩ Hoàn tác: ${label}`;
+      if (verb === "a" && next.length > 0 && label) next[0].text = `↩ Hoàn tác: ${label}`;
       await this.call("editMessageText", {
         chat_id: this.options.ownerId,
         message_id: tap.message.message_id,
@@ -408,8 +427,29 @@ export class TelegramCompanion {
     if (hour >= 7 && hour < 11 && (snapshot.agenda.length > 0 || snapshot.pending.length > 0)) {
       await this.sendOnce(`morning:${today}`, now, `Chào buổi sáng.\n${this.agenda(snapshot, now)}`);
     }
+    if (hour >= 8 && hour < 21) await this.nudge(today, now, snapshot);
     if (hour >= 21) await this.closeTheDay(today, now, snapshot);
     await this.reportResearch(now);
+  }
+
+  /** At most one stuck item a day, and the same item at most once a week. */
+  private async nudge(today: number, now: Date, { stuck, slot }: AutopilotSnapshot) {
+    const week = Math.floor(today / 7);
+    for (const item of stuck) {
+      const key = `nudge:${item.id}:${week}`;
+      const [told] = await db.select().from(autopilotDeliveries).where(eq(autopilotDeliveries.key, key));
+      if (told) continue;
+      const why = item.reason === "postponed" ? `Bạn đã dời việc này ${item.count} lần` : `Việc này chờ đã ${item.count} ngày`;
+      const at = when(slot.at, false, now);
+      const sent = await this.sendOnce(
+        `nudge-day:${today}`,
+        now,
+        `${why}:\n${item.title}\n\n${slot.learned ? `Bạn hay xong việc quanh giờ này, tôi xếp vào ${at} nhé?` : `Tôi xếp vào ${at} nhé?`} Hoặc bỏ hẳn, cũng không sao.`,
+        [[{ text: `Xếp ${at}`, callback_data: `l:${item.id}` }], [{ text: "Bỏ hẳn", callback_data: `x:${item.id}` }]],
+      );
+      if (sent) await this.claim(key, now);
+      return;
+    }
   }
 
   private async closeTheDay(today: number, now: Date, snapshot: AutopilotSnapshot) {
