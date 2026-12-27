@@ -40,7 +40,7 @@ import {
 import { completeQuestion, parseFollowUp } from "./context";
 import { applyPhrase, learnPhrase } from "./phrases";
 import { deadlineFrom, freeSlots, parseGoal, spread, type Goal } from "./planner";
-import { completeMission, missingQuestion, needsPlace, parseMission, toPayload, type Mission } from "./missions";
+import { completeMission, missingQuestion, needsPlace, parseMission, pastPurchase, toPayload, type Mission } from "./missions";
 import { when } from "./format";
 import { answer, parseQuestion, type Question } from "./questions";
 import type { Rewrite } from "./understand";
@@ -407,7 +407,9 @@ async function propose(mission: Mission, now: Date): Promise<Read> {
     focus().mission = { mission, at: now.getTime() };
     return { found: [], reply: [missingQuestion(mission)], unsure: false };
   }
-  return { found: [toPayload(ready, now, ready !== mission)], reply: [], unsure: false };
+  const spent = await db.select().from(lifeItems).where(eq(lifeItems.kind, "expense"));
+  const memory = pastPurchase(ready, spent.filter((e) => e.status !== "dropped"));
+  return { found: [toPayload(ready, now, { remembered: ready !== mission, memory })], reply: [], unsure: false };
 }
 
 /** Costs nothing. */

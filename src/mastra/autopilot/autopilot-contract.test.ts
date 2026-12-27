@@ -1106,6 +1106,35 @@ async function main() {
     assert.equal((await say("giá vàng hôm nay", 25)).actions[0].payload.mission?.tracks, 1);
   });
 
+  await check("mission: remembers what was paid before, tells only the user, and never mixes things up", async () => {
+    const { parseMission, pastPurchase } = await import("./missions");
+    await seedItems("mua tai nghe 450k hôm qua; mua tai nghe 380k 1/12/2026; ăn phở 60k; mua bàn 900k; mua máy giặt 7tr");
+    const [card] = (await service.captureText("tìm voucher tai nghe bluetooth dưới 500k", noResearch, later(5), null)).actions;
+    assert.match(card.payload.mission!.memory!, /450\.000đ.*22\/12\/2026.*Rẻ nhất trong 2 lần: 380\.000đ/);
+    assert.ok(!/450\.000|380\.000|lần gần nhất/i.test(card.payload.mission!.brief), "stays on this machine");
+    const spent = (title: string) => [{ title, amountVnd: 100_000, dueAt: NOW.toISOString() }];
+    const recalls = (want: string, had: string) => pastPurchase(parseMission(want)!, spent(had)) !== null;
+    for (const [want, had] of [["quán phở nào ngon ở quận 3", "phở"], ["tìm giày chạy bộ loại tốt", "giày"], ["tìm máy giặt loại tốt", "mua máy giặt LG"]]) {
+      assert.ok(recalls(want, had), `${want} / ${had}`);
+    }
+    for (const [want, had] of [["tìm máy giặt loại tốt", "máy"], ["nên mua bàn nào", "bán"], ["tìm tai nghe rẻ", "tai heo"], ["làm hộ chiếu cần giấy tờ gì", "hộ chiếu"], ["tìm máy lọc nước loại tốt", "nước"]]) {
+      assert.ok(!recalls(want, had), `${want} / ${had}`);
+    }
+  });
+
+  await check("mission: a repeated hunt reminds with that day's links, an ordinary reminder with none", async () => {
+    const { itemLinks } = await import("./missions");
+    await reset();
+    const c = await companion();
+    await c.say("săn voucher tai nghe mỗi sáng 9h");
+    await c.tap("săn voucher tai nghe");
+    await c.bot.speakIfNeeded(new Date(vn("2027-01-02T08:52")));
+    const told = c.texts().find((x) => x.startsWith("⏰"))!;
+    assert.match(told, /săn voucher tai nghe[\s\S]*Shopee: https:\/\/shopee\.vn\/search\?keyword=tai%20nghe/);
+    assert.match(decodeURIComponent(told), /tháng 1\/2027/);
+    for (const title of ["họp với Lan", "mua sữa", "uống thuốc", "gọi thợ sửa điều hoà", "nộp hồ sơ"]) assert.deepEqual(itemLinks(title, NOW), [], title);
+  });
+
   await check("mission: every brief fits its limits and passes the research gates", async () => {
     const { isPromptExtractionAttempt } = await import("@/mastra/security/prompt-guard");
     const { detectRecencyHours } = await import("@/mastra/workflows/source-reconcile");

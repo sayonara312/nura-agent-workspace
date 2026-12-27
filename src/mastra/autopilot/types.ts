@@ -64,6 +64,8 @@ export const actionPayloadSchema = z.object({
       budget: z.string().max(40).nullable(),
       plan: z.string().max(500),
       brief: z.string().max(1200),
+      /** From the user's own spending; shown to them and never sent out. */
+      memory: z.string().max(300).nullable().default(null),
       tracks: z.number().int().min(1).max(3),
     })
     .optional(),

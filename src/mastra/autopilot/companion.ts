@@ -36,7 +36,7 @@ import {
   type AutopilotSnapshot,
   type StartResearch,
 } from "./service";
-import { missionLinks, missionName } from "./missions";
+import { itemLinks, missionLinks, missionName, type MissionLink } from "./missions";
 import { ResearchRefusedError, startAutopilotResearch } from "./start-research";
 import { DAY_MS, localDay, localParts } from "./time";
 import { ACTION_KINDS, type ActionKind, type ActionPayload, type SpecialistId, type UncertaintyReason } from "./types";
@@ -134,10 +134,13 @@ function describe({ payload: p }: ActionView, now: Date): string {
   return `${p.title} (${facts.filter(Boolean).join(" · ")})`;
 }
 
+const linkLines = (links: readonly MissionLink[]) =>
+  links.length > 0 ? `\nXem ngay:\n${links.map((l) => `${l.name}: ${l.url}`).join("\n")}` : "";
+
 /** What will be checked, and where to look without waiting for it. */
 function lookup({ mission }: ActionPayload, now: Date): string {
   if (!mission) return "";
-  return `\n${mission.plan}\nXem ngay:\n${missionLinks(mission, now).map((l) => `${l.name}: ${l.url}`).join("\n")}`;
+  return `${mission.memory ? `\n${mission.memory}` : ""}\n${mission.plan}${linkLines(missionLinks(mission, now))}`;
 }
 
 function describeShort(p: ActionPayload): string {
@@ -471,7 +474,7 @@ export class TelegramCompanion {
       if (!item.dueAt || item.allDay) continue;
       const left = Date.parse(item.dueAt) - now.getTime();
       if (left > REMIND_AHEAD_MS || left < -REMIND_LATE_MS) continue;
-      const reminded = await this.sendOnce(`remind:${item.id}:${item.dueAt}`, now, `⏰ ${item.title}\n${when(item.dueAt, false, now)}`, [
+      const reminded = await this.sendOnce(`remind:${item.id}:${item.dueAt}`, now, `⏰ ${item.title}\n${when(item.dueAt, false, now)}${linkLines(itemLinks(item.title, now))}`, [
         [{ text: "✓ Xong", callback_data: `d:${item.id}` }],
         [{ text: "Hoãn 30 phút", callback_data: `s:${item.id}` }],
       ]);

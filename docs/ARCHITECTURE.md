@@ -158,6 +158,8 @@ câu nói
   ─► duyệt ─► Deep Research nhận bản giao việc đủ tiêu chí, 1 đến 3 nhánh tuỳ loại việc
 ```
 
+Việc trong lịch cũng được đọc như vậy: `săn voucher Shopee mỗi sáng 9h` nhắc mỗi sáng kèm link của ngày hôm đó. Khi định mua, thẻ nhắc lại số tiền người dùng từng trả, lấy từ sổ chi tiêu; số này không nằm trong bản giao việc gửi ra ngoài.
+
 Thêm một loại việc là thêm một mục trong `SKILLS`. Câu không khớp loại nào dùng `general`. Tìm kiếm luôn phải duyệt; link chỉ mở khi người dùng bấm.
 
 ### Kế hoạch nhiều bước (`planner.ts`)

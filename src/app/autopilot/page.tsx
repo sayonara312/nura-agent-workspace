@@ -7,7 +7,7 @@ import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
 import { previewCapture, splitCapture } from "@/mastra/autopilot/parser";
 import type { ActionView, AutopilotSnapshot, TrustView } from "@/mastra/autopilot/service";
-import { missionLinks, missionName } from "@/mastra/autopilot/missions";
+import { itemLinks, missionLinks, missionName, type MissionLink } from "@/mastra/autopilot/missions";
 import { needsContext } from "@/mastra/autopilot/context";
 import { parseQuestion } from "@/mastra/autopilot/questions";
 import { AUTOPILOT_TIME_ZONE } from "@/mastra/autopilot/time";
@@ -192,6 +192,26 @@ export default function AutopilotPage() {
     if (p.mission) return missionName(p.mission.id);
     if (!p.change) return kindLabel[p.kind];
     return { cancel: a.opCancel, move: a.opMove, done: a.opDone }[p.change.op];
+  }
+
+  function lookNow(links: readonly MissionLink[]) {
+    if (links.length === 0) return null;
+    return (
+      <p className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-ink-faint">
+        {a.missionNow}
+        {links.map((link) => (
+          <a
+            key={link.name}
+            href={link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-accent underline underline-offset-2"
+          >
+            {link.name}
+          </a>
+        ))}
+      </p>
+    );
   }
 
   const slots = (template: string) => template.replace("{x}", a.slotItem).replace("{t}", a.slotTime);
@@ -396,23 +416,16 @@ export default function AutopilotPage() {
                                 <p className="text-xs text-ink-faint">
                                   {[label(action.payload), facts(action.payload)].filter(Boolean).join(" · ")}
                                 </p>
+                                {!action.payload.mission && itemLinks(action.payload.title, new Date(data.now)).length > 0 && ["routine", "event", "task"].includes(action.kind) && (
+                                  <p className="mt-1 text-xs text-ink-muted">{a.missionLater}</p>
+                                )}
                                 {action.payload.mission && (
                                   <>
+                                    {action.payload.mission.memory && (
+                                      <p className="mt-1 text-xs font-medium text-ink">{action.payload.mission.memory}</p>
+                                    )}
                                     <p className="mt-1 text-xs text-ink-muted">{action.payload.mission.plan}</p>
-                                    <p className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-ink-faint">
-                                      {a.missionNow}
-                                      {missionLinks(action.payload.mission, new Date(data.now)).map((link) => (
-                                        <a
-                                          key={link.name}
-                                          href={link.url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="font-medium text-accent underline underline-offset-2"
-                                        >
-                                          {link.name}
-                                        </a>
-                                      ))}
-                                    </p>
+                                    {lookNow(missionLinks(action.payload.mission, new Date(data.now)))}
                                   </>
                                 )}
                                 {action.payload.phrase && !data.phrases.some((p) => p.pattern === action.payload.phrase!.pattern) && (
@@ -529,7 +542,10 @@ export default function AutopilotPage() {
                                     <Check className="h-3 w-3" aria-hidden />
                                   </span>
                                 </button>
-                                <span className="min-w-0 flex-1 break-words text-sm text-ink">{item.title}</span>
+                                <div className="min-w-0 flex-1 break-words text-sm text-ink">
+                                  {item.title}
+                                  {lookNow(itemLinks(item.title, new Date(data.now)))}
+                                </div>
                                 <span className={`shrink-0 text-xs tabular-nums ${late ? "text-danger-text" : "text-ink-faint"}`}>
                                   {late && `${a.overdue} · `}
                                   {item.dueAt ? when(item.dueAt, item.allDay) : a.noDue}

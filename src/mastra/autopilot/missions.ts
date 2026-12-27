@@ -4,6 +4,7 @@
  * what to check, which traps to avoid and how to show the result, so the user only says
  * what they want. Pure and free; the search itself starts only after approval.
  */
+import { money } from "./format";
 import { foldVietnamese, mayNotBeNew } from "./parser";
 import { localParts } from "./time";
 import type { ActionPayload, MissionId } from "./types";
@@ -219,9 +220,9 @@ function findPlace(text: string): { index: number; 0: string; place: string } | 
 function read(sentence: string, body: string, forced?: MissionId): Mission {
   const folded = foldVietnamese(body);
   let skill = forced ? skillOf(forced) : SKILLS.find((s) => s.match.test(folded))!;
-  const money = BUDGET.exec(folded);
-  const budget = money ? body.slice(money.index, money.index + money[0].length).trim() : null;
-  let topic = cut(body, money);
+  const amount = BUDGET.exec(folded);
+  const budget = amount ? body.slice(amount.index, amount.index + amount[0].length).trim() : null;
+  let topic = cut(body, amount);
   const found = findPlace(topic);
   // In "vé từ Sài Gòn đi Huế" the names are the trip itself.
   const where = found && skill.id === "travel" && !/^(?:ở|o|gần|gan|tại|quanh)(?!\p{L})/iu.test(found[0]) ? null : found;
@@ -281,7 +282,7 @@ export const needsPlace = ({ id }: { id: MissionId }) => skillOf(id).needs === "
 export const missingQuestion = (mission: Mission) => skillOf(mission.id).ask;
 
 /** The full instruction for the researchers; the user sees the short version in `plan`. */
-export function toPayload(mission: Mission, now: Date, remembered = false): ActionPayload {
+export function toPayload(mission: Mission, now: Date, { remembered = false, memory = null }: { remembered?: boolean; memory?: string | null } = {}): ActionPayload {
   const { id, sentence, topic, place, budget } = mission;
   const skill = skillOf(id);
   const { date, month, year } = localParts(now);
@@ -302,7 +303,7 @@ export function toPayload(mission: Mission, now: Date, remembered = false): Acti
   ].filter(Boolean).join(" ");
   return {
     kind: "research", title: sentence, dueAt: null, allDay: false, amountVnd: null, cron: null, reasons: [],
-    mission: { id, topic, place, budget, plan, brief, tracks: skill.tracks },
+    mission: { id, topic, place, budget, plan, brief, memory, tracks: skill.tracks },
   };
 }
 
@@ -311,13 +312,57 @@ export interface MissionLink {
   url: string;
 }
 
+const goodsOf = (topic: string) =>
+  topic.replace(/(?<!\p{L})(?:voucher|coupon|mã giảm giá|mã freeship|khuyến mãi|ưu đãi|giảm giá|flash ?sale|sale|deal|shopee|tiki|lazada|mua|sản phẩm|rẻ|tốt|chất lượng|nên|nào|loại|cho|trên|hoặc|và|là|nhất)(?!\p{L})/giu, " ").replace(/\s+/g, " ").trim();
+
+/** The same places for something already on the calendar, such as "săn voucher Shopee" every morning. */
+export function itemLinks(title: string, now: Date): MissionLink[] {
+  const mission = parseMission(title);
+  return mission && !(mission.missing && !needsPlace(mission)) ? missionLinks(mission, now) : [];
+}
+
+const BUYS: ReadonlySet<MissionId> = new Set(["deal", "product", "price", "food", "service", "travel"]);
+/** Too broad to say that two purchases were of the same thing. */
+const BROAD = new Set("máy đồ quà hàng cái chiếc xe vé món tiền quán thợ sửa dịch".split(" "));
+const wordsOf = (text: string): string[] => text.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * What the user paid for the same thing before, from their own records: no shop can say that.
+ * Shown to the user only; it never goes into the brief that leaves this machine.
+ */
+export function pastPurchase(
+  { id, topic }: Pick<Mission, "id" | "topic">,
+  expenses: ReadonlyArray<{ title: string; amountVnd: number | null; dueAt: string | null }>,
+): string | null {
+  if (!BUYS.has(id)) return null;
+  const wanted = wordsOf(goodsOf(topic)).filter((w) => !["giá", "quán", "thợ", "ngon", "đẹp", "hôm", "nay", "tìm"].includes(w));
+  if (wanted.length === 0) return null;
+  const same = expenses
+    .filter((e) => {
+      if (!e.amountVnd || !e.dueAt) return false;
+      const bought = wordsOf(e.title.replace(/^(?:(?:mua|ăn|uống|đặt|trả|trả tiền|chi) )+/iu, ""));
+      if (bought.length === 0) return false;
+      if (bought.length === 1) return bought[0] === wanted[0] && !BROAD.has(bought[0]);
+      return bought.every((w) => wanted.includes(w)) || (wanted.length > 1 && wanted.every((w) => bought.includes(w)));
+    })
+    .sort((a, b) => b.dueAt!.localeCompare(a.dueAt!));
+  if (same.length === 0) return null;
+  const [last] = same;
+  const { date, month, year } = localParts(last.dueAt!);
+  const cheapest = Math.min(...same.map((e) => e.amountVnd!));
+  return [
+    `Lần gần nhất bạn trả ${money(last.amountVnd!)} cho “${last.title.slice(0, 60)}” (${date}/${month}/${year}).`,
+    ...(same.length > 1 && cheapest < last.amountVnd! ? [`Rẻ nhất trong ${same.length} lần: ${money(cheapest)}.`] : []),
+  ].join(" ");
+}
+
 /** Places to look right now, without waiting, a key or any cost. Opened only when the user clicks. */
 export function missionLinks({ id, topic, place, budget }: Pick<Mission, "id" | "topic" | "place" | "budget">, now: Date): MissionLink[] {
   const q = (text: string) => encodeURIComponent(text.replace(/\s+/g, " ").trim());
   const all = [topic, place, budget].filter(Boolean).join(" ");
   const google = (text: string, name = "Google"): MissionLink => ({ name, url: `https://www.google.com/search?q=${q(text)}` });
   const map: MissionLink = { name: "Google Maps", url: `https://www.google.com/maps/search/${q([topic, place].filter(Boolean).join(" "))}` };
-  const goods = topic.replace(/(?<!\p{L})(?:voucher|coupon|mã giảm giá|mã freeship|khuyến mãi|ưu đãi|giảm giá|flash ?sale|sale|deal|shopee|tiki|lazada|mua|sản phẩm|rẻ|tốt|chất lượng|nên|nào|loại|cho|trên|hoặc|và|là|nhất)(?!\p{L})/giu, " ").replace(/\s+/g, " ").trim();
+  const goods = goodsOf(topic);
   const shops = goods
     ? [
         { name: "Shopee", url: `https://shopee.vn/search?keyword=${q(goods)}` },
