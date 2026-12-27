@@ -1034,6 +1034,92 @@ async function main() {
     }
   });
 
+  await check("mission: one sentence tells what to look for, what to check and what is still missing", async () => {
+    const { parseMission, missionLinks } = await import("./missions");
+    const is = (text: string) => {
+      const m = parseMission(text);
+      return m && [m.id, m.missing, m.place, m.budget];
+    };
+    const expected: Array<[string, ReturnType<typeof is>]> = [
+      ["tôi cần agent tìm thông tin voucher sale hoặc sản phẩm rẻ chất lượng", ["deal", true, null, null]],
+      ["tim voucher shopee", ["deal", false, null, null]],
+      ["tìm tai nghe bluetooth dưới 500k loại tốt", ["product", false, null, "dưới 500k"]],
+      ["quán cà phê nào yên tĩnh đẹp ở Đà Lạt", ["food", false, "Đà Lạt", null]],
+      ["tìm phòng trọ", ["housing", true, null, null]],
+      ["tìm thợ sửa điều hoà gần Cầu Giấy", ["service", false, "Cầu Giấy", null]],
+      ["vé máy bay từ Sài Gòn đi Huế ngày 20/1", ["travel", false, null, null]],
+      ["làm hộ chiếu cần giấy tờ gì", ["paperwork", false, null, null]],
+      ["giá vàng hôm nay", ["price", false, null, null]],
+      ["tìm việc kế toán ở Hà Nội", ["job", false, "Hà Nội", null]],
+      ["gợi ý quà sinh nhật cho mẹ", ["product", false, null, null]],
+      ["tìm thông tin về luật đất đai mới", ["general", false, null, null]],
+    ];
+    for (const [text, want] of expected) assert.deepEqual(is(text), want, text);
+    // Errands, plans, money already spent and changes stay what they were.
+    for (const text of [
+      "mua sữa", "mua tai nghe 500k", "tìm chìa khoá", "tìm lại ví", "mai tìm phòng trọ với Lan", "tìm quà cho mẹ 9h mai", "trả tiền điện 500k",
+      "kiểm tra xe", "sẵn sàng họp", "canh chua cá lóc", "tìm phòng trọ xong rồi", "hỏi Lan quán nào ngon", "nhắc tôi tìm vé máy bay",
+      "săn voucher Shopee mỗi sáng 9h", "đừng tìm vé máy bay nữa", "huỷ tìm phòng trọ", "chừng nào họp với Lan?", "mua voucher spa 300k",
+    ]) assert.equal(is(text), null, text);
+    for (const [text] of expected) {
+      for (const link of missionLinks(parseMission(text)!, NOW)) {
+        const url = new URL(link.url);
+        assert.equal(url.protocol, "https:");
+        assert.ok(!link.url.includes(" "));
+      }
+    }
+  });
+
+  await check("mission: asks once for what is missing, remembers the place, and searches only after approval", async () => {
+    await reset();
+    const started: Array<[string, number | undefined]> = [];
+    const start = async (query: string, tracks?: number) => {
+      started.push([query, tracks]);
+      return `run-${started.length}`;
+    };
+    const say = (text: string, s: number) => service.captureText(text, start, later(s), null);
+    const asked = await say("tôi cần tìm voucher sale hoặc sản phẩm rẻ chất lượng", 1);
+    assert.deepEqual([asked.actions.length, asked.answers.length], [0, 1]);
+    assert.match(asked.answers[0], /mua món gì/);
+    const [deal] = (await say("tai nghe bluetooth dưới 500k", 2)).actions;
+    assert.deepEqual([deal.kind, deal.status, deal.payload.mission?.id, deal.payload.mission?.budget], ["research", "pending", "deal", "dưới 500k"]);
+    assert.match(deal.payload.mission!.brief, /tai nghe bluetooth[\s\S]*mã còn hạn[\s\S]*không đoán giá/);
+    assert.equal(started.length, 0);
+    await say("ừ", 3);
+    assert.deepEqual(started, [[deal.payload.mission!.brief, 2]]);
+
+    assert.match((await say("tìm quán phở ngon", 10)).answers[0], /khu vực nào/);
+    const [pho] = (await say("quận 3", 11)).actions;
+    assert.equal(pho.payload.mission?.place, "quận 3");
+    await service.approveAction(pho.id, start, later(12));
+    const [again] = (await say("tìm thợ sửa máy lạnh", 13)).actions;
+    assert.equal(again.payload.mission?.place, "quận 3");
+    assert.match(again.payload.mission!.plan, /như lần trước/);
+
+    // Anything that is not the missing detail is read as usual, and the question is dropped.
+    await reset();
+    await say("tìm phòng trọ", 20);
+    assert.equal((await say("mua sữa", 21)).actions[0].kind, "task");
+    assert.equal((await say("quận 7", 22)).actions[0].kind, "note");
+    await say("tìm phòng trọ", 23);
+    assert.match((await say("thôi", 24)).answers[0], /không tìm nữa/);
+    assert.equal((await say("giá vàng hôm nay", 25)).actions[0].payload.mission?.tracks, 1);
+  });
+
+  await check("mission: every brief fits its limits and passes the research gates", async () => {
+    const { isPromptExtractionAttempt } = await import("@/mastra/security/prompt-guard");
+    const { detectRecencyHours } = await import("@/mastra/workflows/source-reconcile");
+    const { parseMission, toPayload } = await import("./missions");
+    const { MISSION_IDS, actionPayloadSchema } = await import("./types");
+    const base = parseMission(`tìm ${"đồ chơi gỗ ".repeat(25)}`)!;
+    for (const id of MISSION_IDS) {
+      const payload = actionPayloadSchema.parse(toPayload({ ...base, id, place: "x".repeat(60), budget: "9".repeat(40) }, NOW));
+      assert.ok(payload.mission!.brief.length <= 1000, `${id} ${payload.mission!.brief.length}`);
+      assert.equal(isPromptExtractionAttempt(payload.mission!.brief), false, id);
+      assert.equal(detectRecencyHours(payload.mission!.brief), undefined, id);
+    }
+  });
+
   await check("model help: off by default, only when rules are unsure, and never trusted blindly", async () => {
     const { aiEnabled, rewrite, buildPrompt, MAX_REWRITES_PER_DAY } = await import("./understand");
     assert.deepEqual([aiEnabled({}), aiEnabled({ NURA_AUTOPILOT_AI: "" }), aiEnabled({ NURA_AUTOPILOT_AI: "on" })], [false, false, true]);

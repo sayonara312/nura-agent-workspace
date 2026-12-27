@@ -20,6 +20,11 @@ export const MAX_AMOUNT_VND = 1_000_000_000_000;
 export const SPECIALIST_IDS = ["replan", "prep", "energy", "money", "family", "health", "learning", "people", "ideas"] as const;
 export type SpecialistId = (typeof SPECIALIST_IDS)[number];
 
+export const MISSION_IDS = [
+  "deal", "travel", "food", "housing", "service", "health", "job", "paperwork", "learn", "event", "price", "howto", "product", "general",
+] as const;
+export type MissionId = (typeof MISSION_IDS)[number];
+
 /** A change to something that already exists, with what undo needs to restore it. */
 const changeSchema = z.object({
   op: z.enum(["cancel", "move", "done"]),
@@ -50,6 +55,18 @@ export const actionPayloadSchema = z.object({
   phrase: z.object({ pattern: z.string().min(1).max(200), meaning: z.string().min(1).max(200) }).optional(),
   /** Steps of one plan share an id, so they can be approved together. */
   plan: z.object({ id: z.string().min(1).max(60), goal: z.string().min(1).max(200), before: z.number().int() }).optional(),
+  /** Something to find out in the world: what the user sees (`plan`) and what the researchers get (`brief`). */
+  mission: z
+    .object({
+      id: z.enum(MISSION_IDS),
+      topic: z.string().min(1).max(200),
+      place: z.string().max(60).nullable(),
+      budget: z.string().max(40).nullable(),
+      plan: z.string().max(500),
+      brief: z.string().max(1200),
+      tracks: z.number().int().min(1).max(3),
+    })
+    .optional(),
   /** Set when a specialist proposed this, with its reason in plain words. */
   by: z.object({ id: z.enum(SPECIALIST_IDS), why: z.string().min(1).max(500) }).optional(),
 });

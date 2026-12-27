@@ -174,6 +174,7 @@ const vi = {
     focusClear: "Không có gì gấp.",
     spent: "Đã chi tháng này",
     spentBefore: "Cùng kỳ tháng trước",
+    missionNow: "Xem ngay, không cần chờ:",
     planBadge: "Kế hoạch",
     planApprove: "Nhận cả kế hoạch",
     planReject: "Bỏ kế hoạch",
@@ -716,6 +717,7 @@ export type Messages = {
     focusClear: string;
     spent: string;
     spentBefore: string;
+    missionNow: string;
     planBadge: string;
     planApprove: string;
     planReject: string;
@@ -1263,6 +1265,7 @@ const en: Messages = {
     focusClear: "Nothing urgent.",
     spent: "Spent this month",
     spentBefore: "Same point last month",
+    missionNow: "Look now, no waiting:",
     planBadge: "Plan",
     planApprove: "Accept the whole plan",
     planReject: "Discard plan",

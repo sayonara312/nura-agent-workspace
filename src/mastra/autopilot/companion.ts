@@ -36,6 +36,7 @@ import {
   type AutopilotSnapshot,
   type StartResearch,
 } from "./service";
+import { missionLinks, missionName } from "./missions";
 import { ResearchRefusedError, startAutopilotResearch } from "./start-research";
 import { DAY_MS, localDay, localParts } from "./time";
 import { ACTION_KINDS, type ActionKind, type ActionPayload, type SpecialistId, type UncertaintyReason } from "./types";
@@ -66,6 +67,8 @@ const HELP = [
   "• mai 9h họp với Lan",
   "• mua sách 120k",
   "• uống thuốc mỗi ngày 21h",
+  "• tìm voucher Shopee cho tai nghe dưới 500k",
+  "• quán phở nào ngon ở quận 3, làm hộ chiếu cần giấy tờ gì",
   "• nghiên cứu xu hướng xe điện 2027",
   "• lên kế hoạch ôn thi trước thứ 6, 3 buổi",
   "• dời họp với Lan sang 10h",
@@ -122,13 +125,19 @@ function describe({ payload: p }: ActionView, now: Date): string {
     return `${OP[op]}: ${p.title}${[facts, ...p.reasons.map((r) => DOUBT[r])].filter(Boolean).map((x) => ` · ${x}`).join("")}`;
   }
   const facts = [
-    KIND[p.kind],
+    p.mission ? missionName(p.mission.id).toLowerCase() : KIND[p.kind],
     p.amountVnd && money(p.amountVnd),
     p.dueAt && p.kind !== "expense" && when(p.dueAt, p.allDay, now),
     p.cron && cadence(p.cron),
     ...p.reasons.map((r) => DOUBT[r]),
   ];
   return `${p.title} (${facts.filter(Boolean).join(" · ")})`;
+}
+
+/** What will be checked, and where to look without waiting for it. */
+function lookup({ mission }: ActionPayload, now: Date): string {
+  if (!mission) return "";
+  return `\n${mission.plan}\nXem ngay:\n${missionLinks(mission, now).map((l) => `${l.name}: ${l.url}`).join("\n")}`;
 }
 
 function describeShort(p: ActionPayload): string {
@@ -159,7 +168,7 @@ export class TelegramCompanion {
 
   constructor(private readonly options: CompanionOptions) {
     this.fetchImpl = options.fetchImpl ?? fetch;
-    this.startResearch = options.startResearch ?? ((query) => startAutopilotResearch(query, COMPANION_ROLE));
+    this.startResearch = options.startResearch ?? ((query, tracks) => startAutopilotResearch(query, COMPANION_ROLE, tracks));
   }
 
   private async call<T>(method: string, body: Record<string, unknown>): Promise<T> {
@@ -297,7 +306,7 @@ export class TelegramCompanion {
     await this.send(
       [
         ...(done.length > 0 ? ["Đã làm:", ...done.map((a) => `✓ ${describe(a, now)}`)] : []),
-        ...(waiting.length > 0 ? ["Bạn duyệt giúp tôi:", ...waiting.map((a) => `• ${describe(a, now)}`)] : []),
+        ...(waiting.length > 0 ? ["Bạn duyệt giúp tôi:", ...waiting.map((a) => `• ${describe(a, now)}${lookup(a.payload, now)}`)] : []),
       ].join("\n"),
       [
         ...(waiting[0]?.payload.plan

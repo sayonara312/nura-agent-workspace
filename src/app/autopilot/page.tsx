@@ -7,6 +7,7 @@ import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
 import { previewCapture, splitCapture } from "@/mastra/autopilot/parser";
 import type { ActionView, AutopilotSnapshot, TrustView } from "@/mastra/autopilot/service";
+import { missionLinks, missionName } from "@/mastra/autopilot/missions";
 import { needsContext } from "@/mastra/autopilot/context";
 import { parseQuestion } from "@/mastra/autopilot/questions";
 import { AUTOPILOT_TIME_ZONE } from "@/mastra/autopilot/time";
@@ -188,6 +189,7 @@ export default function AutopilotPage() {
   }
 
   function label(p: ActionPayload): string {
+    if (p.mission) return missionName(p.mission.id);
     if (!p.change) return kindLabel[p.kind];
     return { cancel: a.opCancel, move: a.opMove, done: a.opDone }[p.change.op];
   }
@@ -394,6 +396,25 @@ export default function AutopilotPage() {
                                 <p className="text-xs text-ink-faint">
                                   {[label(action.payload), facts(action.payload)].filter(Boolean).join(" · ")}
                                 </p>
+                                {action.payload.mission && (
+                                  <>
+                                    <p className="mt-1 text-xs text-ink-muted">{action.payload.mission.plan}</p>
+                                    <p className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-ink-faint">
+                                      {a.missionNow}
+                                      {missionLinks(action.payload.mission, new Date(data.now)).map((link) => (
+                                        <a
+                                          key={link.name}
+                                          href={link.url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="font-medium text-accent underline underline-offset-2"
+                                        >
+                                          {link.name}
+                                        </a>
+                                      ))}
+                                    </p>
+                                  </>
+                                )}
                                 {action.payload.phrase && !data.phrases.some((p) => p.pattern === action.payload.phrase!.pattern) && (
                                   <p className="mt-1 text-xs text-ink-muted">{a.phraseLearns}</p>
                                 )}

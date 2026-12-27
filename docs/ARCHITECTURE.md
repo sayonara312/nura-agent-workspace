@@ -147,6 +147,19 @@ câu nói
 - Mô hình chỉ trả về tối đa 3 câu, không gọi công cụ, không quyết định. Tắt mặc định vì câu nói và tối đa 12 tên việc sẽ rời khỏi máy; bật bằng `NURA_AUTOPILOT_AI=on`. Giới hạn 50 lần mỗi ngày, chờ tối đa 5 giây, có nhớ đệm; lỗi hoặc không chắc thì giữ kết quả của luật.
 - Việc định kỳ đã lỡ quá 12 giờ và đề xuất có giờ đã qua hơn một ngày tự khép lại.
 
+### Tìm kiếm ngoài đời (`missions.ts`)
+
+```text
+"tìm voucher tai nghe dưới 500k"
+  ─► nhận loại việc (14 loại: ưu đãi, hàng, vé, quán, chỗ thuê, thợ, việc làm, thủ tục, giá…)
+  ─► thiếu đúng một điều không thể đoán (món gì, ở đâu)? ─► hỏi một câu, đọc tin nhắn kế tiếp
+        khu vực đã dùng ở lần tìm được duyệt gần nhất thì dùng lại và nói rõ
+  ─► thẻ chờ duyệt: sẽ kiểm tra gì, loại bỏ gì, và link tự xem ngay (không tốn phí)
+  ─► duyệt ─► Deep Research nhận bản giao việc đủ tiêu chí, 1 đến 3 nhánh tuỳ loại việc
+```
+
+Thêm một loại việc là thêm một mục trong `SKILLS`. Câu không khớp loại nào dùng `general`. Tìm kiếm luôn phải duyệt; link chỉ mở khi người dùng bấm.
+
 ### Kế hoạch nhiều bước (`planner.ts`)
 
 ```text

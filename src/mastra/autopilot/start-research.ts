@@ -16,21 +16,21 @@ export class ResearchRefusedError extends Error {
 }
 
 /** Same gates as POST /api/research: leak guard, live keys, role-scoped MCP servers. */
-export async function startAutopilotResearch(query: string, role: AgentRole): Promise<string> {
+export async function startAutopilotResearch(query: string, role: AgentRole, tracks = 3): Promise<string> {
   if (isPromptExtractionAttempt(query)) {
     throw new ResearchRefusedError("PROMPT_EXTRACTION_BLOCKED", SAFE_PROMPT_LEAK_FALLBACK, 400);
   }
   const readiness = checkLiveResearchReadiness();
   if (!readiness.ready) throw new ResearchRefusedError("LIVE_KEYS_MISSING", readiness.message, 503);
   const { runId } = await submitResearchRun({
-    job: { query, maxSubAgents: 3, mode: "live", role, allowedMcpServers: resolveRunMcpScope(role, undefined) },
+    job: { query, maxSubAgents: tracks, mode: "live", role, allowedMcpServers: resolveRunMcpScope(role, undefined) },
     audit: (run) =>
       appendAuditLog({
         actorRole: role,
         action: "run.created",
         targetType: "research_run",
         targetId: run,
-        detail: { mode: "live", maxSubAgents: 3, source: "autopilot" },
+        detail: { mode: "live", maxSubAgents: tracks, source: "autopilot" },
       }),
   });
   return runId;

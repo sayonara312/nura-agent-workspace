@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
   }
 
   const command = parsed.data;
-  const research = (query: string) => startAutopilotResearch(query, auth.role);
+  const research = (query: string, tracks?: number) => startAutopilotResearch(query, auth.role, tracks);
   // The audit trail records what happened, never the user's personal text.
   let detail: Record<string, unknown> = {};
   let answers: string[] = [];

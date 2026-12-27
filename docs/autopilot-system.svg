@@ -15,7 +15,7 @@
 <rect x="280" y="210" width="290" height="84" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
 <text x="296" y="236" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">2. Luật tiếng Việt</text>
 <text x="554" y="236" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="end">0 đồng</text>
-<text x="296" y="259" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Việc, tiền, lịch, câu hỏi</text>
+<text x="296" y="259" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Việc, tiền, lịch, câu hỏi, tìm kiếm</text>
 <text x="296" y="278" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Tự biết khi nào không chắc</text>
 <path d="M425 294 V327" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
 <text x="435" y="317" font-size="12" fill="#55625d" font-weight="400" text-anchor="start">chưa chắc</text>

@@ -40,6 +40,7 @@ import {
 import { completeQuestion, parseFollowUp } from "./context";
 import { applyPhrase, learnPhrase } from "./phrases";
 import { deadlineFrom, freeSlots, parseGoal, spread, type Goal } from "./planner";
+import { completeMission, missingQuestion, needsPlace, parseMission, toPayload, type Mission } from "./missions";
 import { when } from "./format";
 import { answer, parseQuestion, type Question } from "./questions";
 import type { Rewrite } from "./understand";
@@ -58,7 +59,7 @@ export class AutopilotError extends Error {
   }
 }
 
-export type StartResearch = (query: string) => Promise<string>;
+export type StartResearch = (query: string, tracks?: number) => Promise<string>;
 
 export interface ActionView extends Omit<AutopilotActionRow, "payloadJson" | "dedupeKey"> {
   payload: ActionPayload;
@@ -277,7 +278,9 @@ async function revertChange(
 
 /** Creates the effect of an action. Rows reuse the action id, so undo needs no lookup. */
 async function applyEffect(id: string, payload: ActionPayload, at: string, startResearch: StartResearch) {
-  if (payload.kind === "research") return startResearch(payload.title);
+  if (payload.kind === "research") {
+    return payload.mission ? startResearch(payload.mission.brief, payload.mission.tracks) : startResearch(payload.title);
+  }
   if (payload.kind === "routine") {
     await db
       .insert(autopilotRoutines)
@@ -386,8 +389,31 @@ async function mentionsExisting(segment: string, title: string): Promise<boolean
   });
 }
 
+/** Asks for the one missing detail, or proposes the search with everything it needs. */
+async function propose(mission: Mission, now: Date): Promise<Read> {
+  let ready = mission;
+  if (mission.missing && needsPlace(mission)) {
+    const past = await db
+      .select()
+      .from(autopilotActions)
+      .where(and(eq(autopilotActions.kind, "research"), eq(autopilotActions.status, "executed")))
+      .orderBy(desc(autopilotActions.createdAt))
+      .limit(20);
+    // Only a search the user approved says where they usually are.
+    const place = past.map((row) => toView(row).payload.mission).find((m) => m?.place && needsPlace(m))?.place;
+    if (place) ready = { ...mission, place, missing: false };
+  }
+  if (ready.missing) {
+    focus().mission = { mission, at: now.getTime() };
+    return { found: [], reply: [missingQuestion(mission)], unsure: false };
+  }
+  return { found: [toPayload(ready, now, ready !== mission)], reply: [], unsure: false };
+}
+
 /** Costs nothing. */
 async function readByRules(segment: string, now: Date): Promise<Read> {
+  const mission = parseMission(segment);
+  if (mission) return propose(mission, now);
   const question = parseQuestion(segment, now);
   if (question) {
     focus().question = { value: question, at: now.getTime() };
@@ -503,13 +529,15 @@ interface Focus {
   question: { value: Question; at: number } | null;
   /** A goal still waiting for its deadline. */
   goal: { goal: Goal; at: number } | null;
+  /** A search still waiting for the one detail it needs. */
+  mission: { mission: Mission; at: number } | null;
   /** A sentence that was not understood, in case the user explains it next. */
   unclear: { text: string; id: string; at: number } | null;
 }
 
 /** What was last talked about. Shared through globalThis because Next bundles the web and Telegram separately. */
 const focus = () =>
-  ((globalThis as { __nuraFocus?: Focus }).__nuraFocus ??= { ids: [], at: 0, question: null, goal: null, unclear: null });
+  ((globalThis as { __nuraFocus?: Focus }).__nuraFocus ??= { ids: [], at: 0, question: null, goal: null, mission: null, unclear: null });
 
 export function setFocus(ids: string[], now: Date): void {
   Object.assign(focus(), { ids, at: now.getTime() });
@@ -656,14 +684,27 @@ export async function captureText(
     payloads.push(...plan.payloads);
     answers.push(plan.answer);
   }
+  // The answer to "ở khu vực nào?" only counts as the very next message.
+  const waiting = focus().mission;
+  focus().mission = null;
+  const detail =
+    waiting && segments.length === 1 && !plan && now.getTime() - waiting.at < TEACH_WINDOW_MS && !parseMission(segments[0]) && !parseQuestion(segments[0], now)
+      ? parseFollowUp(segments[0])
+        ? null
+        : completeMission(waiting.mission, segments[0])
+      : null;
+  if (detail) payloads.push(...(await propose(detail, now)).found);
+  if (waiting && segments.length === 1 && parseFollowUp(segments[0])?.type === "never_mind") {
+    return { executed: 0, pending: 0, actions: [], answers: ["Vâng, tôi không tìm nữa."] };
+  }
   // Only a message that is one short remark can lean on what was said before.
-  const followUp = segments.length === 1 && !plan ? await followUpOn(segments[0], startResearch, now) : null;
+  const followUp = segments.length === 1 && !plan && !detail ? await followUpOn(segments[0], startResearch, now) : null;
   if (followUp?.decided) return { executed: 0, pending: 0, actions: [], answers: followUp.answers, decided: followUp.decided };
   if (followUp) {
     payloads.push(...followUp.payloads);
     answers.push(...followUp.answers);
   }
-  for (const segment of followUp || plan ? [] : segments) {
+  for (const segment of followUp || plan || detail ? [] : segments) {
     const read = await readByRules(segment, now);
     // Cheapest first: what the user has taught, then the model.
     const better = read.unsure ? ((await readByPhrase(segment, now)) ?? (await readWithHelp(segment, now, ask))) : null;

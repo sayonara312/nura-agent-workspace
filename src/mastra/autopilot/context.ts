@@ -3,6 +3,7 @@
  * "à nhầm, 50k", "còn tuần trước?", "ừ". Pure pattern reading; finding what "nó" is
  * belongs to the service, which remembers what was last talked about.
  */
+import { parseMission } from "./missions";
 import { isGoal } from "./planner";
 import type { Question } from "./questions";
 
@@ -56,4 +57,5 @@ export function completeQuestion(raw: string, last: Question): string | null {
 /** For the live preview: the browser does not know what was said before. */
 export const needsContext = (text: string) =>
   isGoal(text) ||
+  parseMission(text) !== null ||
   parseFollowUp(text) !== null || /^(?:(?:thế|vậy|rồi) )?còn .+\?\s*$/iu.test(text.normalize("NFC").trim());
