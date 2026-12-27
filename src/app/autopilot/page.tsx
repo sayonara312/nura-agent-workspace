@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Check, Lock, Undo2, X } from "lucide-react";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
-import { parseCapture } from "@/mastra/autopilot/parser";
+import { previewCapture } from "@/mastra/autopilot/parser";
 import type { ActionView, AutopilotSnapshot, TrustView } from "@/mastra/autopilot/service";
 import { AUTOPILOT_TIME_ZONE } from "@/mastra/autopilot/time";
 import type { ActionKind, ActionPayload, UncertaintyReason } from "@/mastra/autopilot/types";
@@ -39,6 +39,7 @@ export default function AutopilotPage() {
     note: a.kindNote,
     research: a.kindResearch,
     routine: a.kindRoutine,
+    change: a.kindChange,
   };
   const reasonLabel: Record<UncertaintyReason, string> = {
     ambiguous_hour: a.reasonAmbiguousHour,
@@ -77,6 +78,13 @@ export default function AutopilotPage() {
   }
 
   function facts(p: ActionPayload): string {
+    if (p.kind === "change") {
+      if (!p.change) return a.changePreview;
+      const { op, target, before } = p.change;
+      if (target === "routine") return `${a.wholeSeries} · ${cadence(p.cron!)}`;
+      const from = before.dueAt ? when(before.dueAt, before.allDay) : a.noDue;
+      return op === "move" ? `${from} → ${when(p.dueAt!, p.allDay)}` : from;
+    }
     return [
       p.amountVnd ? money(p.amountVnd) : null,
       p.dueAt ? when(p.dueAt, p.allDay) : null,
@@ -156,6 +164,11 @@ export default function AutopilotPage() {
       return { label: a.focusNext, body: `${focus.title} · ${when(focus.at, focus.allDay)}` };
     }
     return { label: "", body: a.focusClear };
+  }
+
+  function label(p: ActionPayload): string {
+    if (!p.change) return kindLabel[p.kind];
+    return { cancel: a.opCancel, move: a.opMove, done: a.opDone }[p.change.op];
   }
 
   function outcome(action: ActionView): string {
@@ -239,7 +252,7 @@ export default function AutopilotPage() {
                 placeholder={a.placeholder}
                 onChange={(e) => {
                   setText(e.target.value);
-                  setPreview(parseCapture(e.target.value, new Date()));
+                  setPreview(previewCapture(e.target.value, new Date()));
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -318,7 +331,7 @@ export default function AutopilotPage() {
                                 )}
                                 <p className="break-words text-sm font-medium text-ink">{action.payload.title}</p>
                                 <p className="text-xs text-ink-faint">
-                                  {[kindLabel[action.kind], facts(action.payload)].filter(Boolean).join(" · ")}
+                                  {[label(action.payload), facts(action.payload)].filter(Boolean).join(" · ")}
                                 </p>
                                 {action.payload.reasons.map((r) => (
                                   <p key={r} className="text-xs text-warn-text">{reasonLabel[r]}</p>
@@ -451,7 +464,7 @@ export default function AutopilotPage() {
                               <span className="min-w-0 flex-1 break-words text-ink-muted">
                                 {action.payload.title}
                                 <span className="text-ink-faint">
-                                  {" "}· {kindLabel[action.kind]} · {outcome(action)}
+                                  {" "}· {label(action.payload)} · {outcome(action)}
                                 </span>
                               </span>
                               {action.runId && (

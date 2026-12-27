@@ -133,7 +133,7 @@ async function main() {
     assert.equal(approvalStreak([{ status: "rejected", decidedBy: "human" }, ok, ok]), 0);
     assert.equal(canGrant("expense", 4), false);
     assert.equal(canGrant("expense", 5), true);
-    for (const kind of ["research", "routine"] as const) {
+    for (const kind of ["research", "routine", "change"] as const) {
       assert.equal(canGrant(kind, 999), false);
       assert.equal(runsWithoutAsking(kind, true, []), false);
     }
@@ -499,6 +499,79 @@ async function main() {
     const file = path.join(process.cwd(), "node_modules/.bin/tsx");
     const out = execFileSync(file, ["-e", script], { env: { ...process.env, DATABASE_URL: url }, encoding: "utf8" });
     assert.deepEqual(JSON.parse(out), { postponed_count: 0, done_at: null });
+  });
+
+  /** Creates items through the normal path, all approved. */
+  async function seed(text: string) {
+    await reset();
+    for (const a of (await service.captureText(text, noResearch, NOW)).actions) await service.approveAction(a.id, noResearch, NOW);
+  }
+  const agenda = async () => (await service.loadSnapshot(NOW)).agenda.map((i) => [i.title, i.dueAt]);
+
+  await check("change: move, cancel and done find the real item, wait for approval and undo exactly", async () => {
+    const start = [["họp với Lan", vn("2026-12-24T09:00")], ["nộp báo cáo", vn("2026-12-25T23:59")], ["mua sữa", null]];
+    const expected: Array<[string, unknown[][]]> = [
+      ["dời họp với Lan sang 10h", [["họp với Lan", vn("2026-12-24T10:00")], start[1], start[2]]],
+      ["doi hop voi Lan sang thu 6", [["họp với Lan", vn("2026-12-25T09:00")], start[1], start[2]]],
+      ["dời họp sang tuần sau", [start[1], ["họp với Lan", vn("2026-12-31T09:00")], start[2]]],
+      ["dời mua sữa sang 15h chiều mai", [start[0], ["mua sữa", vn("2026-12-24T15:00")], start[1]]],
+      ["huỷ họp với Lan 9h mai", [start[1], start[2]]],
+      ["hủy lịch 9h mai", [start[1], start[2]]],
+      ["không mua sữa nữa", [start[0], start[1]]],
+      ["mua sữa xong rồi", [start[0], start[1]]],
+      ["xong nộp báo cáo", [start[0], start[2]]],
+    ];
+    for (const [text, after] of expected) {
+      await seed("mai 9h họp với Lan; nộp báo cáo 25/12; mua sữa");
+      const { actions } = await service.captureText(text, noResearch, NOW);
+      assert.deepEqual(actions.map((x) => [x.kind, x.status]), [["change", "pending"]], text);
+      assert.deepEqual(await agenda(), start, `${text}: nothing may change before approval`);
+      await service.approveAction(actions[0].id, noResearch, later(1));
+      assert.deepEqual(await agenda(), after, text);
+      await service.undoAction(actions[0].id, later(2));
+      assert.deepEqual(await agenda(), start, `${text}: undo`);
+    }
+  });
+
+  await check("change: ambiguous sentences offer alternatives and choosing one closes the rest", async () => {
+    await seed("mai 9h họp với Lan; mai 14h họp với Nam");
+    const c = await companion();
+    await c.say("huỷ họp");
+    assert.equal((await service.loadSnapshot(NOW)).pending.length, 2);
+    await c.tap("họp với Nam");
+    assert.deepEqual(await agenda(), [["họp với Lan", vn("2026-12-24T09:00")]]);
+    assert.equal((await service.loadSnapshot(NOW)).pending.length, 0);
+    const edit = c.sent.filter((s) => s.method === "editMessageText").at(-1)!;
+    assert.deepEqual(edit.body.reply_markup!.inline_keyboard.map((r) => r.length), [1], "only undo is left");
+  });
+
+  await check("change: a routine can be skipped once or stopped for good", async () => {
+    await seed("uống thuốc mỗi ngày 21h");
+    const today = await service.captureText("huỷ uống thuốc hôm nay", noResearch, NOW);
+    assert.deepEqual(today.actions.map((x) => x.payload.change?.target), ["item"]);
+    await service.approveAction(today.actions[0].id, noResearch, NOW);
+    assert.deepEqual(await agenda(), [], "a skipped occurrence must not come back");
+    const stop = await service.captureText("đừng nhắc uống thuốc nữa", noResearch, NOW);
+    assert.deepEqual(stop.actions.map((x) => x.payload.change?.target), ["routine"]);
+    await service.approveAction(stop.actions[0].id, noResearch, NOW);
+    assert.equal((await service.loadSnapshot(NOW)).routines.length, 0);
+    await service.undoAction(stop.actions[0].id, NOW);
+    assert.equal((await service.loadSnapshot(NOW)).routines[0].cronExpression, "0 21 * * *");
+  });
+
+  await check("change: a stale proposal is refused, and a sentence with no match still asks", async () => {
+    await seed("mai 9h họp với Lan");
+    const [cancel] = (await service.captureText("huỷ họp với Lan", noResearch, NOW)).actions;
+    const [move] = (await service.captureText("dời họp với Lan sang 10h", noResearch, NOW)).actions;
+    await service.approveAction(move.id, noResearch, NOW);
+    await assert.rejects(service.approveAction(cancel.id, noResearch, NOW), /changed since/);
+    assert.deepEqual(await agenda(), [["họp với Lan", vn("2026-12-24T10:00")]]);
+    const [none] = (await service.captureText("huỷ khám răng", noResearch, NOW)).actions;
+    assert.deepEqual([none.status, none.payload.reasons], ["pending", ["not_new"]]);
+    for (const text of ["chuyển tiền cho mẹ vào sáng mai", "bỏ rác", "đổi dầu xe sáng mai"]) {
+      const [made] = (await service.captureText(text, noResearch, NOW)).actions;
+      assert.notEqual(made.kind, "change", text);
+    }
   });
 
   client.close();

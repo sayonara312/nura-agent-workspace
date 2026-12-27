@@ -137,6 +137,12 @@ const vi = {
     kindNote: "Ghi chú",
     kindResearch: "Nghiên cứu",
     kindRoutine: "Việc định kỳ",
+    kindChange: "Thay đổi",
+    opCancel: "Huỷ",
+    opMove: "Dời",
+    opDone: "Đánh dấu xong",
+    wholeSeries: "cả chuỗi",
+    changePreview: "Tôi sẽ tìm việc khớp rồi hỏi lại bạn",
     pendingTitle: "Chờ bạn quyết định",
     pendingEmpty: "Không có gì cần duyệt.",
     habitBadge: "Nhận ra từ thói quen của bạn",
@@ -145,7 +151,7 @@ const vi = {
     reasonInPast: "Thời điểm này đã qua",
     reasonAmountOnly: "Có phải khoản chi không?",
     reasonMissingDay: "Chưa rõ thứ mấy",
-    reasonNotNew: "Có vẻ là huỷ, đổi, hỏi hoặc kể lại. Tôi chỉ biết tạo mới, nên hãy từ chối nếu không đúng ý",
+    reasonNotNew: "Có vẻ là huỷ, đổi, hỏi hoặc kể lại. Tôi không thấy việc nào khớp; duyệt sẽ tạo việc mới",
     stuckTitle: "Đang kẹt",
     stuckPostponed: "Số lần đã dời",
     stuckWaiting: "Số ngày đã chờ",
@@ -638,6 +644,12 @@ export type Messages = {
     kindNote: string;
     kindResearch: string;
     kindRoutine: string;
+    kindChange: string;
+    opCancel: string;
+    opMove: string;
+    opDone: string;
+    wholeSeries: string;
+    changePreview: string;
     pendingTitle: string;
     pendingEmpty: string;
     habitBadge: string;
@@ -1144,6 +1156,12 @@ const en: Messages = {
     kindNote: "Note",
     kindResearch: "Research",
     kindRoutine: "Routine",
+    kindChange: "Change",
+    opCancel: "Cancel",
+    opMove: "Move",
+    opDone: "Mark done",
+    wholeSeries: "whole series",
+    changePreview: "I will find the matching item and check with you",
     pendingTitle: "Waiting for you",
     pendingEmpty: "Nothing to decide.",
     habitBadge: "Noticed from your habits",
@@ -1152,7 +1170,7 @@ const en: Messages = {
     reasonInPast: "This time has already passed",
     reasonAmountOnly: "Is this an expense?",
     reasonMissingDay: "Which weekday?",
-    reasonNotNew: "This looks like a cancellation, change, question or quote. I can only create new items, so reject it if that is wrong",
+    reasonNotNew: "This looks like a cancellation, change, question or quote. I found no matching item; approving creates a new one",
     stuckTitle: "Stuck",
     stuckPostponed: "Times postponed",
     stuckWaiting: "Days waiting",

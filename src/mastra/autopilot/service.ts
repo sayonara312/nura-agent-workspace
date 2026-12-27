@@ -22,10 +22,17 @@ import {
   type Briefing,
   type StuckItem,
 } from "./insights";
-import { MAX_CAPTURE_SEGMENTS, normalizeTitle, parseCapture, splitCapture } from "./parser";
+import {
+  MAX_CAPTURE_SEGMENTS,
+  normalizeTitle,
+  parseCapture,
+  parseChange,
+  splitCapture,
+  type ChangeRequest,
+} from "./parser";
 import { AUTOPILOT_TIME_ZONE, DAY_MS, fromLocal, localDay, localParts } from "./time";
 import { ALWAYS_ASK, REQUIRED_STREAK, approvalStreak, canGrant, runsWithoutAsking } from "./trust";
-import { ACTION_KINDS, actionPayloadSchema, type ActionKind, type ActionPayload } from "./types";
+import { ACTION_KINDS, actionPayloadSchema, type ActionKind, type ActionPayload, type ItemChange } from "./types";
 
 export class AutopilotError extends Error {
   constructor(
@@ -79,6 +86,155 @@ function toView(row: AutopilotActionRow): ActionView {
   };
 }
 
+const MAX_ALTERNATIVES = 4;
+
+/** Turns "dời họp với Lan sang 10h" into proposals about real items; empty when nothing fits. */
+async function resolveChange(request: ChangeRequest, now: Date): Promise<ActionPayload[]> {
+  const { op, words, at, to } = request;
+  const fits = (title: string) => {
+    const have = new Set(normalizeTitle(title).split(" "));
+    return words.every((w) => have.has(w));
+  };
+  const allRoutines = await db.select().from(autopilotRoutines);
+  await materializeRoutines(allRoutines, now);
+  const open = (
+    await db
+      .select()
+      .from(lifeItems)
+      .where(and(eq(lifeItems.status, "open"), inArray(lifeItems.kind, ["event", "task"])))
+  )
+    .filter((i) => fits(i.title))
+    .filter((i) => at.day === null || (i.dueAt !== null && localDay(i.dueAt) === at.day))
+    .filter((i) => {
+      if (at.hour === null) return true;
+      if (!i.dueAt || i.allDay) return false;
+      const t = localParts(i.dueAt);
+      return t.hour === at.hour && t.minute === at.minute;
+    })
+    .sort((a, b) => (a.dueAt ?? "9").localeCompare(b.dueAt ?? "9"));
+  // One entry per routine: its next occurrence stands for the rest.
+  const seen = new Set<string>();
+  const items = open.filter((i) => !i.routineId || (!seen.has(i.routineId) && seen.add(i.routineId)));
+  const routines =
+    op === "cancel" && at.day === null && words.length > 0
+      ? allRoutines.filter((r) => fits(r.title))
+      : [];
+
+  const group = crypto.randomUUID();
+  const forRoutines = routines.map((r): ActionPayload => ({
+    kind: "change",
+    title: r.title,
+    dueAt: null,
+    allDay: false,
+    amountVnd: null,
+    cron: r.cronExpression,
+    reasons: [],
+    change: {
+      op, target: "routine", targetId: r.id, group,
+      before: { dueAt: null, allDay: false, postponedCount: 0, createdAt: r.createdAt },
+    },
+  }));
+  if (request.recurring && forRoutines.length > 0) return forRoutines.slice(0, MAX_ALTERNATIVES);
+
+  const forItems = items.map((item): ActionPayload => {
+    let dueAt = item.dueAt;
+    let allDay = item.allDay;
+    const reasons = [...request.reasons];
+    if (to) {
+      if (to.relative) {
+        const unit = to.relative[2] === "phut" ? 60_000 : 3_600_000;
+        dueAt = new Date(now.getTime() + Number(to.relative[1]) * unit).toISOString();
+        allDay = false;
+      } else {
+        // Whatever the sentence leaves out stays as it was.
+        const was = item.dueAt && !item.allDay ? localParts(item.dueAt) : null;
+        const wasDay = item.dueAt ? localDay(item.dueAt) : localDay(now);
+        const day = to.nextWeek ? wasDay + 7 : (to.day ?? wasDay);
+        allDay = to.hour === null && was === null;
+        dueAt = (
+          allDay
+            ? fromLocal(day, 23, 59)
+            : fromLocal(day, to.hour ?? was!.hour, to.hour === null ? was!.minute : to.minute)
+        ).toISOString();
+      }
+      if (dueAt <= now.toISOString()) reasons.push("in_past");
+    }
+    return {
+      kind: "change",
+      title: item.title,
+      dueAt,
+      allDay,
+      amountVnd: null,
+      cron: null,
+      reasons,
+      change: {
+        op, target: "item", targetId: item.id, group,
+        before: { dueAt: item.dueAt, allDay: item.allDay, postponedCount: item.postponedCount, createdAt: item.createdAt },
+      },
+    };
+  });
+  return [...forItems, ...forRoutines].slice(0, MAX_ALTERNATIVES);
+}
+
+async function applyChange(actionId: string, payload: ActionPayload, change: ItemChange, at: string) {
+  const { op, targetId, before } = change;
+  let changed: unknown[];
+  if (change.target === "routine") {
+    changed = await db.delete(autopilotRoutines).where(eq(autopilotRoutines.id, targetId)).returning();
+    await db
+      .delete(lifeItems)
+      .where(and(eq(lifeItems.routineId, targetId), eq(lifeItems.status, "open"), gt(lifeItems.dueAt, at)));
+  } else {
+    const later = payload.dueAt !== null && before.dueAt !== null && payload.dueAt > before.dueAt;
+    changed = await db
+      .update(lifeItems)
+      .set(
+        op === "cancel"
+          ? { status: "dropped" }
+          : op === "done"
+            ? { status: "done", doneAt: at }
+            : { dueAt: payload.dueAt, allDay: payload.allDay, postponedCount: before.postponedCount + (later ? 1 : 0) },
+      )
+      .where(
+        and(
+          eq(lifeItems.id, targetId),
+          eq(lifeItems.status, "open"),
+          // The user agreed to change what they saw; if it has moved since, ask again.
+          before.dueAt === null ? isNull(lifeItems.dueAt) : eq(lifeItems.dueAt, before.dueAt),
+        ),
+      )
+      .returning();
+  }
+  if (changed.length === 0) throw new AutopilotError("NOT_ACTIONABLE", "That item has changed since.", 409);
+
+  const siblings = (
+    await db
+      .select()
+      .from(autopilotActions)
+      .where(and(eq(autopilotActions.kind, "change"), eq(autopilotActions.status, "pending"), ne(autopilotActions.id, actionId)))
+  ).filter((row) => toView(row).payload.change?.group === change.group);
+  if (siblings.length > 0) {
+    await db
+      .update(autopilotActions)
+      .set({ status: "rejected", decidedBy: "auto", resolvedAt: at })
+      .where(and(inArray(autopilotActions.id, siblings.map((s) => s.id)), eq(autopilotActions.status, "pending")));
+  }
+}
+
+async function revertChange(payload: ActionPayload, { target, targetId, before }: ItemChange) {
+  if (target === "routine") {
+    await db
+      .insert(autopilotRoutines)
+      .values({ id: targetId, title: payload.title, cronExpression: payload.cron!, createdAt: before.createdAt })
+      .onConflictDoNothing();
+    return;
+  }
+  await db
+    .update(lifeItems)
+    .set({ status: "open", doneAt: null, dueAt: before.dueAt, allDay: before.allDay, postponedCount: before.postponedCount })
+    .where(eq(lifeItems.id, targetId));
+}
+
 /** Creates the effect of an action. Rows reuse the action id, so undo needs no lookup. */
 async function applyEffect(id: string, payload: ActionPayload, at: string, startResearch: StartResearch) {
   if (payload.kind === "research") return startResearch(payload.title);
@@ -86,6 +242,10 @@ async function applyEffect(id: string, payload: ActionPayload, at: string, start
     await db
       .insert(autopilotRoutines)
       .values({ id, title: payload.title, cronExpression: payload.cron!, createdAt: at });
+    return null;
+  }
+  if (payload.kind === "change") {
+    await applyChange(id, payload, payload.change!, at);
     return null;
   }
   await db.insert(lifeItems).values({
@@ -115,7 +275,13 @@ export async function captureText(
   await ensureDbInitialized();
   const granted = new Set((await db.select().from(autopilotGrants)).map((g) => g.kind));
   // Redact before parsing so a pasted key never reaches the database.
-  const payloads = parseCapture(redactSecrets(text), now).map((p) => actionPayloadSchema.parse(p));
+  const payloads: ActionPayload[] = [];
+  for (const segment of splitCapture(redactSecrets(text))) {
+    const request = parseChange(segment, now);
+    const changes = request ? await resolveChange(request, now) : [];
+    const found = changes.length > 0 ? changes : parseCapture(segment, now);
+    payloads.push(...found.map((p) => actionPayloadSchema.parse(p)));
+  }
   const at = now.toISOString();
   const result = { executed: 0, pending: 0 };
   const ids: string[] = [];
@@ -197,6 +363,11 @@ export async function undoAction(id: string, now = new Date()): Promise<ActionKi
     )
     .returning();
   if (!row) throw new AutopilotError("NOT_ACTIONABLE", "This action cannot be undone.", 409);
+  if (row.kind === "change") {
+    const { payload } = toView(row);
+    await revertChange(payload, payload.change!);
+    return row.kind;
+  }
   await db.batch([
     db.delete(autopilotGrants).where(eq(autopilotGrants.kind, row.kind)),
     db.delete(lifeItems).where(eq(lifeItems.id, id)),

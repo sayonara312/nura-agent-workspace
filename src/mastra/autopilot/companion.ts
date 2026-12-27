@@ -33,7 +33,7 @@ import {
 } from "./service";
 import { ResearchRefusedError, startAutopilotResearch } from "./start-research";
 import { DAY_MS, localDay, localParts } from "./time";
-import { ACTION_KINDS, type ActionKind, type UncertaintyReason } from "./types";
+import { ACTION_KINDS, type ActionKind, type ActionPayload, type UncertaintyReason } from "./types";
 
 /** Chat apps never act as admin, matching EXTERNAL_CHANNEL_ROLES. */
 const COMPANION_ROLE: AgentRole = "infra";
@@ -44,7 +44,7 @@ const POLL_SECONDS = 20;
 const MAX_LINES = 15;
 
 const KIND: Record<ActionKind, string> = {
-  event: "lịch hẹn", task: "việc cần làm", expense: "chi tiêu", note: "ghi chú", research: "nghiên cứu", routine: "việc định kỳ",
+  event: "lịch hẹn", task: "việc cần làm", expense: "chi tiêu", note: "ghi chú", research: "nghiên cứu", routine: "việc định kỳ", change: "thay đổi",
 };
 const DOUBT: Record<UncertaintyReason, string> = {
   ambiguous_hour: "sáng hay chiều?",
@@ -52,7 +52,7 @@ const DOUBT: Record<UncertaintyReason, string> = {
   in_past: "thời điểm này đã qua",
   amount_only: "có phải khoản chi không?",
   missing_day: "chưa rõ thứ mấy",
-  not_new: "⚠ câu này có vẻ là huỷ, đổi, hỏi hoặc kể lại, nhưng tôi chỉ biết tạo mới",
+  not_new: "⚠ câu này có vẻ là huỷ, đổi, hỏi hoặc kể lại, nhưng tôi không thấy việc nào khớp; duyệt sẽ tạo việc mới",
 };
 const WEEKDAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 const HELP = [
@@ -61,6 +61,8 @@ const HELP = [
   "• mua sách 120k",
   "• uống thuốc mỗi ngày 21h",
   "• nghiên cứu xu hướng xe điện 2027",
+  "• dời họp với Lan sang 10h",
+  "• huỷ họp với Lan, hoặc: mua sách xong rồi",
   "",
   "Hỏi “hôm nay có gì” hoặc gõ /homnay để xem lịch.",
 ].join("\n");
@@ -103,7 +105,18 @@ function cadence(cron: string): string {
   return `${time} ${weekdays.split(",").map((d) => WEEKDAYS[+d]).join(", ")} hằng tuần`;
 }
 
+const OP = { cancel: "Huỷ", move: "Dời", done: "Xong" } as const;
+
 function describe({ payload: p }: ActionView, now: Date): string {
+  if (p.change) {
+    const { op, before, target } = p.change;
+    const from = before.dueAt ? when(before.dueAt, before.allDay, now) : null;
+    const facts =
+      target === "routine"
+        ? `cả chuỗi ${cadence(p.cron!)}`
+        : op === "move" ? `${from ?? "không hạn"} → ${when(p.dueAt!, p.allDay, now)}` : from;
+    return `${OP[op]}: ${p.title}${[facts, ...p.reasons.map((r) => DOUBT[r])].filter(Boolean).map((x) => ` · ${x}`).join("")}`;
+  }
   const facts = [
     KIND[p.kind],
     p.amountVnd && money(p.amountVnd),
@@ -114,8 +127,16 @@ function describe({ payload: p }: ActionView, now: Date): string {
   return `${p.title} (${facts.filter(Boolean).join(" · ")})`;
 }
 
+function describeShort(p: ActionPayload): string {
+  if (!p.change) return p.title;
+  if (p.change.target === "routine") return `Huỷ cả chuỗi: ${p.title}`;
+  // Alternatives often share a title, so the time comes first.
+  const at = p.change.before.dueAt && localParts(p.change.before.dueAt);
+  return `${OP[p.change.op]}${at ? ` (${pad(at.hour)}:${pad(at.minute)} ${pad(at.date)}/${pad(at.month)})` : ""}: ${p.title}`;
+}
+
 const decide = (action: ActionView): Button[] => [
-  { text: `✓ ${short(action.payload.title)}`, callback_data: `a:${action.id}` },
+  { text: `✓ ${short(describeShort(action.payload), 48)}`, callback_data: `a:${action.id}` },
   { text: "✕ Bỏ", callback_data: `r:${action.id}` },
 ];
 
@@ -299,7 +320,7 @@ export class TelegramCompanion {
         case "u": {
           const kind = await undoAction(id, now);
           await this.audit("undo", id, { kind });
-          line = `↩ Đã hoàn tác. Từ giờ tôi sẽ hỏi trước với ${KIND[kind]}`;
+          line = kind === "change" ? "↩ Đã trả lại như cũ" : `↩ Đã hoàn tác. Từ giờ tôi sẽ hỏi trước với ${KIND[kind]}`;
           break;
         }
         case "d":
@@ -351,7 +372,11 @@ export class TelegramCompanion {
     await this.call("answerCallbackQuery", { callback_query_id: tap.id, text: line.slice(0, 190) });
     if (tap.message?.text) {
       // Replace only the tapped row; the other proposals in the message stay usable.
-      const rows = tap.message.reply_markup?.inline_keyboard ?? [];
+      // Choosing one alternative closes the others, so their buttons go too.
+      const pending = new Set((await loadSnapshot(now)).pending.map((p) => `a:${p.id}`));
+      const rows = (tap.message.reply_markup?.inline_keyboard ?? []).filter(
+        (r) => !r[0].callback_data.startsWith("a:") || r.some((b) => b.callback_data === data) || pending.has(r[0].callback_data),
+      );
       const row = rows.findIndex((r) => r.some((b) => b.callback_data === data));
       const label = rows[row]?.[0].text.replace(/^(✓|↩ Hoàn tác:?|↩)\s*/, "") ?? "";
       const named = verb === "a" || verb === "r" || verb === "u";

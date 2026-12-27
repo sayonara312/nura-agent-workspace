@@ -100,6 +100,11 @@ class Segment {
     for (let i = m.index; i < m.index + m[0].length; i += 1) this.hidden.add(i);
   }
 
+  /** Folded words that no phrase has consumed. */
+  remaining(): string[] {
+    return this.search.match(/[a-z0-9]+/g) ?? [];
+  }
+
   title(): string {
     let out = this.text.split("").map((c, i) => (this.hidden.has(i) ? " " : c)).join("");
     out = out.replace(/\s+/g, " ").replace(/^[\s,.:–-]+|[\s,:–-]+$/g, "");
@@ -137,6 +142,86 @@ function to24h(hour: number, period: string | undefined, reasons: Set<Uncertaint
     return hour + 12;
   }
   return hour;
+}
+
+interface When {
+  relative: RegExpExecArray | null;
+  day: number | null;
+  hour: number | null;
+  minute: number;
+}
+
+/** Consumes every date and time phrase in the segment. */
+function readWhen(
+  seg: Segment,
+  now: Date,
+  reasons: Set<UncertaintyReason>,
+  { recurring = false, spent = false, period }: { recurring?: boolean; spent?: boolean; period?: string } = {},
+): When {
+  const today = localDay(now);
+  const nowParts = localParts(now);
+  const relative = seg.take(/\b(\d{1,3}) ?(phut|tieng|gio) nua\b/);
+  const clockPhrase = `(?:\\b(?:luc|vao) )?\\b${CLOCK}(?:\\s?(?:-|den)\\s?${CLOCK_NO_GROUPS})?`;
+  // Second try covers "9h tôi họp", where the accent check rules out "tối".
+  const clock = relative
+    ? null
+    : (seg.take(`${clockPhrase}\\s${PERIOD}\\b`) ?? seg.take(clockPhrase));
+  if (clock?.[5]) period = clock[5];
+
+  let day: number | null = null;
+  if (!recurring && !relative) {
+    const near = seg.take(`\\b(?:(?:${PERIOD}|ngay|hom) ?)?(mai|nay|qua|kia|mot)\\b`, (m) => {
+      const word = m[2];
+      const prefixed = Boolean(m[0].trim() !== word);
+      if (prefixed) return !(m[0].startsWith("hom") && word === "mot") && !(m[0].startsWith("ngay") && word === "qua");
+      if (word !== "mai") return false;
+      // "gọi cho Mai" is a person; "mai gọi" and "Mai gọi" are tomorrow.
+      return m.index === 0 || seg.text[m.index] === "m";
+    });
+    if (near) {
+      if (near[1]) period ??= near[1];
+      day = today + { mai: 1, nay: 0, qua: -1, kia: 2, mot: 2 }[near[2] as "mai"];
+    }
+    const later = day === null ? seg.take(/\b(\d{1,3}) (ngay|tuan) nua\b/) : null;
+    if (later) day = today + Number(later[1]) * (later[2] === "tuan" ? 7 : 1);
+
+    const numeric =
+      day === null
+        ? seg.take(/(?:\bngay )?\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?![\d/])/, (m) =>
+            dayFromDate(m[3] ? +m[3] : 2028, +m[2], +m[1]) !== null)
+        : null;
+    if (numeric) {
+      const [, d, m, y] = numeric;
+      day = dayFromDate(y ? +y : nowParts.year, +m, +d);
+      // No year given: a date already gone means next year, unless money was spent on it.
+      if (!y && !spent && (day === null || day < today)) day = dayFromDate(nowParts.year + 1, +m, +d);
+    }
+
+    const weekday = day === null ? seg.take(`\\b(${DAY_TOKEN})( tuan sau| tuan nay| nay)?`) : null;
+    if (weekday) {
+      const target = weekdaysOf(weekday[1])[0];
+      if (weekday[2] === " tuan sau") {
+        const monday = today - ((nowParts.weekday + 6) % 7);
+        day = monday + 7 + ((target + 6) % 7);
+      } else {
+        day = today + ((target - nowParts.weekday + 7) % 7);
+      }
+    }
+    if (day === null && seg.take(/\bcuoi tuan( nay)?\b/)) day = today + ((6 - nowParts.weekday + 7) % 7);
+    if (day === null && seg.take(/\btuan sau\b/)) day = today + 7;
+  }
+  if (!period) period = seg.take(`^${PERIOD}\\b`)?.[1];
+
+  let hour: number | null = null;
+  let minute = 0;
+  if (clock) {
+    hour = to24h(Number(clock[1]), period, reasons);
+    const min = clock[2] ?? clock[3] ?? clock[4];
+    minute = min === "ruoi" ? 30 : Number(min ?? 0);
+  } else if (period) {
+    hour = DEFAULT_HOUR[period];
+  }
+  return { relative, day, hour, minute };
 }
 
 /**
@@ -193,68 +278,11 @@ function parseSegment(raw: string, now: Date): ActionPayload {
     reasons.add("missing_day");
   }
 
-  // --- Clock time and date ----------------------------------------------
-  const relative = seg.take(/\b(\d{1,3}) ?(phut|tieng|gio) nua\b/);
-  const clockPhrase = `(?:\\b(?:luc|vao) )?\\b${CLOCK}(?:\\s?(?:-|den)\\s?${CLOCK_NO_GROUPS})?`;
-  // Second try covers "9h tôi họp", where the accent check rules out "tối".
-  const clock = relative
-    ? null
-    : (seg.take(`${clockPhrase}\\s${PERIOD}\\b`) ?? seg.take(clockPhrase));
-  if (clock?.[5]) period = clock[5];
-
-  let day: number | null = null;
-  if (!days && !relative) {
-    const near = seg.take(`\\b(?:(?:${PERIOD}|ngay|hom) ?)?(mai|nay|qua|kia|mot)\\b`, (m) => {
-      const word = m[2];
-      const prefixed = Boolean(m[0].trim() !== word);
-      if (prefixed) return !(m[0].startsWith("hom") && word === "mot") && !(m[0].startsWith("ngay") && word === "qua");
-      if (word !== "mai") return false;
-      // "gọi cho Mai" is a person; "mai gọi" and "Mai gọi" are tomorrow.
-      return m.index === 0 || seg.text[m.index] === "m";
-    });
-    if (near) {
-      if (near[1]) period ??= near[1];
-      day = today + { mai: 1, nay: 0, qua: -1, kia: 2, mot: 2 }[near[2] as "mai"];
-    }
-    const later = day === null ? seg.take(/\b(\d{1,3}) (ngay|tuan) nua\b/) : null;
-    if (later) day = today + Number(later[1]) * (later[2] === "tuan" ? 7 : 1);
-
-    const numeric =
-      day === null
-        ? seg.take(/(?:\bngay )?\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?![\d/])/, (m) =>
-            dayFromDate(m[3] ? +m[3] : 2028, +m[2], +m[1]) !== null)
-        : null;
-    if (numeric) {
-      const [, d, m, y] = numeric;
-      day = dayFromDate(y ? +y : nowParts.year, +m, +d);
-      // No year given: a date already gone means next year, unless money was spent on it.
-      if (!y && !amount && (day === null || day < today)) day = dayFromDate(nowParts.year + 1, +m, +d);
-    }
-
-    const weekday = day === null ? seg.take(`\\b(${DAY_TOKEN})( tuan sau| tuan nay| nay)?`) : null;
-    if (weekday) {
-      const target = weekdaysOf(weekday[1])[0];
-      if (weekday[2] === " tuan sau") {
-        const monday = today - ((nowParts.weekday + 6) % 7);
-        day = monday + 7 + ((target + 6) % 7);
-      } else {
-        day = today + ((target - nowParts.weekday + 7) % 7);
-      }
-    }
-    if (day === null && seg.take(/\bcuoi tuan( nay)?\b/)) day = today + ((6 - nowParts.weekday + 7) % 7);
-    if (day === null && seg.take(/\btuan sau\b/)) day = today + 7;
-  }
-  if (!period) period = seg.take(`^${PERIOD}\\b`)?.[1];
-
-  let hour: number | null = null;
-  let minute = 0;
-  if (clock) {
-    hour = to24h(Number(clock[1]), period, reasons);
-    const min = clock[2] ?? clock[3] ?? clock[4];
-    minute = min === "ruoi" ? 30 : Number(min ?? 0);
-  } else if (period) {
-    hour = DEFAULT_HOUR[period];
-  }
+  const { relative, day, hour, minute } = readWhen(seg, now, reasons, {
+    recurring: days !== null,
+    spent: amount !== null,
+    period,
+  });
 
   if (days) {
     return {
@@ -329,6 +357,61 @@ export function parseCapture(text: string, now: Date): ActionPayload[] {
       ? { ...payload, title: segment.normalize("NFC").slice(0, 200), reasons: [...payload.reasons, "not_new" as const] }
       : payload;
   });
+}
+
+export interface ChangeRequest {
+  op: "cancel" | "move" | "done";
+  /** Words the existing title must contain. */
+  words: string[];
+  /** Narrows down the target when the sentence names its time. */
+  at: { day: number | null; hour: number | null; minute: number };
+  recurring: boolean;
+  to: (When & { nextWeek: boolean }) | null;
+  reasons: UncertaintyReason[];
+}
+
+const CHANGE_PATTERNS: Array<[ChangeRequest["op"], string]> = [
+  ["move", "^(?:dời|chuyển|đổi|hoãn)\\s+(.+)\\s+(?:sang|tới|đến|qua|thành|vào)\\s+(.+)$"],
+  ["done", "^(?:đã\\s+)?(?:làm\\s+)?xong\\s+(.+)$"],
+  ["done", "^(?:đã\\s+)?(.+)\\s+xong(?:\\s+rồi)?$"],
+  ["cancel", "^(?:huỷ|hủy|xoá|xóa|bỏ|thôi|ngừng|ngưng|dừng|đừng)\\s+(.+)$"],
+  ["cancel", "^không\\s+(.+)\\s+nữa$"],
+];
+const FILLER = new Set("lich viec cuoc cai buoi nhac nho toi minh nua voi nhe di gio roi can phai".split(" "));
+
+/** Reads a sentence about something that already exists. Finding that thing is the caller's job. */
+export function parseChange(raw: string, now: Date): ChangeRequest | null {
+  const text = raw.normalize("NFC").trim().replace(/[.!]+$/, "");
+  const folded = foldVietnamese(text);
+  const accented = folded !== text.toLowerCase();
+  for (const [op, source] of CHANGE_PATTERNS) {
+    const m = new RegExp(accented ? source : foldVietnamese(source.replaceAll("\\s", " ")), "iu").exec(accented ? text : folded);
+    if (!m) continue;
+    const reasons = new Set<UncertaintyReason>();
+    let to: ChangeRequest["to"] = null;
+    if (op === "move") {
+      const nextWeek = /^tuan sau$/.test(foldVietnamese(m[2]));
+      to = { ...readWhen(new Segment(m[2]), now, reasons), nextWeek };
+      if (!nextWeek && !to.relative && to.day === null && to.hour === null) continue;
+    }
+    const target = new Segment(m[1]);
+    const recurring =
+      target.take(/\b(?:moi|hang) (?:ngay|sang|trua|chieu|toi|dem|tuan|thang)\b/) !== null || /\bnua$/.test(folded);
+    const { day, hour, minute } = readWhen(target, now, new Set());
+    const words = target.remaining().filter((w) => !FILLER.has(w));
+    if (words.length === 0 && day === null && hour === null) continue;
+    return { op, words, at: { day, hour, minute }, recurring, to, reasons: [...reasons] };
+  }
+  return null;
+}
+
+/** For the live preview only: the browser cannot look up what a change refers to. */
+export function previewCapture(text: string, now: Date): ActionPayload[] {
+  return splitCapture(text).flatMap((segment): ActionPayload[] =>
+    parseChange(segment, now) && mayNotBeNew(segment)
+      ? [{ kind: "change", title: segment.slice(0, 200), dueAt: null, allDay: false, amountVnd: null, cron: null, reasons: [] }]
+      : parseCapture(segment, now),
+  );
 }
 
 export function normalizeTitle(title: string): string {

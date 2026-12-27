@@ -117,7 +117,9 @@ Văn bản ─► parser.ts (xác định, 0 token) ─► autopilot_actions (pe
 
 ### Chốt trước khi hiểu
 
-Parser chỉ biết tạo mới. Câu huỷ, đổi, hỏi, điều kiện hoặc kể lại bị `mayNotBeNew()` gắn `not_new`, giữ nguyên văn và luôn chờ người duyệt, kể cả khi loại việc đó đã được cấp quyền. Chưa làm: thực hiện huỷ hoặc đổi trên việc đang có.
+Câu tạo mới đi thẳng qua parser. Câu huỷ, đổi, hỏi, điều kiện hoặc kể lại bị `mayNotBeNew()` gắn `not_new`, giữ nguyên văn và luôn chờ người duyệt, kể cả khi loại việc đó đã được cấp quyền.
+
+Câu huỷ, dời hoặc báo xong (`parseChange()`) được đối chiếu với việc đang có (`resolveChange()`): một việc khớp thì hỏi xác nhận, nhiều việc khớp thì đưa tối đa 4 lựa chọn và chọn một sẽ đóng các lựa chọn kia, không khớp thì quay về chốt trên. Loại `change` luôn hỏi, bị từ chối nếu việc đã đổi từ lúc đề xuất, và hoàn tác trả lại đúng trạng thái cũ. Câu hỏi và câu điều kiện chưa được trả lời, chỉ bị chặn.
 
 ### Việc đang kẹt
 
