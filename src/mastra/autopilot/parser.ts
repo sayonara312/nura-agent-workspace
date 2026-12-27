@@ -110,7 +110,10 @@ class Segment {
     let out = this.text.split("").map((c, i) => (this.hidden.has(i) ? " " : c)).join("");
     out = out.replace(/\s+/g, " ").replace(/^[\s,.:–-]+|[\s,:–-]+$/g, "");
     const lead = foldVietnamese(out).match(/^(hay )?(nhac)( (toi|minh|em|anh))?( (la|rang|viec))?\s+(?=\S)/);
-    if (lead && !/^nhạc/i.test(out)) out = out.slice(lead[0].length);
+    // "nhắc anh Minh gửi" is about Minh; "nhắc anh gửi" is about the user.
+    const names = lead?.[4] && /^\p{Lu}/u.test(out.slice(lead[0].length));
+    if (lead && !names && !/^nhạc/i.test(out)) out = out.slice(lead[0].length);
+    out = out.replace(/^nhớ (?=\S+ \S)/iu, "");
     out = out.replace(/\s+(lúc|vào|luc|vao)$/i, "").trim();
     return (out || this.text).slice(0, 200);
   }
@@ -145,7 +148,7 @@ function to24h(hour: number, period: string | undefined, reasons: Set<Uncertaint
   return hour;
 }
 
-interface When {
+export interface When {
   relative: RegExpExecArray | null;
   day: number | null;
   hour: number | null;
@@ -161,16 +164,23 @@ function readWhen(
 ): When {
   const today = localDay(now);
   const nowParts = localParts(now);
+  let saidDay: number | null = null;
   const relative = seg.take(/\b(\d{1,3}) ?(phut|tieng|gio) nua\b/);
   const clockPhrase = `(?:\\b(?:luc|vao) )?\\b${CLOCK}(?:\\s?(?:-|den)\\s?${CLOCK_NO_GROUPS})?`;
   // Second try covers "9h tôi họp", where the accent check rules out "tối".
   const clock = relative
     ? null
     : (seg.take(`${clockPhrase}\\s${PERIOD}\\b`) ?? seg.take(clockPhrase));
-  if (clock?.[5]) period = clock[5];
+  if (clock?.[5]) {
+    period = clock[5];
+    // "20h tối nay": the clock phrase took "tối", so its other half is read here.
+    const end = clock.index + clock[0].length;
+    const rest = seg.take(/ (?:nay|qua(?=$| \|))(?![a-z])/, (m) => m.index === end);
+    if (rest) saidDay = rest[0].trim() === "nay" ? today : today - 1;
+  }
 
-  let day: number | null = null;
-  if (!recurring && !relative) {
+  let day = saidDay;
+  if (!recurring && !relative && day === null) {
     const near = seg.take(`\\b(?:(?:${PERIOD}|ngay|hom) ?)?(mai|nay|qua|kia|mot)\\b`, (m) => {
       const word = m[2];
       const prefixed = Boolean(m[0].trim() !== word);
@@ -211,7 +221,7 @@ function readWhen(
     if (day === null && seg.take(/\bcuoi tuan( nay)?\b/)) day = today + ((6 - nowParts.weekday + 7) % 7);
     if (day === null && seg.take(/\btuan sau\b/)) day = today + 7;
   }
-  if (!period) period = seg.take(`^${PERIOD}\\b`)?.[1];
+  if (!period) period = seg.take(`^[|\\s]*${PERIOD}\\b`)?.[1];
 
   let hour: number | null = null;
   let minute = 0;
@@ -230,9 +240,13 @@ function readWhen(
  * cancels, changes, asks, supposes or quotes would be turned into its opposite.
  */
 const NOT_NEW = [
-  "^(?:huỷ|hủy|hoãn|dời|xoá|xóa|thôi|ngừng|ngưng|dừng)",
+  "^(?:huỷ|hủy|hoãn|dời|lùi|dịch|xoá|xóa|thôi|ngừng|ngưng|dừng)",
   "(?:đừng|không|chưa|khỏi|nếu|bao nhiêu|khi nào|lúc nào|tại sao|vì sao)",
   "đổi .*(?:sang|thành)",
+  "(?:dời|chuyển|lùi|dịch|hoãn) (?:sang|tới|đến|qua|vào|xuống|lên)",
+  "^cho .+ (?:sang|xuống|lên)",
+  "chừng nào|thế nào|ra sao|ai không|gì không|mấy giờ|nhiều chưa",
+  "rồi(?=\\s*(?:nhé|nha|ạ|đó|đấy)?\\s*[.!]*$)",
   "(?:nói|bảo|hứa|kể|nghe) (?:là|rằng|sẽ)",
 ];
 const notNewPattern = (sources: string[]) => new RegExp(`(?<![\\p{L}])(?:${sources.join("|")})(?![\\p{L}])|\\?\\s*$`, "iu");
@@ -315,10 +329,12 @@ function parseSegment(raw: string, now: Date): ActionPayload {
   if (amount && INCOME.test(seg.folded)) {
     return { ...base, kind: "note", title: seg.text.slice(0, 200), reasons: [] };
   }
+  // "trưa nay ăn hết 60k" was said in the morning, but the money is already gone.
+  if (amount && due && due > now && localDay(due) === today && SPENT.test(seg.text)) due = now;
   const isFuture = due !== null && (allDay ? localDay(due) > today : due > now);
   if (amount && !isFuture) {
     seg.hide(amount.match);
-    const title = seg.title().replace(/^(chi|tiêu)\s+(?=\S)/i, "").replace(/\s+hết$/i, "");
+    const title = seg.title().replace(/^(vừa mới|vừa|mới|đã)\s+(?=\S)/iu, "").replace(/^(chi|tiêu)\s+(?=\S)/i, "").replace(/\s+hết$/i, "");
     if (!seg.find(SPEND_VERBS)) reasons.add("amount_only");
     return {
       ...base,
@@ -350,9 +366,25 @@ export function splitCapture(text: string): string[] {
   return text.split(/[;\n]+/).map((s) => s.trim()).filter((s) => /[\p{L}\p{N}]/u.test(s));
 }
 
+const SPENT = /(?<!\p{L})(?:hết|vừa|mới|đã)(?!\p{L})/iu;
+const DAY_NAME = "(?:thứ (?:[2-7]|hai|ba|tư|năm|sáu|bảy)|chủ nhật)";
+
+/** Turns a few everyday shapes into the ones the grammar below knows. */
+function plain(segment: string): string {
+  return segment
+    .normalize("NFC")
+    .replace(/(?<![\d/])(\d{1,2}) rưỡi(?= (?:sáng|trưa|chiều|tối|đêm))/giu, "$1h30")
+    .replace(/(?<![\d/])(\d{1,3})p(?= nữa(?!\p{L}))/giu, "$1 phút")
+    .replace(/(?:mùng|mồng) (?=\d{1,2}(?!\d))/giu, "ngày ")
+    .replace(new RegExp(`(mỗi|hàng|hằng) (sáng|trưa|chiều|tối) (${DAY_NAME})(?!\\p{L})`, "giu"), "$1 $3 $2")
+    .replace(new RegExp(`^cứ (?=(${DAY_NAME})?)(.+?) (?:là|thì) (.+)$`, "iu"), (_, day, time, what) =>
+      /(?:\d\s?(?:h|giờ|:)|sáng|trưa|chiều|tối)/iu.test(time) || day ? (day ? `mỗi ${time} ${what}` : `${time} mỗi ngày ${what}`) : _,
+    );
+}
+
 export function parseCapture(text: string, now: Date): ActionPayload[] {
   return splitCapture(text).map((segment) => {
-    const payload = parseSegment(segment, now);
+    const payload = parseSegment(plain(segment), now);
     // Show the whole sentence: a title with words taken out could hide the "không".
     return mayNotBeNew(segment)
       ? { ...payload, title: segment.normalize("NFC").slice(0, 200), reasons: [...payload.reasons, "not_new" as const] }
@@ -372,17 +404,20 @@ export interface ChangeRequest {
 }
 
 const CHANGE_PATTERNS: Array<[ChangeRequest["op"], string]> = [
-  ["move", "^(?:dời|chuyển|đổi|hoãn)\\s+(.+)\\s+(?:sang|tới|đến|qua|thành|vào)\\s+(.+)$"],
+  ["move", "^(?:dời|chuyển|đổi|hoãn|lùi|dịch|cho)\\s+(.+)\\s+(?:sang|tới|đến|qua|thành|vào|xuống|lên)\\s+(.+)$"],
+  ["move", "^(.+)\\s+(?:dời|chuyển|đổi|hoãn|lùi|dịch)\\s+(?:sang|tới|đến|qua|thành|vào|xuống|lên)\\s+(.+)$"],
   ["done", "^(?:đã\\s+)?(?:làm\\s+)?xong\\s+(.+)$"],
   ["done", "^(?:đã\\s+)?(.+)\\s+xong(?:\\s+rồi)?$"],
+  ["cancel", "^(?:thôi,?\\s+)?không\\s+(.+)\\s+nữa$"],
   ["cancel", "^(?:huỷ|hủy|xoá|xóa|bỏ|thôi|ngừng|ngưng|dừng|đừng)\\s+(.+)$"],
-  ["cancel", "^không\\s+(.+)\\s+nữa$"],
+  ["done", "^(?:đã|vừa|mới)\\s+(.+?)(?:\\s+rồi)?$"],
+  ["done", "^(.+)\\s+rồi$"],
 ];
-const FILLER = new Set("lich viec cuoc cai buoi nhac nho toi minh nua voi nhe di gio roi can phai".split(" "));
+const FILLER = new Set("lich viec cuoc cai buoi nhac nho toi minh nua voi nhe di gio roi can phai duoc vua moi da".split(" "));
 
 /** Reads a sentence about something that already exists. Finding that thing is the caller's job. */
 export function parseChange(raw: string, now: Date): ChangeRequest | null {
-  const text = raw.normalize("NFC").trim().replace(/[.!]+$/, "");
+  const text = raw.normalize("NFC").trim().replace(/[.!]+$/, "").replace(/ (?:nhé|nha|ạ|đó|đấy)$/iu, "");
   const folded = foldVietnamese(text);
   const accented = folded !== text.toLowerCase();
   for (const [op, source] of CHANGE_PATTERNS) {
@@ -404,6 +439,34 @@ export function parseChange(raw: string, now: Date): ChangeRequest | null {
     return { op, words, at: { day, hour, minute }, recurring, to, reasons: [...reasons] };
   }
   return null;
+}
+
+const SAME: Record<string, string> = { gap: "hop", hen: "hop", meeting: "hop", meet: "hop", call: "goi", gui: "nop" };
+const same = (word: string) => SAME[word] ?? word;
+
+/** Whether a title contains every word; with `loose`, "gặp Lan" also finds "họp với Lan". */
+export function titleHas(title: string, words: readonly string[], loose = false): boolean {
+  const have = normalizeTitle(title).split(" ");
+  const known = new Set(loose ? have.map(same) : have);
+  return words.every((w) => known.has(loose ? same(w) : w));
+}
+
+export interface Correction {
+  /** Set when the text is nothing but a time or nothing but an amount. */
+  only: "time" | "amount" | null;
+  when: When;
+  payload: ActionPayload;
+}
+
+/** Reads what follows "à nhầm". */
+export function parseCorrection(text: string, now: Date): Correction {
+  const seg = new Segment(text);
+  const when = readWhen(seg, now, new Set());
+  const [payload] = parseCapture(text, now);
+  const words = seg.remaining();
+  const timed = when.relative !== null || when.day !== null || when.hour !== null;
+  const money = words.length > 0 && words.every((w) => /^\d*(?:k|tr|d|dong|vnd|trieu|nghin|ngan|ruoi|ty)?\d*$/.test(w));
+  return { only: timed && words.length === 0 ? "time" : payload?.amountVnd && money ? "amount" : null, when, payload };
 }
 
 /** The calendar day a sentence names, or null. */

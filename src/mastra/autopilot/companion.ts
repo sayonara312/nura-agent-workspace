@@ -15,6 +15,7 @@ import type { AgentRole } from "@/mastra/auth/scopes";
 import { sanitizeUserFacingOutput } from "@/mastra/security/prompt-guard";
 import { WEEKDAYS, money, pad, when } from "./format";
 import { foldVietnamese } from "./parser";
+import { parseQuestion } from "./questions";
 import {
   AutopilotError,
   approveAction,
@@ -23,8 +24,10 @@ import {
   loadSnapshot,
   postponeOpenItems,
   rejectAction,
+  rememberQuestion,
   scheduleItem,
   setAutonomy,
+  setFocus,
   setItemDone,
   snoozeItem,
   undoAction,
@@ -53,6 +56,8 @@ const DOUBT: Record<UncertaintyReason, string> = {
   in_past: "thời điểm này đã qua",
   amount_only: "có phải khoản chi không?",
   missing_day: "chưa rõ thứ mấy",
+  mentions_existing: "⚠ câu này nhắc tới việc bạn đang có; duyệt sẽ tạo thêm việc mới",
+  rephrased: "tôi suy ra từ câu của bạn, kiểm tra giúp tôi",
   not_new: "⚠ câu này có vẻ là huỷ, đổi, hỏi hoặc kể lại, nhưng tôi không thấy việc nào khớp; duyệt sẽ tạo việc mới",
 };
 const HELP = [
@@ -62,6 +67,7 @@ const HELP = [
   "• uống thuốc mỗi ngày 21h",
   "• nghiên cứu xu hướng xe điện 2027",
   "• dời họp với Lan sang 10h",
+  "Nói tiếp cũng được: “à nhầm, 10h”, “dời nó sang mai”, “xong rồi”, “ừ”.",
   "• huỷ họp với Lan, hoặc: mua sách xong rồi",
   "",
   "Hỏi “tháng này tiêu bao nhiêu”, “chiều mai rảnh không”, “họp với Lan khi nào”, hoặc gõ /homnay để xem lịch.",
@@ -273,12 +279,15 @@ export class TelegramCompanion {
     const folded = foldVietnamese(text).replace(/[?!.\s]+$/, "");
     if (/^\/(start|help)\b/.test(folded)) return this.send(HELP);
     if (/^\/homnay\b/.test(folded) || /^(hom nay|mai|ngay mai|sap toi)( toi)? (co|lam|phai lam)( viec)? (gi|nhung gi)( khong)?$/.test(folded)) {
+      const question = parseQuestion(text, now);
+      if (question) rememberQuestion(question, now);
       return this.send(this.agenda(await loadSnapshot(now), now));
     }
     if (folded.startsWith("/")) return this.send(HELP);
 
     const result = await captureText(text, this.startResearch, now);
     await this.audit("capture", "inbox", { executed: result.executed, pending: result.pending });
+    if (result.decided) await this.audit(result.decided.action, result.decided.id, { said: true });
     const done = result.actions.filter((a) => a.status === "executed");
     const waiting = result.actions.filter((a) => a.status === "pending");
     for (const reply of result.answers) await this.send(reply);
@@ -389,8 +398,11 @@ export class TelegramCompanion {
       });
     }
     if (earned) {
-      await this.send(
-        `Bạn vừa duyệt ${KIND[earned]} đúng 5 lần liên tiếp. Lần sau tôi tự làm rồi báo lại nhé? Chỗ nào không chắc tôi vẫn hỏi.`,
+      // Declining by silence is an answer too, so this is offered once a month at most.
+      await this.sendOnce(
+        `earned:${earned}:${Math.floor(localDay(now) / 30)}`,
+        now,
+        `Bạn vừa duyệt ${KIND[earned]} ít nhất 5 lần liên tiếp. Lần sau tôi tự làm rồi báo lại nhé? Chỗ nào không chắc tôi vẫn hỏi.`,
         [[{ text: "Cho phép tự làm", callback_data: `g:${earned}` }]],
       );
     }
@@ -435,15 +447,18 @@ export class TelegramCompanion {
       if (!item.dueAt || item.allDay) continue;
       const left = Date.parse(item.dueAt) - now.getTime();
       if (left > REMIND_AHEAD_MS || left < -REMIND_LATE_MS) continue;
-      await this.sendOnce(`remind:${item.id}:${item.dueAt}`, now, `⏰ ${item.title}\n${when(item.dueAt, false, now)}`, [
+      const reminded = await this.sendOnce(`remind:${item.id}:${item.dueAt}`, now, `⏰ ${item.title}\n${when(item.dueAt, false, now)}`, [
         [{ text: "✓ Xong", callback_data: `d:${item.id}` }],
         [{ text: "Hoãn 30 phút", callback_data: `s:${item.id}` }],
       ]);
+      // So that a plain "xong rồi" is understood.
+      if (reminded) setFocus([item.id], now);
     }
 
     for (const idea of snapshot.pending.filter((a) => a.payload.by)) {
       const { id, why } = idea.payload.by!;
-      await this.sendOnce(`team:${idea.id}`, now, `${SPECIALIST[id]}:\n${why}\n\n• ${describe(idea, now)}`, [decide(idea)]);
+      const asked = await this.sendOnce(`team:${idea.id}`, now, `${SPECIALIST[id]}:\n${why}\n\n• ${describe(idea, now)}`, [decide(idea)]);
+      if (asked) setFocus([idea.id], now);
     }
 
     for (const habit of snapshot.pending.filter((a) => a.source === "habit")) {
@@ -456,7 +471,13 @@ export class TelegramCompanion {
     }
 
     if (hour >= 7 && hour < 11 && (snapshot.agenda.length > 0 || snapshot.pending.length > 0)) {
-      await this.sendOnce(`morning:${today}`, now, `Chào buổi sáng.\n${this.agenda(snapshot, now)}`);
+      const waiting = snapshot.pending.slice(0, 5);
+      await this.sendOnce(
+        `morning:${today}`,
+        now,
+        `Chào buổi sáng.\n${this.agenda(snapshot, now)}${waiting.map((p) => `\n• ${describe(p, now)}`).join("")}`,
+        waiting.map(decide),
+      );
     }
     if (hour >= 8 && hour < 21) await this.nudge(today, now, snapshot);
     if (hour >= 21) await this.closeTheDay(today, now, snapshot);

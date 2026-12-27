@@ -25,11 +25,18 @@ import {
   MAX_CAPTURE_SEGMENTS,
   normalizeTitle,
   parseCapture,
+  mayNotBeNew,
   parseChange,
+  parseCorrection,
   splitCapture,
+  titleHas,
   type ChangeRequest,
+  type Correction,
+  type When,
 } from "./parser";
+import { completeQuestion, parseFollowUp } from "./context";
 import { answer, parseQuestion, type Question } from "./questions";
+import type { Rewrite } from "./understand";
 import { EXPIRE_DAYS, convene, isQuiet, type TeamHistory } from "./specialists";
 import { AUTOPILOT_TIME_ZONE, DAY_MS, fromLocal, localDay, localParts } from "./time";
 import { ALWAYS_ASK, REQUIRED_STREAK, approvalStreak, canGrant, runsWithoutAsking } from "./trust";
@@ -90,21 +97,41 @@ function toView(row: AutopilotActionRow): ActionView {
 
 const MAX_ALTERNATIVES = 4;
 
+/** Whatever the sentence leaves out stays as it was. */
+function movedTo(
+  item: { dueAt: string | null; allDay: boolean },
+  to: When & { nextWeek?: boolean },
+  now: Date,
+): { dueAt: string; allDay: boolean } {
+  if (to.relative) {
+    const unit = to.relative[2] === "phut" ? 60_000 : 3_600_000;
+    return { dueAt: new Date(now.getTime() + Number(to.relative[1]) * unit).toISOString(), allDay: false };
+  }
+  const was = item.dueAt && !item.allDay ? localParts(item.dueAt) : null;
+  const wasDay = item.dueAt ? localDay(item.dueAt) : localDay(now);
+  const day = to.nextWeek ? wasDay + 7 : (to.day ?? wasDay);
+  const allDay = to.hour === null && was === null;
+  const at = allDay
+    ? fromLocal(day, 23, 59)
+    : fromLocal(day, to.hour ?? was!.hour, to.hour === null ? was!.minute : to.minute);
+  return { dueAt: at.toISOString(), allDay };
+}
+
 /** Turns "dời họp với Lan sang 10h" into proposals about real items; empty when nothing fits. */
-async function resolveChange(request: ChangeRequest, now: Date): Promise<ActionPayload[]> {
+async function resolveChange(request: ChangeRequest, now: Date, targetId?: string): Promise<ActionPayload[]> {
   const { op, words, at, to } = request;
-  const fits = (title: string) => {
-    const have = new Set(normalizeTitle(title).split(" "));
-    return words.every((w) => have.has(w));
-  };
   const allRoutines = await db.select().from(autopilotRoutines);
   await materializeRoutines(allRoutines, now);
-  const open = (
+  const active = (
     await db
       .select()
       .from(lifeItems)
       .where(and(eq(lifeItems.status, "open"), inArray(lifeItems.kind, ["event", "task"])))
-  )
+  ).filter((i) => !targetId || i.id === targetId);
+  // The exact words win; related ones ("gặp" for "họp") are a second try.
+  const loose = ![...active, ...allRoutines].some((i) => titleHas(i.title, words));
+  const fits = (title: string) => titleHas(title, words, loose);
+  const open = active
     .filter((i) => fits(i.title))
     .filter((i) => at.day === null || (i.dueAt !== null && localDay(i.dueAt) === at.day))
     .filter((i) => {
@@ -143,22 +170,7 @@ async function resolveChange(request: ChangeRequest, now: Date): Promise<ActionP
     let allDay = item.allDay;
     const reasons = [...request.reasons];
     if (to) {
-      if (to.relative) {
-        const unit = to.relative[2] === "phut" ? 60_000 : 3_600_000;
-        dueAt = new Date(now.getTime() + Number(to.relative[1]) * unit).toISOString();
-        allDay = false;
-      } else {
-        // Whatever the sentence leaves out stays as it was.
-        const was = item.dueAt && !item.allDay ? localParts(item.dueAt) : null;
-        const wasDay = item.dueAt ? localDay(item.dueAt) : localDay(now);
-        const day = to.nextWeek ? wasDay + 7 : (to.day ?? wasDay);
-        allDay = to.hour === null && was === null;
-        dueAt = (
-          allDay
-            ? fromLocal(day, 23, 59)
-            : fromLocal(day, to.hour ?? was!.hour, to.hour === null ? was!.minute : to.minute)
-        ).toISOString();
-      }
+      ({ dueAt, allDay } = movedTo(item, to, now));
       if (dueAt <= now.toISOString()) reasons.push("in_past");
     }
     return {
@@ -283,11 +295,205 @@ async function applyEffect(id: string, payload: ActionPayload, at: string, start
   return null;
 }
 
+export interface Decided {
+  action: "approve" | "reject";
+  id: string;
+}
+
+interface Read {
+  found: ActionPayload[];
+  reply: string[];
+  unsure: boolean;
+}
+
+/** "đẩy họp với Lan sang thứ 6" names an open item and says something more about it. */
+async function mentionsExisting(segment: string, title: string): Promise<boolean> {
+  const open = await db
+    .select({ title: lifeItems.title })
+    .from(lifeItems)
+    .where(and(eq(lifeItems.status, "open"), inArray(lifeItems.kind, ["event", "task"])));
+  return open.some((item) => {
+    const words = normalizeTitle(item.title).split(" ");
+    return words.length >= 2 && normalizeTitle(title) !== words.join(" ") && titleHas(segment, words);
+  });
+}
+
+/** Costs nothing. */
+async function readByRules(segment: string, now: Date): Promise<Read> {
+  const question = parseQuestion(segment, now);
+  if (question) {
+    focus().question = { value: question, at: now.getTime() };
+    return { found: [], reply: [await answerQuestion(question, now)], unsure: false };
+  }
+  const request = parseChange(segment, now);
+  const changes = request ? await resolveChange(request, now) : [];
+  if (changes.length > 0) return { found: changes, reply: [], unsure: false };
+  if (request?.op === "move" && mayNotBeNew(segment)) {
+    return { found: [], reply: [`Tôi không thấy việc nào khớp với “${segment.slice(0, 120)}”, nên chưa đổi gì.`], unsure: true };
+  }
+  const found = parseCapture(segment, now);
+  // The strongest hint that a sentence is not new is in the user's own data, not in any list of verbs.
+  if (["event", "task", "note"].includes(found[0].kind) && found[0].reasons.length === 0 && (await mentionsExisting(segment, found[0].title))) {
+    found[0] = { ...found[0], reasons: ["mentions_existing"] };
+  }
+  const plainNote = found[0].kind === "note" && segment.split(/\s+/).length >= 4 && !/^(ý tưởng|ghi chú|ghi lại|note)(?!\p{L})/iu.test(segment);
+  return { found, reply: [], unsure: plainNote || found[0].reasons.some((r) => r === "not_new" || r === "mentions_existing") };
+}
+
+/** Lets a small model rephrase, then reads the result by the same rules. Null keeps the first reading. */
+async function readWithHelp(segment: string, now: Date, ask?: Rewrite | null): Promise<Read | null> {
+  if (ask === null || (ask === undefined && process.env.NURA_AUTOPILOT_AI === undefined)) return null;
+  const { rewrite } = await import("./understand");
+  const open = await db
+    .select({ title: lifeItems.title })
+    .from(lifeItems)
+    .where(and(eq(lifeItems.status, "open"), inArray(lifeItems.kind, ["event", "task"])))
+    .orderBy(desc(lifeItems.createdAt))
+    .limit(40);
+  const sentences = await rewrite(segment, [...new Set(open.map((i) => i.title))], now, ask);
+  const found: ActionPayload[] = [];
+  const reply: string[] = [];
+  for (const sentence of sentences.flatMap(splitCapture)) {
+    const read = await readByRules(sentence, now);
+    // Still unclear, or a kind the user did not ask for: their own words are the better record.
+    if (read.unsure || read.found.some((p) => p.kind === "note" || p.kind === "research")) return null;
+    found.push(...read.found.map((p) => ({ ...p, reasons: [...p.reasons, "rephrased" as const] })));
+    reply.push(...read.reply.map((line) => `Tôi hiểu là “${sentence}”\n${line}`));
+  }
+  return found.length + reply.length > 0 ? { found, reply, unsure: false } : null;
+}
+
+const YES_WINDOW_MS = 30 * 60_000;
+const FOCUS_WINDOW_MS = 2 * 60 * 60_000;
+
+interface Focus {
+  ids: string[];
+  at: number;
+  question: { value: Question; at: number } | null;
+}
+
+/** What was last talked about. Shared through globalThis because Next bundles the web and Telegram separately. */
+const focus = () =>
+  ((globalThis as { __nuraFocus?: Focus }).__nuraFocus ??= { ids: [], at: 0, question: null });
+
+export function setFocus(ids: string[], now: Date): void {
+  Object.assign(focus(), { ids, at: now.getTime() });
+}
+
+export function rememberQuestion(value: Question, now: Date): void {
+  focus().question = { value, at: now.getTime() };
+}
+
+const WHICH = "Bạn đang nói tới việc nào? Nói rõ tên giúp tôi nhé.";
+
+/** Handles "ừ", "xong rồi", "dời nó sang 10h", "à nhầm, 50k", "còn tuần trước?". */
+async function followUpOn(
+  segment: string,
+  startResearch: StartResearch,
+  now: Date,
+): Promise<{ payloads: ActionPayload[]; answers: string[]; decided?: Decided } | null> {
+  const say = (line: string) => ({ payloads: [], answers: [line] });
+  const { ids, at, question } = focus();
+  const age = now.getTime() - at;
+
+  if (question && now.getTime() - question.at < YES_WINDOW_MS) {
+    const full = completeQuestion(segment, question.value);
+    const next = full ? parseQuestion(full, now) : null;
+    if (next) {
+      focus().question = { value: next, at: now.getTime() };
+      return say(await answerQuestion(next, now));
+    }
+  }
+
+  const said = parseFollowUp(segment);
+  if (!said) return null;
+  const correction = said.type === "correct" ? parseCorrection(said.text, now) : null;
+  // "không ăn tối 8h" is a sentence of its own, not a correction.
+  if (said.type === "correct" && !correction!.only && !said.explicit) return null;
+
+  const live = age >= 0 && age < FOCUS_WINDOW_MS ? ids : [];
+  if (live.length === 0) return said.type === "correct" ? null : say(WHICH);
+  const rows = await db.select().from(autopilotActions).where(inArray(autopilotActions.id, live));
+  const actions = live.flatMap((id) => rows.filter((row) => row.id === id).map(toView));
+  const pending = actions.filter((a) => a.status === "pending");
+
+  if (said.type === "yes" || (said.type === "never_mind" && pending.length > 0) || (said.type === "cancel" && pending.length === 1)) {
+    if (age >= YES_WINDOW_MS || pending.length === 0) return say("Không có đề xuất nào đang chờ câu trả lời này.");
+    if (pending.length > 1) return say(`Có ${pending.length} đề xuất đang chờ, bạn chọn từng cái giúp tôi nhé.`);
+    const [{ id, payload }] = pending;
+    if (said.type === "yes") {
+      await approveAction(id, startResearch, now);
+      return { payloads: [], answers: [`✓ Đã làm: ${payload.title}`], decided: { action: "approve", id } };
+    }
+    await rejectAction(id, now);
+    return { payloads: [], answers: [`✕ Đã bỏ đề xuất: ${payload.title}`], decided: { action: "reject", id } };
+  }
+
+  if (live.length > 1) {
+    return say(`Bạn đang nói tới việc nào: ${actions.map((a) => a.payload.title).slice(0, 5).join(", ") || "…"}?`);
+  }
+
+  if (pending.length === 1) {
+    const { id, payload } = pending[0];
+    if (said.type === "done") return say(`“${payload.title}” còn đang chờ bạn duyệt.`);
+    const fixed = amend(payload, said.type === "move" ? parseCorrection(said.to, now) : correction!, now);
+    if (!fixed) return say("Tôi chưa sửa được kiểu này. Bạn từ chối đề xuất rồi nói lại giúp tôi nhé.");
+    // The corrected proposal replaces the old one, so only one can be approved.
+    const closed = await db
+      .update(autopilotActions)
+      .set({ status: "rejected", decidedBy: "auto", resolvedAt: now.toISOString() })
+      .where(and(eq(autopilotActions.id, id), eq(autopilotActions.status, "pending")))
+      .returning();
+    return closed.length > 0 ? { payloads: [fixed], answers: [] } : say(WHICH);
+  }
+
+  const action = actions[0];
+  if (action && action.status !== "executed") return say(WHICH);
+  const targetId = action?.payload.change?.targetId ?? live[0];
+  const to = said.type === "move" ? parseCorrection(said.to, now) : correction;
+  if (to && to.only !== "time") {
+    return say("Việc này đã ghi rồi nên tôi chỉ đổi được ngày giờ. Bạn bấm Hoàn tác rồi nói lại giúp tôi nhé.");
+  }
+  const payloads = await resolveChange(
+    {
+      op: said.type === "done" ? "done" : to ? "move" : "cancel",
+      words: [],
+      at: { day: null, hour: null, minute: 0 },
+      recurring: false,
+      to: to ? { ...to.when, nextWeek: false } : null,
+      reasons: [],
+    },
+    now,
+    targetId,
+  );
+  return payloads.length > 0 ? { payloads, answers: [] } : say(WHICH);
+}
+
+/** Applies a correction to a proposal that is still waiting; null when it makes no sense there. */
+function amend(payload: ActionPayload, { only, when, payload: said }: Correction, now: Date): ActionPayload | null {
+  if (payload.kind === "routine" || payload.kind === "research") return null;
+  if (only === "amount") return payload.amountVnd === null ? null : { ...payload, amountVnd: said.amountVnd };
+  const timed = when.relative !== null || when.day !== null || when.hour !== null;
+  const moved = timed ? movedTo(payload, when, now) : { dueAt: payload.dueAt, allDay: payload.allDay };
+  if (payload.kind === "change" && (only !== "time" || payload.change!.op !== "move")) return null;
+  const isPast = moved.dueAt !== null && moved.dueAt <= now.toISOString();
+  return {
+    ...payload,
+    ...moved,
+    title: only ? payload.title : said.title,
+    amountVnd: only ? payload.amountVnd : (said.amountVnd ?? payload.amountVnd),
+    kind: payload.kind === "note" && timed ? (moved.allDay ? "task" : "event") : payload.kind,
+    reasons: isPast && payload.kind !== "expense" ? ["in_past"] : [],
+  };
+}
+
 export async function captureText(
   text: string,
   startResearch: StartResearch,
   now = new Date(),
-): Promise<{ executed: number; pending: number; actions: ActionView[]; answers: string[] }> {
+  /** Tests pass a stand-in; otherwise the model is used only when the user has turned it on. */
+  ask?: Rewrite | null,
+): Promise<{ executed: number; pending: number; actions: ActionView[]; answers: string[]; decided?: Decided }> {
   const count = splitCapture(text).length;
   if (count === 0) throw new AutopilotError("NOTHING_TO_CAPTURE", "Nothing to capture.", 400);
   if (count > MAX_CAPTURE_SEGMENTS) {
@@ -298,17 +504,22 @@ export async function captureText(
   // Redact before parsing so a pasted key never reaches the database.
   const payloads: ActionPayload[] = [];
   const answers: string[] = [];
-  for (const segment of splitCapture(redactSecrets(text))) {
-    const question = parseQuestion(segment, now);
-    if (question) {
-      answers.push(await answerQuestion(question, now));
-      continue;
-    }
-    const request = parseChange(segment, now);
-    const changes = request ? await resolveChange(request, now) : [];
-    const found = changes.length > 0 ? changes : parseCapture(segment, now);
-    payloads.push(...found.map((p) => actionPayloadSchema.parse(p)));
+  const segments = splitCapture(redactSecrets(text));
+  // Only a message that is one short remark can lean on what was said before.
+  const followUp = segments.length === 1 ? await followUpOn(segments[0], startResearch, now) : null;
+  if (followUp?.decided) return { executed: 0, pending: 0, actions: [], answers: followUp.answers, decided: followUp.decided };
+  if (followUp) {
+    payloads.push(...followUp.payloads);
+    answers.push(...followUp.answers);
   }
+  for (const segment of followUp ? [] : segments) {
+    const read = await readByRules(segment, now);
+    const better = read.unsure ? await readWithHelp(segment, now, ask) : null;
+    const { found, reply } = better ?? read;
+    payloads.push(...found);
+    answers.push(...reply);
+  }
+  for (const payload of payloads) actionPayloadSchema.parse(payload);
   const at = now.toISOString();
   const result = { executed: 0, pending: 0 };
   const ids: string[] = [];
@@ -331,6 +542,7 @@ export async function captureText(
       result.pending += 1;
     }
   }
+  if (ids.length > 0) setFocus(ids, now);
   const rows = await db.select().from(autopilotActions).where(inArray(autopilotActions.id, ids));
   return { ...result, actions: ids.map((id) => toView(rows.find((row) => row.id === id)!)), answers };
 }
@@ -652,10 +864,48 @@ async function consultTeam(
   }));
 }
 
+/**
+ * Yesterday's pill cannot be taken today, and a proposal for a time that has gone cannot
+ * be agreed to. Left alone, both would pile up and bury what still matters.
+ */
+async function closeWhatHasPassed(now: Date): Promise<void> {
+  await db
+    .update(lifeItems)
+    .set({ status: "dropped" })
+    .where(
+      and(
+        isNotNull(lifeItems.routineId),
+        eq(lifeItems.status, "open"),
+        lt(lifeItems.dueAt, new Date(now.getTime() - DAY_MS / 2).toISOString()),
+      ),
+    );
+  const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
+  const old = await db
+    .select()
+    .from(autopilotActions)
+    .where(
+      and(
+        eq(autopilotActions.status, "pending"),
+        inArray(autopilotActions.kind, ["event", "task", "change"]),
+        lt(autopilotActions.createdAt, dayAgo),
+      ),
+    );
+  const gone = old.filter(({ payloadJson }) => {
+    const { dueAt } = JSON.parse(payloadJson) as ActionPayload;
+    return dueAt !== null && dueAt < dayAgo;
+  });
+  if (gone.length === 0) return;
+  await db
+    .update(autopilotActions)
+    .set({ status: "rejected", decidedBy: "auto", resolvedAt: now.toISOString() })
+    .where(and(inArray(autopilotActions.id, gone.map((g) => g.id)), eq(autopilotActions.status, "pending")));
+}
+
 export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot> {
   await ensureDbInitialized();
   const routines = await db.select().from(autopilotRoutines).orderBy(autopilotRoutines.createdAt);
   await materializeRoutines(routines, now);
+  await closeWhatHasPassed(now);
 
   const items = await db
     .select()

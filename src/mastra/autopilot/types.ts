@@ -10,6 +10,8 @@ export const UNCERTAINTY_REASONS = [
   "amount_only",
   "missing_day",
   "not_new",
+  "rephrased",
+  "mentions_existing",
 ] as const;
 export type UncertaintyReason = (typeof UNCERTAINTY_REASONS)[number];
 

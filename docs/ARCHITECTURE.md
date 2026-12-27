@@ -127,6 +127,23 @@ Câu hỏi về chi tiêu, lịch, rảnh hay bận và "khi nào" (`questions.t
 
 Việc bị dời từ 3 lần, hoặc không hạn và chờ từ 3 ngày, được đưa ra với hai lựa chọn: xếp vào giờ trống kế tiếp, hoặc bỏ hẳn (lấy lại được). Giờ được chọn là giờ người dùng hay hoàn thành việc nhất trong 60 ngày, khi có ít nhất 5 lần hoàn thành; chưa đủ thì dùng 9h và không nói là "đã học". Máy chủ tự tính giờ, không nhận từ client. Telegram nhắc tối đa một việc mỗi ngày, mỗi việc tối đa một lần mỗi tuần.
 
+### Hiểu câu nói: rẻ trước, đắt sau
+
+```text
+câu nói
+  ─► 1. nối tiếp (context.ts)      "ừ", "xong rồi", "dời nó sang 10h", "à nhầm, 50k", "còn tuần trước?"
+  ─► 2. luật (questions, parser)   0 token, vài mili giây
+  ─► 3. có chắc không?             not_new, mentions_existing, hoặc chỉ là ghi chú dài
+        chắc ─► xong
+        không ─► 4. mô hình nhỏ VIẾT LẠI câu (understand.ts) ─► quay về bước 2, luôn phải duyệt
+```
+
+- Trí nhớ ngắn hạn giữ việc vừa nói hoặc vừa được nhắc trong 2 giờ; "ừ" chỉ có hiệu lực 30 phút và chỉ khi có đúng một đề xuất. Nhiều việc cùng khớp thì hỏi lại. Trí nhớ nằm trong bộ nhớ tiến trình, mất khi khởi động lại.
+- Câu đính chính thay thế đề xuất đang chờ; đề xuất cũ khép lại với `decidedBy: "auto"` và không tính là từ chối.
+- `mentions_existing` dựa vào dữ liệu: câu nhắc trọn tên một việc đang mở mà lại bị đọc thành việc mới thì là dấu hiệu đọc sai.
+- Mô hình chỉ trả về tối đa 3 câu, không gọi công cụ, không quyết định. Tắt mặc định vì câu nói và tối đa 12 tên việc sẽ rời khỏi máy; bật bằng `NURA_AUTOPILOT_AI=on`. Giới hạn 50 lần mỗi ngày, chờ tối đa 5 giây, có nhớ đệm; lỗi hoặc không chắc thì giữ kết quả của luật.
+- Việc định kỳ đã lỡ quá 12 giờ và đề xuất có giờ đã qua hơn một ngày tự khép lại.
+
 ### Đội chuyên trách (`specialists.ts`)
 
 Mỗi agent là một hàm thuần nhận dữ liệu và trả về đề xuất kèm lý do; không có quyền ghi.

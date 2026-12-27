@@ -44,8 +44,10 @@ async function main() {
     throw new Error("research must not start here");
   };
   const counts = (r: { executed: number; pending: number }) => [r.executed, r.pending];
-  const reset = () =>
-    client.batch(["autopilot_actions", "autopilot_grants", "autopilot_routines", "life_items", "autopilot_deliveries"].map((t) => `DELETE FROM ${t}`));
+  const reset = () => {
+    delete (globalThis as { __nuraFocus?: unknown }).__nuraFocus;
+    return client.batch(["autopilot_actions", "autopilot_grants", "autopilot_routines", "life_items", "autopilot_deliveries"].map((t) => `DELETE FROM ${t}`));
+  };
 
   process.stdout.write("\n=== Nura Autopilot Contract Tests ===\n");
 
@@ -237,11 +239,11 @@ async function main() {
       const fifthDay = later(5 * 86_400);
       await Promise.all([service.loadSnapshot(fifthDay), service.loadSnapshot(fifthDay)]);
       const made = (await service.loadSnapshot(fifthDay)).agenda.filter((x) => x.routineId);
-      assert.deepEqual(made.map((x) => x.dueAt), [vn("2026-12-27T20:00"), vn("2026-12-28T20:00")]);
+      assert.deepEqual(made.map((x) => x.dueAt), [vn("2026-12-28T20:00")], "yesterday's missed one is closed");
       await service.undoAction(suggestion.id, fifthDay);
       const stopped = await service.loadSnapshot(fifthDay);
       assert.equal(stopped.routines.length, 0);
-      assert.deepEqual(stopped.agenda.filter((x) => x.routineId).map((x) => x.dueAt), [vn("2026-12-27T20:00")]);
+      assert.deepEqual(stopped.agenda.filter((x) => x.routineId), []);
     }
   });
 
@@ -771,6 +773,156 @@ async function main() {
     await service.loadSnapshot(NOW);
     const expired = await service.loadSnapshot(later(4 * 86_400));
     assert.deepEqual([expired.pending.length, expired.team[0].quiet, expired.team[0].proposed], [0, false, 1]);
+  });
+
+  /** Plays a conversation; each line is [what is said, expected agenda or reply]. */
+  async function talk(lines: Array<[say: string, expect: unknown[][] | RegExp]>, approve = true) {
+    let t = 1;
+    for (const [text, expected] of lines) {
+      const r = await service.captureText(text, noResearch, later((t += 5)), null);
+      if (expected instanceof RegExp) {
+        assert.match(r.answers.join("\n"), expected, text);
+        assert.equal(r.actions.length, 0, text);
+        continue;
+      }
+      if (approve) for (const a of r.actions) await service.approveAction(a.id, noResearch, later((t += 1)));
+      assert.deepEqual(await agenda(), expected, text);
+    }
+  }
+  const at = (title: string, time: string) => [title, vn(time)];
+
+  await check("context: short remarks lean on what was just said", async () => {
+    await reset();
+    await talk([
+      ["mai 9h họp với Lan", [at("họp với Lan", "2026-12-24T09:00")]],
+      ["dời nó sang 10h", [at("họp với Lan", "2026-12-24T10:00")]],
+      ["à nhầm, 11h", [at("họp với Lan", "2026-12-24T11:00")]],
+      ["chuyển sang thứ 6 nhé", [at("họp với Lan", "2026-12-25T11:00")]],
+      ["huỷ cái đó đi", []],
+    ]);
+    await reset();
+    await talk([
+      ["gửi hợp đồng sáng mai", [at("gửi hợp đồng", "2026-12-24T08:00")]],
+      ["xong rồi", []],
+      ["huỷ cuộc họp đó", /việc nào/],
+    ]);
+  });
+
+  await check("context: a correction replaces the waiting proposal instead of adding a second one", async () => {
+    await reset();
+    const waiting = async () => (await service.loadSnapshot(NOW)).pending.map((p) => [p.payload.title, p.payload.dueAt, p.payload.amountVnd]);
+    const say = (text: string, s: number) => service.captureText(text, noResearch, later(s), null);
+    await say("mai 9h họp với Lan", 1);
+    await say("nhầm, 10h", 2);
+    assert.deepEqual(await waiting(), [["họp với Lan", vn("2026-12-24T10:00"), null]]);
+    await say("à không, họp với Nam", 3);
+    assert.deepEqual(await waiting(), [["họp với Nam", vn("2026-12-24T10:00"), null]]);
+    const yes = await say("ừ", 4);
+    assert.deepEqual([yes.decided?.action, await waiting(), await agenda()], ["approve", [], [["họp với Nam", vn("2026-12-24T10:00")]]]);
+    await say("mua sách 120k", 5);
+    await say("nhầm 150k", 6);
+    assert.equal((await waiting())[0][2], 150_000);
+    assert.equal((await say("thôi", 7)).decided?.action, "reject");
+    assert.equal((await service.loadSnapshot(NOW)).trust.find((x) => x.kind === "event")!.streak, 1, "a correction is not a refusal");
+  });
+
+  await check("context: never guesses between several things, or from something old or unsaid", async () => {
+    await reset();
+    const say = (text: string, now: Date) => service.captureText(text, noResearch, now, null);
+    for (const text of ["ừ", "xong rồi", "dời nó sang 10h", "huỷ đi"]) assert.match((await say(text, NOW)).answers[0], /việc nào/, text);
+    await say("mai 9h họp với Lan; mai 14h họp với Nam", NOW);
+    assert.match((await say("ừ", later(5))).answers[0], /2 đề xuất/);
+    assert.match((await say("dời nó sang 10h", later(6))).answers[0], /họp với Lan, họp với Nam/);
+    await reset();
+    await say("mai 9h họp với Lan", NOW);
+    assert.match((await say("ừ", later(31 * 60))).answers[0], /Không có đề xuất/);
+    assert.match((await say("huỷ đi", later(3 * 3600))).answers[0], /việc nào/);
+    assert.equal((await service.loadSnapshot(NOW)).pending.length, 1);
+    // Sentences of their own, though they start like a remark.
+    for (const text of ["không ăn tối 8h", "được tặng sách", "xong việc nhà trước 20h"]) {
+      assert.notEqual((await say(text, later(10))).actions.length, 0, text);
+    }
+  });
+
+  await check("context: follow-up questions, reminders and related words", async () => {
+    await seedItems("mua sách 120k; uống cà phê 45k; hôm qua uống cà phê 30k; mai 14h họp với Lan; thứ 6 9h khám răng");
+    await talk([
+      ["hôm nay tiêu bao nhiêu?", /165\.000đ/],
+      ["còn hôm qua?", /30\.000đ/],
+      ["thế còn cà phê thì sao?", /Hôm qua .*30\.000đ khớp với “cà phê”/],
+      ["còn tháng này?", /75\.000đ khớp với “cà phê”/],
+      ["mai có gì?", /họp với Lan/],
+      ["còn thứ 6?", /khám răng/],
+      ["gặp Lan khi nào?", /họp với Lan: 14:00 mai/],
+    ]);
+    const { actions } = await service.captureText("huỷ buổi gặp Lan", noResearch, later(90), null);
+    assert.deepEqual(actions.map((x) => [x.payload.change?.op, x.payload.title]), [["cancel", "họp với Lan"]]);
+    const c = await companion();
+    const due = new Date(vn("2026-12-25T08:55"));
+    await c.bot.speakIfNeeded(due);
+    await c.say("xong rồi", due);
+    const ids = (await service.loadSnapshot(due)).pending.filter((p) => p.payload.change?.op === "done");
+    assert.deepEqual(ids.map((p) => p.payload.title), ["khám răng"], "the reminder is what 'xong rồi' answers");
+  });
+
+  await check("understanding: everyday ways to say it, and doubt when the user's own items are mentioned", async () => {
+    await seedItems("mai 9h họp với Lan; mai 14h khám răng; mua sữa");
+    const cases: Array<[string, string, string?]> = [
+      ["lùi họp với Lan xuống 10h", "move"], ["khám răng chuyển qua chiều thứ 6", "move"], ["thôi không họp với Lan nữa", "cancel"],
+      ["đã mua sữa", "done"], ["mua được sữa rồi nhé", "done"], ["mai bận gì không", "answer"], ["chừng nào họp với Lan?", "answer"],
+      ["lịch hôm nay", "answer"], ["tổng chi tháng này", "answer"], ["trưa nay ăn bún hết 60k", "expense"],
+      ["cứ 7h tối là học bài", "routine", "0 19 * * *"], ["mỗi sáng thứ 7 chạy bộ 6h", "routine", "0 6 * * 6"],
+      ["mùng 1 hàng tháng cúng rằm", "routine", "0 8 1 * *"], ["8 rưỡi sáng mai đi siêu thị", "event"],
+      ["đẩy họp với Lan sang thứ 6", "?"], ["bữa khám răng huỷ giùm mình", "?"], ["khám răng để tuần sau đi", "?"],
+    ];
+    for (const [text, expected, cron] of cases) {
+      const { actions, answers } = await service.captureText(text, noResearch, later(5), null);
+      const p = actions[0]?.payload;
+      const got = answers.length > 0 ? "answer" : (p?.change?.op ?? (p!.reasons.includes("mentions_existing") ? "?" : p!.kind));
+      assert.equal(got, expected, text);
+      if (cron) assert.equal(p.cron, cron, text);
+    }
+    assert.equal(parseCapture("nhắc anh Minh gửi hợp đồng 4h chiều nay", NOW)[0].title, "nhắc anh Minh gửi hợp đồng");
+  });
+
+  await check("model help: off by default, only when rules are unsure, and never trusted blindly", async () => {
+    const { aiEnabled, rewrite, buildPrompt, MAX_REWRITES_PER_DAY } = await import("./understand");
+    assert.deepEqual([aiEnabled({}), aiEnabled({ NURA_AUTOPILOT_AI: "" }), aiEnabled({ NURA_AUTOPILOT_AI: "on" })], [false, false, true]);
+    await seedItems("mai 9h họp với Lan; mai 14h khám răng");
+    let calls = 0;
+    const model = (...sentences: string[]) => async () => ((calls += 1), { sentences });
+    const say = (text: string, ask: () => Promise<unknown>) => service.captureText(text, noResearch, later(5), ask);
+
+    await say("mai 10h gọi khách", model("huỷ họp với Lan"));
+    assert.equal(calls, 0, "a clear sentence costs nothing");
+    const [helped] = (await say("chắc bữa mai khỏi qua chỗ nha sĩ quá", model("huỷ khám răng"))).actions;
+    assert.deepEqual([helped.status, helped.payload.change?.op, helped.payload.title, helped.payload.reasons], ["pending", "cancel", "khám răng", ["rephrased"]]);
+    await say("chắc bữa mai khỏi qua chỗ nha sĩ quá", model("huỷ khám răng"));
+    assert.equal(calls, 1, "the same sentence is not paid for twice");
+    assert.match((await say("dạo này ví mình mỏng đi cỡ nào", model("tháng này tiêu bao nhiêu?"))).answers[0], /Tôi hiểu là/);
+
+    const kept = "trời hôm nay đẹp quá nhỉ";
+    let variant = 0;
+    for (const bad of [model(), model("nghiên cứu giá vàng"), model("abc xyz"), async () => ({ sentences: "x" }), async () => { throw new Error("down"); }]) {
+      const [a] = (await say(`${kept} ${(variant += 1)}`, bad)).actions;
+      assert.ok(a.payload.title.startsWith(kept.slice(0, 5)) && !a.payload.reasons.includes("rephrased"), "falls back to the user's own words");
+    }
+    const prompt = buildPrompt("x".repeat(2000), Array.from({ length: 50 }, (_, i) => `việc ${i} ${"y".repeat(100)}`), NOW);
+    assert.ok(prompt.length < 1500, `prompt is bounded: ${prompt.length}`);
+    const day = new Date(vn("2027-02-01T09:00"));
+    let paid = 0;
+    for (let i = 0; i < MAX_REWRITES_PER_DAY + 10; i += 1) await rewrite(`câu ${i}`, [], day, async () => ((paid += 1), { sentences: [] }));
+    assert.equal(paid, MAX_REWRITES_PER_DAY);
+  });
+
+  await check("passing time: missed routines and expired proposals do not pile up", async () => {
+    await seedItems("uống thuốc mỗi ngày 21h");
+    for (let d = 0; d < 10; d += 1) await service.loadSnapshot(later(d * 86_400));
+    assert.equal((await service.loadSnapshot(later(9 * 86_400))).agenda.length, 1);
+    await reset();
+    await service.captureText("mai 9h họp với Lan; mua sách 120k", noResearch, NOW);
+    assert.deepEqual((await service.loadSnapshot(later(5 * 86_400))).pending.map((p) => p.kind), ["expense"], "a past expense can still be agreed to");
+    assert.deepEqual(parseCapture("gọi mẹ 20h tối nay", NOW).map((p) => [p.title, p.dueAt]), [["gọi mẹ", vn("2026-12-23T20:00")]]);
   });
 
   client.close();

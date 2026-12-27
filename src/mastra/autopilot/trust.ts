@@ -20,6 +20,8 @@ export interface TrustEvidence {
 export function approvalStreak(history: readonly TrustEvidence[]): number {
   let streak = 0;
   for (const action of history) {
+    // Closed by the system (expired, corrected, another option chosen): not a verdict.
+    if (action.status === "rejected" && action.decidedBy === "auto") continue;
     if (action.status === "rejected" || action.status === "undone") break;
     if (action.status === "executed" && action.decidedBy === "human") streak += 1;
   }

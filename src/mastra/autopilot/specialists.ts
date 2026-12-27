@@ -279,7 +279,9 @@ export function convene(context: Context, history: readonly TeamHistory[]): Arra
     if (isQuiet(by, history, context.now)) continue;
     try {
       // One voice each, so no part of life drowns out the others.
-      const first = SPECIALISTS[by](context).find((p) => !known.has(`${by}:${p.key}`));
+      const first = SPECIALISTS[by](context).find(
+        (p) => !known.has(`${by}:${p.key}`) && !chosen.some((c) => c.payload.dueAt !== null && c.payload.dueAt === p.payload.dueAt),
+      );
       if (first) chosen.push({ ...first, by });
     } catch (err) {
       // One broken specialist must not silence the rest.

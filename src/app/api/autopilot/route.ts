@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
       case "capture": {
         const result = await captureText(command.text, research);
         answers = result.answers;
-        detail = { executed: result.executed, pending: result.pending, answered: answers.length };
+        detail = { executed: result.executed, pending: result.pending, answered: answers.length, ...(result.decided && { decided: result.decided }) };
         break;
       }
       case "approve":

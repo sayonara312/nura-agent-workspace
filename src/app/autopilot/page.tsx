@@ -7,6 +7,7 @@ import { WorkspaceShell } from "@/components/workspace-shell";
 import { useI18n } from "@/i18n/context";
 import { previewCapture, splitCapture } from "@/mastra/autopilot/parser";
 import type { ActionView, AutopilotSnapshot, TrustView } from "@/mastra/autopilot/service";
+import { needsContext } from "@/mastra/autopilot/context";
 import { parseQuestion } from "@/mastra/autopilot/questions";
 import { AUTOPILOT_TIME_ZONE } from "@/mastra/autopilot/time";
 import type { ActionKind, ActionPayload, SpecialistId, UncertaintyReason } from "@/mastra/autopilot/types";
@@ -60,6 +61,8 @@ export default function AutopilotPage() {
     amount_only: a.reasonAmountOnly,
     missing_day: a.reasonMissingDay,
     not_new: a.reasonNotNew,
+    rephrased: a.reasonRephrased,
+    mentions_existing: a.reasonMentionsExisting,
   };
 
   const money = (value: number) => `${value.toLocaleString(intlLocale)}đ`;
@@ -189,7 +192,7 @@ export default function AutopilotPage() {
   }
 
   function outcome(action: ActionView): string {
-    if (action.status === "rejected") return a.statusRejected;
+    if (action.status === "rejected") return action.decidedBy === "auto" ? a.statusClosed : a.statusRejected;
     if (action.status === "undone") return a.statusUndone;
     return action.decidedBy === "auto" ? a.byAuto : a.byHuman;
   }
@@ -270,7 +273,7 @@ export default function AutopilotPage() {
                 onChange={(e) => {
                   setText(e.target.value);
                   const now = new Date();
-                  const things = splitCapture(e.target.value).filter((s) => !parseQuestion(s, now));
+                  const things = splitCapture(e.target.value).filter((s) => !parseQuestion(s, now) && !needsContext(s));
                   setPreview(previewCapture(things.join("\n"), now));
                 }}
                 onKeyDown={(e) => {

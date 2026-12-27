@@ -1,7 +1,7 @@
 /** Questions about the user's own data: recognised by rules, answered from the rows, never guessed. */
 import type { LifeItemRow } from "@/db/schema";
 import { money, pad, when } from "./format";
-import { foldVietnamese, normalizeTitle, readDay } from "./parser";
+import { foldVietnamese, readDay, titleHas } from "./parser";
 import { localDay, localParts } from "./time";
 
 export type Question =
@@ -10,16 +10,21 @@ export type Question =
   | { type: "when"; words: string[] };
 
 const HOURS: Record<string, [number, number]> = { "sáng": [5, 11], "trưa": [11, 14], "chiều": [12, 18], "tối": [18, 24] };
-const SPEND = /\b(tieu|chi|xai|ton)\b.*\b(bao nhieu|het may)\b|\bbao nhieu tien\b/;
+const SPEND = /\b(tieu|chi|xai|ton)\b.*\b(bao nhieu|het may|nhieu (?:chua|khong|ko))\b|\bbao nhieu tien\b/;
+const TOTAL = /^(tong chi|chi tieu)\b/;
 const FREE = /\b(ranh|ban) (khong|ko)\b|\bco (ranh|ban)\b/;
-const AGENDA = /\b(co|lam|phai lam)( viec| lich)? (gi|nhung gi)\b/;
-const WHEN = /\b(khi nao|luc nao|may gio|bao gio|ngay nao|hom nao)\b/;
+const AGENDA = /\b(co|lam|phai lam|ban|con)( viec| lich| hen)? (gi|nhung gi)\b|^(xem )?lich (hom|ngay|mai|tuan|thu|chu)\b/;
+const WHEN = /\b(khi nao|chung nao|luc nao|may gio|bao gio|ngay nao|hom nao)\b/;
 const FILLER = new Set(
   ("toi minh da dang se la thi co cho vao luc het may bao nhieu tien tieu chi xai ton roi vay the nhi khi nao gio ngay hom nay qua " +
-    "tuan thang nay truoc sau lich viec cuoc voi can phai mua tong cong").split(" "),
+    "tong chung nhieu chua khong ko tuan thang nay truoc sau lich viec cuoc voi can phai mua cong").split(" "),
 );
 
-const wordsOf = (folded: string) => (folded.replace(/\btat ca\b/g, " ").match(/[a-z0-9]+/g) ?? []).filter((w) => !FILLER.has(w));
+/** `text` keeps the accents, so "chợ" is not mistaken for "cho". */
+const wordsOf = (folded: string, text: string) =>
+  [...folded.replace(/\btat ca\b/g, "      ").matchAll(/[a-z0-9]+/g)]
+    .filter((m) => !FILLER.has(m[0]) || text.slice(m.index, m.index + m[0].length) === "chợ")
+    .map((m) => m[0]);
 
 export function parseQuestion(raw: string, now: Date): Question | null {
   const text = raw.normalize("NFC").trim().toLowerCase();
@@ -31,8 +36,8 @@ export function parseQuestion(raw: string, now: Date): Question | null {
   const monday = today - ((weekday + 6) % 7);
   const monthStart = today - date + 1;
 
-  if (SPEND.test(folded)) {
-    const words = wordsOf(folded);
+  if (SPEND.test(folded) || TOTAL.test(folded)) {
+    const words = wordsOf(folded, text);
     // Folding keeps indices, so the user's own accents can be quoted back.
     const about = words.map((w) => text.slice(folded.search(new RegExp(`\\b${w}\\b`))).slice(0, w.length)).join(" ");
     if (/\btuan truoc\b/.test(folded)) return { type: "spend", from: monday - 7, to: monday - 1, label: "Tuần trước", words, about };
@@ -63,7 +68,7 @@ export function parseQuestion(raw: string, now: Date): Question | null {
   }
 
   if (WHEN.test(folded)) {
-    const words = wordsOf(folded);
+    const words = wordsOf(folded, text);
     return words.length > 0 ? { type: "when", words } : null;
   }
   return null;
@@ -71,10 +76,7 @@ export function parseQuestion(raw: string, now: Date): Question | null {
 
 /** `items` must include routine occurrences for the period asked about. */
 export function answer(question: Question, items: readonly LifeItemRow[], now: Date): string {
-  const fits = (item: LifeItemRow, words: string[]) => {
-    const have = new Set(normalizeTitle(item.title).split(" "));
-    return words.every((w) => have.has(w));
-  };
+  const fits = (item: LifeItemRow, words: string[]) => titleHas(item.title, words, true);
 
   if (question.type === "spend") {
     const { from, to, label, words } = question;
