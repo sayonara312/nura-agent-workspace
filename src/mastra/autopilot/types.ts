@@ -46,6 +46,8 @@ export const actionPayloadSchema = z.object({
   cron: z.string().max(80).nullable(),
   reasons: z.array(z.enum(UNCERTAINTY_REASONS)).max(UNCERTAINTY_REASONS.length),
   change: changeSchema.optional(),
+  /** The template this came from or would teach; approving keeps it, refusing forgets it. */
+  phrase: z.object({ pattern: z.string().min(1).max(200), meaning: z.string().min(1).max(200) }).optional(),
   /** Set when a specialist proposed this, with its reason in plain words. */
   by: z.object({ id: z.enum(SPECIALIST_IDS), why: z.string().min(1).max(500) }).optional(),
 });

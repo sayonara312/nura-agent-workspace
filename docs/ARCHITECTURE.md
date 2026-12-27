@@ -129,6 +129,8 @@ Việc bị dời từ 3 lần, hoặc không hạn và chờ từ 3 ngày, đư
 
 ### Hiểu câu nói: rẻ trước, đắt sau
 
+![Bức tranh hệ thống Autopilot](autopilot-system.svg)
+
 ```text
 câu nói
   ─► 1. nối tiếp (context.ts)      "ừ", "xong rồi", "dời nó sang 10h", "à nhầm, 50k", "còn tuần trước?"
@@ -138,6 +140,7 @@ câu nói
         không ─► 4. mô hình nhỏ VIẾT LẠI câu (understand.ts) ─► quay về bước 2, luôn phải duyệt
 ```
 
+- Trước khi gọi mô hình, câu chưa hiểu được so với các khuôn người dùng đã dạy (`phrases.ts`, bảng `autopilot_phrases`). Khuôn sinh ra khi một câu mơ hồ được nói lại rõ trong 10 phút và người dùng duyệt; tên việc thành `{x}`, thời gian thành `{t}`. Từ chối hoặc hoàn tác thì quên. Khuôn chỉ tạo ra thay đổi trên việc có thật và luôn phải duyệt.
 - Trí nhớ ngắn hạn giữ việc vừa nói hoặc vừa được nhắc trong 2 giờ; "ừ" chỉ có hiệu lực 30 phút và chỉ khi có đúng một đề xuất. Nhiều việc cùng khớp thì hỏi lại. Trí nhớ nằm trong bộ nhớ tiến trình, mất khi khởi động lại.
 - Câu đính chính thay thế đề xuất đang chờ; đề xuất cũ khép lại với `decidedBy: "auto"` và không tính là từ chối.
 - `mentions_existing` dựa vào dữ liệu: câu nhắc trọn tên một việc đang mở mà lại bị đọc thành việc mới thì là dấu hiệu đọc sai.

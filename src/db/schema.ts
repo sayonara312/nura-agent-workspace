@@ -361,6 +361,17 @@ export const autopilotDeliveries = sqliteTable("autopilot_deliveries", {
   createdAt: text("created_at").notNull(),
 });
 
+/** 23) autopilot_phrases: Sentence templates the user has taught Autopilot. */
+export const autopilotPhrases = sqliteTable("autopilot_phrases", {
+  id: text("id").primaryKey(),
+  /** Accent-free, with {x} for an item and {t} for a time. */
+  pattern: text("pattern").notNull().unique(),
+  meaning: text("meaning").notNull(),
+  uses: integer("uses").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export type AutopilotPhraseRow = typeof autopilotPhrases.$inferSelect;
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;

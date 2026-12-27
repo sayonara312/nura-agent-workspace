@@ -206,7 +206,7 @@ async function main() {
     assert.equal(Number(citCount.rows[0]?.cnt ?? 0), 1, "Duplicate research_citations row detected on retry");
   });
 
-  await check("zero-secret sweep across all 22 SQLite tables finds 0 leaked sentinels", async () => {
+  await check("zero-secret sweep across all 23 SQLite tables finds 0 leaked sentinels", async () => {
     await appendAuditLog({
       actorRole: "infra",
       action: "hardening.secret_sweep",
@@ -232,7 +232,7 @@ async function main() {
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;`,
     );
     const tableNames = tablesRes.rows.map((r) => String(r.name));
-    assert.equal(tableNames.length, 22, `Expected 22 SQLite tables, got ${tableNames.length}`);
+    assert.equal(tableNames.length, 23, `Expected 23 SQLite tables, got ${tableNames.length}`);
 
     for (const table of tableNames) {
       const rows = await client.execute(`SELECT * FROM "${table}";`);

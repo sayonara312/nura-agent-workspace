@@ -5,9 +5,11 @@ import { db, ensureDbInitialized } from "@/db";
 import {
   autopilotActions,
   autopilotGrants,
+  autopilotPhrases,
   autopilotRoutines,
   lifeItems,
   type AutopilotActionRow,
+  type AutopilotPhraseRow,
   type AutopilotRoutineRow,
   type LifeItemRow,
 } from "@/db/schema";
@@ -35,6 +37,7 @@ import {
   type When,
 } from "./parser";
 import { completeQuestion, parseFollowUp } from "./context";
+import { applyPhrase, learnPhrase } from "./phrases";
 import { answer, parseQuestion, type Question } from "./questions";
 import type { Rewrite } from "./understand";
 import { EXPIRE_DAYS, convene, isQuiet, type TeamHistory } from "./specialists";
@@ -74,6 +77,7 @@ export interface AutopilotSnapshot {
   agenda: LifeItemRow[];
   stuck: StuckItem[];
   team: Array<{ id: SpecialistId; quiet: boolean; accepted: number; proposed: number }>;
+  phrases: AutopilotPhraseRow[];
   /** Where a stuck item would go now. `learned` = based on the user's own completions. */
   slot: { at: string; learned: boolean };
   notes: LifeItemRow[];
@@ -340,6 +344,69 @@ async function readByRules(segment: string, now: Date): Promise<Read> {
   return { found, reply: [], unsure: plainNote || found[0].reasons.some((r) => r === "not_new" || r === "mentions_existing") };
 }
 
+async function readByPhrase(segment: string, now: Date): Promise<Read | null> {
+  for (const phrase of await db.select().from(autopilotPhrases).orderBy(desc(autopilotPhrases.uses))) {
+    const sentence = applyPhrase(phrase, segment, now);
+    const read = sentence ? await readByRules(sentence, now) : null;
+    if (!read || read.found.length === 0 || read.found.some((p) => p.kind !== "change")) continue;
+    const { pattern, meaning } = phrase;
+    return {
+      ...read,
+      found: read.found.map((p) => ({ ...p, reasons: [...p.reasons, "rephrased" as const], phrase: { pattern, meaning } })),
+    };
+  }
+  return null;
+}
+
+const TEACH_WINDOW_MS = 10 * 60_000;
+
+/** "bữa khám răng huỷ giùm mình" was unclear; "huỷ khám răng" right after explains it. */
+async function teach(plain: string, found: ActionPayload[], now: Date): Promise<void> {
+  const { unclear } = focus();
+  if (!unclear || now.getTime() - unclear.at > TEACH_WINDOW_MS || found.length !== 1) return;
+  const [payload] = found;
+  if (!payload.change) return;
+  const phrase = learnPhrase(unclear.text, plain, payload.title, payload.change.op === "move", now);
+  if (!phrase) return;
+  payload.phrase = phrase;
+  // Said again more plainly, so the first attempt is no longer a question.
+  await db
+    .update(autopilotActions)
+    .set({ status: "rejected", decidedBy: "auto", resolvedAt: now.toISOString() })
+    .where(and(eq(autopilotActions.id, unclear.id), eq(autopilotActions.status, "pending")));
+}
+
+const MAX_PHRASES = 200;
+
+/** Learned only from what the user approved, and unlearned when they refuse or undo it. */
+async function settlePhrase({ phrase }: ActionPayload, right: boolean, now: Date): Promise<void> {
+  if (!phrase) return;
+  if (!right) {
+    await db.delete(autopilotPhrases).where(eq(autopilotPhrases.pattern, phrase.pattern));
+    return;
+  }
+  await db
+    .insert(autopilotPhrases)
+    .values({ id: crypto.randomUUID(), ...phrase, uses: 1, createdAt: now.toISOString() })
+    .onConflictDoUpdate({
+      target: autopilotPhrases.pattern,
+      set: { meaning: phrase.meaning, uses: sql`${autopilotPhrases.uses} + 1` },
+    });
+  const extra = await db
+    .select({ id: autopilotPhrases.id })
+    .from(autopilotPhrases)
+    .orderBy(desc(autopilotPhrases.uses), desc(autopilotPhrases.createdAt))
+    .limit(50)
+    .offset(MAX_PHRASES);
+  if (extra.length > 0) await db.delete(autopilotPhrases).where(inArray(autopilotPhrases.id, extra.map((e) => e.id)));
+}
+
+export async function forgetPhrase(id: string): Promise<void> {
+  await ensureDbInitialized();
+  const rows = await db.delete(autopilotPhrases).where(eq(autopilotPhrases.id, id)).returning();
+  if (rows.length === 0) throw new AutopilotError("NOT_ACTIONABLE", "Phrase not found.", 404);
+}
+
 /** Lets a small model rephrase, then reads the result by the same rules. Null keeps the first reading. */
 async function readWithHelp(segment: string, now: Date, ask?: Rewrite | null): Promise<Read | null> {
   if (ask === null || (ask === undefined && process.env.NURA_AUTOPILOT_AI === undefined)) return null;
@@ -370,11 +437,13 @@ interface Focus {
   ids: string[];
   at: number;
   question: { value: Question; at: number } | null;
+  /** A sentence that was not understood, in case the user explains it next. */
+  unclear: { text: string; id: string; at: number } | null;
 }
 
 /** What was last talked about. Shared through globalThis because Next bundles the web and Telegram separately. */
 const focus = () =>
-  ((globalThis as { __nuraFocus?: Focus }).__nuraFocus ??= { ids: [], at: 0, question: null });
+  ((globalThis as { __nuraFocus?: Focus }).__nuraFocus ??= { ids: [], at: 0, question: null, unclear: null });
 
 export function setFocus(ids: string[], now: Date): void {
   Object.assign(focus(), { ids, at: now.getTime() });
@@ -504,6 +573,7 @@ export async function captureText(
   // Redact before parsing so a pasted key never reaches the database.
   const payloads: ActionPayload[] = [];
   const answers: string[] = [];
+  let unclear: string | null = null;
   const segments = splitCapture(redactSecrets(text));
   // Only a message that is one short remark can lean on what was said before.
   const followUp = segments.length === 1 ? await followUpOn(segments[0], startResearch, now) : null;
@@ -514,8 +584,13 @@ export async function captureText(
   }
   for (const segment of followUp ? [] : segments) {
     const read = await readByRules(segment, now);
-    const better = read.unsure ? await readWithHelp(segment, now, ask) : null;
-    const { found, reply } = better ?? read;
+    // Cheapest first: what the user has taught, then the model.
+    const better = read.unsure ? ((await readByPhrase(segment, now)) ?? (await readWithHelp(segment, now, ask))) : null;
+    const { found, reply, unsure } = better ?? read;
+    if (segments.length === 1) {
+      if (unsure) unclear = segment;
+      else await teach(segment, found, now);
+    }
     payloads.push(...found);
     answers.push(...reply);
   }
@@ -543,6 +618,7 @@ export async function captureText(
     }
   }
   if (ids.length > 0) setFocus(ids, now);
+  focus().unclear = unclear && ids.length === 1 ? { text: unclear, id: ids[0], at: now.getTime() } : null;
   const rows = await db.select().from(autopilotActions).where(inArray(autopilotActions.id, ids));
   return { ...result, actions: ids.map((id) => toView(rows.find((row) => row.id === id)!)), answers };
 }
@@ -566,6 +642,7 @@ async function executeAction(id: string, by: "human" | "auto", startResearch: St
       .where(eq(autopilotActions.id, id));
     throw err;
   }
+  if (by === "human") await settlePhrase(toView(claimed).payload, true, now);
   return claimed.kind;
 }
 
@@ -582,6 +659,14 @@ export async function rejectAction(id: string, now = new Date()): Promise<Action
     .where(and(eq(autopilotActions.id, id), eq(autopilotActions.status, "pending")))
     .returning();
   if (!row) throw new AutopilotError("NOT_ACTIONABLE", "This proposal is no longer pending.", 409);
+  const { payload } = toView(row);
+  // Refusing one of several alternatives says the item was wrong, not the wording.
+  const siblings = payload.phrase
+    ? (await db.select().from(autopilotActions).where(eq(autopilotActions.kind, "change"))).filter(
+        (other) => other.id !== id && toView(other).payload.change?.group === payload.change?.group,
+      )
+    : [];
+  if (siblings.length === 0) await settlePhrase(payload, false, now);
   return row.kind;
 }
 
@@ -612,6 +697,7 @@ export async function undoAction(id: string, now = new Date()): Promise<ActionKi
         .where(eq(autopilotActions.id, id));
       throw new AutopilotError("SUPERSEDED", "This item changed again later. Undo the newer change first.", 409);
     }
+    await settlePhrase(payload, false, now);
     return row.kind;
   }
   await db.batch([
@@ -964,6 +1050,7 @@ export async function loadSnapshot(now = new Date()): Promise<AutopilotSnapshot>
     stuck: findStuck(items, now).slice(0, 3),
     slot,
     team,
+    phrases: await db.select().from(autopilotPhrases).orderBy(desc(autopilotPhrases.uses)).limit(20),
     notes,
     routines: routines.map((r) => ({
       ...r,

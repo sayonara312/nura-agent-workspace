@@ -50,6 +50,13 @@
       "when": 1797927722398,
       "tag": "0006_life_item_progress",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797927722399,
+      "tag": "0007_autopilot_phrases",
+      "breakpoints": true
     }
   ]
 }

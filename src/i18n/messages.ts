@@ -174,6 +174,13 @@ const vi = {
     focusClear: "Không có gì gấp.",
     spent: "Đã chi tháng này",
     spentBefore: "Cùng kỳ tháng trước",
+    phrasesTitle: "Cách nói riêng của bạn",
+    phrasesHint: "Khi tôi không hiểu, bạn nói lại rõ hơn rồi duyệt; tôi sẽ nhớ.",
+    phraseMeans: "nghĩa là",
+    phraseForget: "Quên câu này",
+    phraseLearns: "Duyệt thì tôi nhớ luôn cách nói này",
+    slotItem: "[việc]",
+    slotTime: "[lúc]",
     teamTitle: "Đội chuyên trách",
     teamHint: "Mỗi người để ý một phần. Cả đội nói tối đa 2 điều mỗi ngày.",
     teamPrep: "Người chuẩn bị",
@@ -704,6 +711,13 @@ export type Messages = {
     focusClear: string;
     spent: string;
     spentBefore: string;
+    phrasesTitle: string;
+    phrasesHint: string;
+    phraseMeans: string;
+    phraseForget: string;
+    phraseLearns: string;
+    slotItem: string;
+    slotTime: string;
     teamTitle: string;
     teamHint: string;
     teamPrep: string;
@@ -1239,6 +1253,13 @@ const en: Messages = {
     focusClear: "Nothing urgent.",
     spent: "Spent this month",
     spentBefore: "Same point last month",
+    phrasesTitle: "Your own phrases",
+    phrasesHint: "When I do not understand, say it more plainly and approve; I will remember.",
+    phraseMeans: "means",
+    phraseForget: "Forget this phrase",
+    phraseLearns: "Approve and I will remember this wording",
+    slotItem: "[item]",
+    slotTime: "[time]",
     teamTitle: "Specialists",
     teamHint: "Each watches one part. Together they speak at most twice a day.",
     teamPrep: "Preparer",

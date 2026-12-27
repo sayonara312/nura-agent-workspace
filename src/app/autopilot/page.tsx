@@ -14,7 +14,7 @@ import type { ActionKind, ActionPayload, SpecialistId, UncertaintyReason } from 
 
 type Command =
   | { action: "capture"; text: string }
-  | { action: "approve" | "reject" | "undo" | "schedule" | "drop"; id: string }
+  | { action: "approve" | "reject" | "undo" | "schedule" | "drop" | "forget_phrase"; id: string }
   | { action: "set_done"; id: string; done: boolean }
   | { action: "set_autonomy"; kind: ActionKind; auto: boolean };
 
@@ -191,6 +191,8 @@ export default function AutopilotPage() {
     return { cancel: a.opCancel, move: a.opMove, done: a.opDone }[p.change.op];
   }
 
+  const slots = (template: string) => template.replace("{x}", a.slotItem).replace("{t}", a.slotTime);
+
   function outcome(action: ActionView): string {
     if (action.status === "rejected") return action.decidedBy === "auto" ? a.statusClosed : a.statusRejected;
     if (action.status === "undone") return a.statusUndone;
@@ -366,6 +368,9 @@ export default function AutopilotPage() {
                                 <p className="text-xs text-ink-faint">
                                   {[label(action.payload), facts(action.payload)].filter(Boolean).join(" · ")}
                                 </p>
+                                {action.payload.phrase && !data.phrases.some((p) => p.pattern === action.payload.phrase!.pattern) && (
+                                  <p className="mt-1 text-xs text-ink-muted">{a.phraseLearns}</p>
+                                )}
                                 {action.payload.by && (
                                   <p className="mt-1 text-xs text-ink-muted">{action.payload.by.why}</p>
                                 )}
@@ -579,6 +584,33 @@ export default function AutopilotPage() {
                         </ul>
                       )}
                     </section>
+
+                    {data.phrases.length > 0 && (
+                      <section>
+                        <h2 className={HEADING}>{a.phrasesTitle}</h2>
+                        <p className="mt-1 text-xs text-ink-faint">{a.phrasesHint}</p>
+                        <ul className="mt-2 space-y-2">
+                          {data.phrases.map((phrase) => (
+                            <li key={phrase.id} className="flex items-start justify-between gap-3 text-sm">
+                              <span className="min-w-0 break-words text-ink-muted">
+                                {slots(phrase.pattern)} <span className="text-ink-faint">{a.phraseMeans}</span>{" "}
+                                <span className="text-ink">{slots(phrase.meaning)}</span>
+                              </span>
+                              <button
+                                type="button"
+                                disabled={busy !== null}
+                                aria-label={`${a.phraseForget}: ${slots(phrase.pattern)}`}
+                                title={a.phraseForget}
+                                onClick={() => void send({ action: "forget_phrase", id: phrase.id })}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-faint hover:text-ink"
+                              >
+                                ×
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )}
 
                     {data.notes.length > 0 && (
                       <section>

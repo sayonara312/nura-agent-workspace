@@ -7,6 +7,7 @@ import {
   approveAction,
   captureText,
   dropItem,
+  forgetPhrase,
   loadSnapshot,
   rejectAction,
   scheduleItem,
@@ -25,6 +26,7 @@ const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("undo"), id }),
   z.object({ action: z.literal("schedule"), id }),
   z.object({ action: z.literal("drop"), id }),
+  z.object({ action: z.literal("forget_phrase"), id }),
   z.object({ action: z.literal("set_done"), id, done: z.boolean() }),
   z.object({ action: z.literal("set_autonomy"), kind: z.enum(ACTION_KINDS), auto: z.boolean() }),
 ]);
@@ -90,6 +92,9 @@ export async function POST(request: NextRequest) {
         break;
       case "drop":
         await dropItem(command.id);
+        break;
+      case "forget_phrase":
+        await forgetPhrase(command.id);
         break;
       case "set_done":
         await setItemDone(command.id, command.done);

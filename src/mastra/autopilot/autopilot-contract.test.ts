@@ -46,7 +46,7 @@ async function main() {
   const counts = (r: { executed: number; pending: number }) => [r.executed, r.pending];
   const reset = () => {
     delete (globalThis as { __nuraFocus?: unknown }).__nuraFocus;
-    return client.batch(["autopilot_actions", "autopilot_grants", "autopilot_routines", "life_items", "autopilot_deliveries"].map((t) => `DELETE FROM ${t}`));
+    return client.batch(["autopilot_actions", "autopilot_grants", "autopilot_routines", "life_items", "autopilot_deliveries", "autopilot_phrases"].map((t) => `DELETE FROM ${t}`));
   };
 
   process.stdout.write("\n=== Nura Autopilot Contract Tests ===\n");
@@ -883,6 +883,43 @@ async function main() {
       if (cron) assert.equal(p.cron, cron, text);
     }
     assert.equal(parseCapture("nhắc anh Minh gửi hợp đồng 4h chiều nay", NOW)[0].title, "nhắc anh Minh gửi hợp đồng");
+  });
+
+  await check("phrases: explained once, understood for every other item, and forgotten when wrong", async () => {
+    await seedItems("mai 9h họp với Lan; mai 14h khám răng; mua sữa");
+    let t = 10;
+    const say = async (text: string) => (await service.captureText(text, noResearch, later((t += 5)), null)).actions;
+    const change = (a: Awaited<ReturnType<typeof say>>) => a.map((x) => [x.kind, x.payload.change?.op, x.payload.title]);
+    const phrases = async () => (await service.loadSnapshot(later(t))).phrases;
+
+    await say("bữa khám răng huỷ giùm mình");
+    const [explained] = await say("huỷ khám răng");
+    assert.deepEqual((await service.loadSnapshot(later(t))).pending.map((p) => p.id), [explained.id], "the unclear attempt is replaced");
+    assert.equal((await phrases()).length, 0, "nothing is learned before approval");
+    await service.approveAction(explained.id, noResearch, later((t += 1)));
+    assert.deepEqual((await phrases()).map((p) => [p.pattern, p.meaning]), [["bua {x} huy gium minh", "huỷ {x}"]]);
+
+    const reused = await say("Bữa họp với Lan huỷ giùm mình nhé");
+    assert.deepEqual(change(reused), [["change", "cancel", "họp với Lan"]]);
+    assert.deepEqual([reused[0].status, reused[0].payload.reasons], ["pending", ["rephrased"]]);
+    assert.equal((await say("bữa tiệc huỷ giùm mình"))[0].kind, "note", "an unknown item is never matched");
+    await service.rejectAction(reused[0].id, later((t += 1)));
+    assert.equal((await phrases()).length, 0, "a refusal forgets it");
+
+    // A move learns the time as a blank, and never a fixed one.
+    await say("đẩy họp với Lan sang thứ 6");
+    const [moved] = await say("dời họp với Lan sang thứ 6");
+    await service.approveAction(moved.id, noResearch, later((t += 1)));
+    assert.deepEqual((await phrases()).map((p) => [p.pattern, p.meaning]), [["day {x} sang {t}", "dời {x} sang {t}"]]);
+    await service.undoAction(explained.id, later((t += 1)));
+    const [other] = await say("đẩy khám răng sang 16h chủ nhật");
+    assert.deepEqual([other.payload.title, other.payload.dueAt], ["khám răng", vn("2026-12-27T16:00")]);
+
+    const { learnPhrase } = await import("./phrases");
+    for (const [unclear, plain, isMove] of [
+      ["đẩy khám răng đi chỗ khác", "dời khám răng sang 10h", true], ["khám răng", "huỷ khám răng", false],
+      ["mua cho mẹ hộp thuốc", "huỷ khám răng", false], ["khám {x} răng", "huỷ khám răng", false],
+    ] as const) assert.equal(learnPhrase(unclear, plain, "khám răng", isMove, NOW), null, unclear);
   });
 
   await check("model help: off by default, only when rules are unsure, and never trusted blindly", async () => {
