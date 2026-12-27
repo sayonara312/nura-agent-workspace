@@ -353,6 +353,12 @@ export const lifeItems = sqliteTable("life_items", {
   createdAt: text("created_at").notNull(),
 });
 
+/** 22) autopilot_deliveries: Messages already sent or received, so each happens once. */
+export const autopilotDeliveries = sqliteTable("autopilot_deliveries", {
+  key: text("key").primaryKey(),
+  createdAt: text("created_at").notNull(),
+});
+
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;

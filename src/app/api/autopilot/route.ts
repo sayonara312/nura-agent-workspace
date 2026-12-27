@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
-import { resolveRunMcpScope } from "@/mastra/auth/effective-mcp";
-import type { AgentRole } from "@/mastra/auth/scopes";
 import {
   AutopilotError,
   approveAction,
@@ -14,10 +12,8 @@ import {
   setItemDone,
   undoAction,
 } from "@/mastra/autopilot/service";
+import { ResearchRefusedError, startAutopilotResearch } from "@/mastra/autopilot/start-research";
 import { ACTION_KINDS } from "@/mastra/autopilot/types";
-import { checkLiveResearchReadiness } from "@/mastra/models/credentials";
-import { SAFE_PROMPT_LEAK_FALLBACK, isPromptExtractionAttempt } from "@/mastra/security/prompt-guard";
-import { submitResearchRun } from "@/worker/submit-research-run";
 
 const id = z.string().min(1).max(120);
 const commandSchema = z.discriminatedUnion("action", [
@@ -28,37 +24,6 @@ const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("set_done"), id, done: z.boolean() }),
   z.object({ action: z.literal("set_autonomy"), kind: z.enum(ACTION_KINDS), auto: z.boolean() }),
 ]);
-
-class ResearchRefusedError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-  }
-}
-
-/** Same gates as POST /api/research: leak guard, live keys, role-scoped MCP servers. */
-async function startResearch(query: string, role: AgentRole): Promise<string> {
-  if (isPromptExtractionAttempt(query)) {
-    throw new ResearchRefusedError("PROMPT_EXTRACTION_BLOCKED", SAFE_PROMPT_LEAK_FALLBACK, 400);
-  }
-  const readiness = checkLiveResearchReadiness();
-  if (!readiness.ready) throw new ResearchRefusedError("LIVE_KEYS_MISSING", readiness.message, 503);
-  const { runId } = await submitResearchRun({
-    job: { query, maxSubAgents: 3, mode: "live", role, allowedMcpServers: resolveRunMcpScope(role, undefined) },
-    audit: (run) =>
-      appendAuditLog({
-        actorRole: role,
-        action: "run.created",
-        targetType: "research_run",
-        targetId: run,
-        detail: { mode: "live", maxSubAgents: 3, source: "autopilot" },
-      }),
-  });
-  return runId;
-}
 
 /** Personal data (agenda, spending), so reading needs the same permission as deciding. */
 export async function GET(request: NextRequest) {
@@ -95,14 +60,16 @@ export async function POST(request: NextRequest) {
   }
 
   const command = parsed.data;
-  const research = (query: string) => startResearch(query, auth.role);
+  const research = (query: string) => startAutopilotResearch(query, auth.role);
   // The audit trail records what happened, never the user's personal text.
   let detail: Record<string, unknown> = {};
   try {
     switch (command.action) {
-      case "capture":
-        detail = await captureText(command.text, research);
+      case "capture": {
+        const { executed, pending } = await captureText(command.text, research);
+        detail = { executed, pending };
         break;
+      }
       case "approve":
         detail = { kind: await approveAction(command.id, research) };
         break;

@@ -115,7 +115,21 @@ Văn bản ─► parser.ts (xác định, 0 token) ─► autopilot_actions (pe
 | Bấm duyệt đồng thời chỉ thực hiện một lần | `executeAction()` claim trước, hoàn nguyên khi lỗi |
 | Dữ liệu cá nhân: đọc và ghi đều cần `canDecideApprovals`; audit không chứa nội dung | `src/app/api/autopilot/route.ts` |
 
-Giới hạn hiện tại: parser chỉ hiểu tiếng Việt và múi giờ `Asia/Ho_Chi_Minh`; chưa gửi thông báo ra ngoài, việc đến hạn chỉ hiện khi mở trang; dữ liệu dùng chung cho cả workspace vì hệ thống chưa có danh tính người dùng.
+### Bạn đồng hành Telegram (`companion.ts`)
+
+Chạy cùng server qua `src/instrumentation.ts` khi có `NURA_AUTOPILOT_TELEGRAM_TOKEN`.
+
+| Bất biến | Cơ chế ép |
+|---|---|
+| Chỉ nghe một người: chat riêng, đúng `chat.id` và `from.id` của chủ; người khác không nhận phản hồi | `handle()` |
+| Mỗi lời nhắc, bản tin hay cập nhật chỉ xử lý một lần, kể cả khi khởi động lại hoặc chạy hai bản | `autopilot_deliveries`, `claim()` |
+| Gửi lỗi thì nhả khoá để lần sau gửi lại | `sendOnce()` |
+| Vai trò cao nhất là `infra`, không bao giờ `admin` | `COMPANION_ROLE` |
+| Token không lọt vào log lỗi | `call()` |
+
+Cài đặt: tạo bot riêng bằng @BotFather (Telegram chỉ cho một tiến trình nghe mỗi bot), đặt token trong `.env.local`, khởi động lại, gửi `/start` để biết chat ID, đặt `NURA_AUTOPILOT_TELEGRAM_CHAT_ID` rồi khởi động lại. Nội dung nhắn với bot đi qua máy chủ Telegram.
+
+Giới hạn hiện tại: parser chỉ hiểu tiếng Việt và múi giờ `Asia/Ho_Chi_Minh`; thông báo chỉ qua Telegram; dữ liệu dùng chung cho cả workspace vì hệ thống chưa có danh tính người dùng.
 
 ## 5. Cổng kiểm chứng & Biên giới trung thực (*Honest Floor*)
 

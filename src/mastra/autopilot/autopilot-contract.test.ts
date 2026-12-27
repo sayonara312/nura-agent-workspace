@@ -43,8 +43,9 @@ async function main() {
   const noResearch = async () => {
     throw new Error("research must not start here");
   };
+  const counts = (r: { executed: number; pending: number }) => [r.executed, r.pending];
   const reset = () =>
-    client.batch(["autopilot_actions", "autopilot_grants", "autopilot_routines", "life_items"].map((t) => `DELETE FROM ${t}`));
+    client.batch(["autopilot_actions", "autopilot_grants", "autopilot_routines", "life_items", "autopilot_deliveries"].map((t) => `DELETE FROM ${t}`));
 
   process.stdout.write("\n=== Nura Autopilot Contract Tests ===\n");
 
@@ -126,7 +127,7 @@ async function main() {
     await reset();
     await assert.rejects(service.setAutonomy("expense", true, NOW), /not earned/);
     for (let i = 0; i < 5; i += 1) {
-      assert.deepEqual(await service.captureText(`mua sách ${i + 1}0k`, noResearch, later(i)), { executed: 0, pending: 1 });
+      assert.deepEqual(counts(await service.captureText(`mua sách ${i + 1}0k`, noResearch, later(i))), [0, 1]);
       const { pending } = await service.loadSnapshot(later(i));
       await service.approveAction(pending[0].id, noResearch, later(i));
     }
@@ -137,7 +138,7 @@ async function main() {
     assert.equal(earned.briefing.spentThisMonth, 150_000);
 
     await service.setAutonomy("expense", true, later(6));
-    assert.deepEqual(await service.captureText("mua bút 20k; cà phê 45k", noResearch, later(7)), { executed: 1, pending: 1 });
+    assert.deepEqual(counts(await service.captureText("mua bút 20k; cà phê 45k", noResearch, later(7))), [1, 1]);
     const acted = await service.loadSnapshot(later(7));
     assert.equal(acted.activity[0].decidedBy, "auto");
     assert.equal(acted.briefing.spentThisMonth, 170_000);
@@ -271,6 +272,153 @@ async function main() {
     assert.equal((await call("POST", "admin", { action: "capture", text: " ; " })).status, 400);
     assert.equal((await call("POST", "admin", { action: "drop" })).status, 400);
     assert.equal((await client.execute("SELECT id FROM autopilot_actions")).rows.length, 0);
+  });
+
+  // --- Telegram companion: a fake Bot API records every call ---------------
+  const OWNER = 4242;
+  const TOKEN = "777000:fake-token-for-contract-test";
+  type Sent = { method: string; body: { chat_id?: number; text?: string; reply_markup?: { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> } } };
+  async function companion(ownerId: number | null = OWNER, startResearch: (q: string) => Promise<string> = noResearch) {
+    const { TelegramCompanion } = await import("./companion");
+    const sent: Sent[] = [];
+    const state = { down: false, update: 1 };
+    const fetchImpl = (async (url: string, init: { body: string }) => {
+      if (state.down) throw new Error(`connect failed ${url}`);
+      sent.push({ method: String(url).split("/").pop()!, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ ok: true, result: [] }));
+    }) as unknown as typeof fetch;
+    const bot = new TelegramCompanion({ token: TOKEN, ownerId, fetchImpl, startResearch });
+    const say = (text: string, now = NOW, from = OWNER, type = "private") =>
+      bot.handle({ update_id: state.update++, message: { message_id: 1, text, chat: { id: from, type }, from: { id: OWNER } } }, now);
+    const tap = (label: string, now = NOW, from = OWNER) => {
+      const last = sent.filter((s) => s.body.reply_markup).at(-1)!;
+      const button = last.body.reply_markup!.inline_keyboard.flat().find((b) => b.text.includes(label));
+      assert.ok(button, `no button "${label}"`);
+      assert.ok(Buffer.byteLength(button.callback_data) <= 64, "Telegram allows 64 bytes");
+      return bot.handle(
+        { update_id: state.update++, callback_query: { id: "q", from: { id: from }, data: button.callback_data,
+          message: { message_id: 1, text: last.body.text, chat: { id: OWNER, type: "private" }, reply_markup: last.body.reply_markup } } },
+        now,
+      );
+    };
+    return { bot, sent, state, say, tap, texts: () => sent.filter((s) => s.method === "sendMessage").map((s) => s.body.text!) };
+  }
+
+  await check("companion: strangers and groups get silence; setup mode only tells the chat ID", async () => {
+    await reset();
+    const c = await companion();
+    await c.say("mua sữa", NOW, 999);
+    await c.say("mua sữa", NOW, OWNER, "group");
+    await c.say("mua sữa");
+    const before = c.sent.length;
+    await c.tap("mua sữa", NOW, 999);
+    assert.equal(c.sent.length, before);
+    assert.equal((await service.loadSnapshot(NOW)).pending.length, 1);
+    const setup = await companion(null);
+    await setup.say("mua sữa");
+    await setup.say("/start");
+    assert.equal(setup.texts().length, 1);
+    assert.match(setup.texts()[0], /4242/);
+    const { resolveCompanionOptions } = await import("./companion");
+    assert.equal(resolveCompanionOptions({}), null);
+    assert.throws(() => resolveCompanionOptions({ NURA_AUTOPILOT_TELEGRAM_TOKEN: "x", NURA_AUTOPILOT_TELEGRAM_CHAT_ID: "-100123" }), /private chat/);
+  });
+
+  await check("companion: capture, approve, earn, grant, act alone and undo, all from chat", async () => {
+    await reset();
+    const c = await companion();
+    for (let i = 0; i < 5; i += 1) {
+      await c.say(`mua sách ${i + 1}0k`, later(i * 2));
+      await c.tap("mua sách", later(i * 2 + 1));
+    }
+    assert.match(c.texts().at(-1)!, /5 lần liên tiếp/);
+    await c.tap("Cho phép tự làm", later(20));
+    await c.say("mua bút 20k", later(21));
+    assert.match(c.texts().at(-1)!, /^Đã làm:\n✓ mua bút/);
+    await c.tap("Hoàn tác", later(22));
+    const snapshot = await service.loadSnapshot(later(23));
+    assert.equal(snapshot.trust.find((x) => x.kind === "expense")!.level, "ask");
+    assert.equal(snapshot.briefing.spentThisMonth, 150_000);
+  });
+
+  await check("companion: deciding one proposal keeps the buttons of the others", async () => {
+    await reset();
+    const c = await companion();
+    await c.say("mua sữa; gọi mẹ");
+    await c.tap("mua sữa");
+    const edit = c.sent.find((s) => s.method === "editMessageText")!;
+    assert.deepEqual(edit.body.reply_markup!.inline_keyboard.map((r) => r[0].text), ["↩ Hoàn tác: mua sữa", "✓ gọi mẹ"]);
+  });
+
+  await check("companion: a redelivered update is handled once", async () => {
+    await reset();
+    const c = await companion();
+    await c.say("mua sữa");
+    c.state.update = 1;
+    await c.say("mua sữa");
+    assert.equal((await service.loadSnapshot(NOW)).pending.length, 1);
+  });
+
+  await check("companion: one reminder per time, retried after an outage, again after a snooze", async () => {
+    await reset();
+    const c = await companion();
+    await c.say("10h30 họp với Lan");
+    await c.tap("họp với Lan");
+    const reminders = () => c.texts().filter((x) => x.startsWith("⏰")).length;
+    await c.bot.speakIfNeeded(later(15 * 60));
+    assert.equal(reminders(), 0, "15 minutes early is too early");
+    c.state.down = true;
+    await assert.rejects(c.bot.speakIfNeeded(later(21 * 60)), (err: Error) => !err.message.includes(TOKEN));
+    c.state.down = false;
+    const other = await companion();
+    await Promise.all([c.bot.speakIfNeeded(later(22 * 60)), other.bot.speakIfNeeded(later(22 * 60))]);
+    assert.equal(reminders() + other.texts().filter((x) => x.startsWith("⏰")).length, 1);
+    if (reminders() === 0) return assert.fail("first bot should win in this order");
+    await c.tap("Hoãn", later(25 * 60));
+    await c.bot.speakIfNeeded(later(30 * 60));
+    assert.equal(reminders(), 1);
+    await c.bot.speakIfNeeded(later(46 * 60));
+    assert.equal(reminders(), 2);
+    await c.tap("Xong", later(47 * 60));
+    assert.equal((await service.loadSnapshot(later(48 * 60))).agenda.length, 0);
+  });
+
+  await check("companion: morning note, evening close and one tap to move the rest to tomorrow", async () => {
+    await reset();
+    const at = (local: string) => new Date(vn(local));
+    const c = await companion();
+    await c.say("nộp báo cáo hôm nay; 23h xem phim; mua cơm 40k", at("2026-12-23T06:00"));
+    for (const label of ["nộp báo cáo", "xem phim", "mua cơm"]) {
+      const { pending } = await service.loadSnapshot(at("2026-12-23T06:01"));
+      await service.approveAction(pending.find((p) => p.payload.title === label)!.id, noResearch, at("2026-12-23T06:01"));
+    }
+    await c.bot.speakIfNeeded(at("2026-12-23T07:00"));
+    await c.bot.speakIfNeeded(at("2026-12-23T08:00"));
+    assert.equal(c.texts().filter((x) => x.startsWith("Chào buổi sáng")).length, 1);
+    await c.bot.speakIfNeeded(at("2026-12-23T21:00"));
+    assert.equal(c.texts().at(-1), "Khép lại hôm nay:\nChi 40.000đ\nCòn lại:\n• nộp báo cáo");
+    await c.tap("Dời hết", at("2026-12-23T21:05"));
+    const { agenda } = await service.loadSnapshot(at("2026-12-23T21:06"));
+    assert.deepEqual(agenda.map((i) => [i.title, i.dueAt]), [["xem phim", vn("2026-12-23T23:00")], ["nộp báo cáo", vn("2026-12-24T23:59")]]);
+  });
+
+  await check("companion: a finished research run is reported once, a refused one stays pending", async () => {
+    await reset();
+    const repo = await import("@/db/repository");
+    const refused = await companion(OWNER, (q) => import("./start-research").then((m) => m.startAutopilotResearch(q, "infra")));
+    await refused.say("nghiên cứu xe điện");
+    await refused.tap("nghiên cứu xe điện");
+    assert.match(String(refused.sent.at(-1)!.body.text), /thiếu API key/);
+    const c = await companion(OWNER, (query) => repo.createResearchRun({ query, mode: "live", maxSubAgents: 1 }));
+    const [{ id }] = (await service.loadSnapshot(NOW)).pending;
+    await service.approveAction(id, (query) => repo.createResearchRun({ query, mode: "live", maxSubAgents: 1 }), NOW);
+    await c.bot.speakIfNeeded(NOW);
+    assert.equal(c.texts().filter((x) => x.includes("Nghiên cứu")).length, 0);
+    const [{ runId }] = (await service.loadSnapshot(NOW)).activity;
+    await repo.updateRunCheckpoint(runId!, { status: "failed", errorMessage: "x" });
+    await c.bot.speakIfNeeded(NOW);
+    await c.bot.speakIfNeeded(NOW);
+    assert.equal(c.texts().filter((x) => x.includes("Nghiên cứu chưa thành công")).length, 1);
   });
 
   client.close();

@@ -31,7 +31,7 @@ Web UI (/?run=<id>)   Mattermost 1/2 Bot (/research, @nura)
 
 ## Key Features
 
-- **Autopilot (`/autopilot`)**: Turns one line of Vietnamese into events, tasks, expenses, notes, research or routines without an LLM. It asks first, earns autonomy per kind after 5 straight approvals, and loses it on a single undo.
+- **Autopilot (`/autopilot`)**: Turns one line of Vietnamese into events, tasks, expenses, notes, research or routines without an LLM. It asks first, earns autonomy per kind after 5 straight approvals, and loses it on a single undo. An optional Telegram companion (`NURA_AUTOPILOT_TELEGRAM_TOKEN`) sends reminders, morning and evening notes and research results, and takes tasks and approvals from chat.
 - **Context Isolation**: Each sub-researcher returns compact Zod-validated JSON instead of raw HTML.
 - **Durable Checkpoints & History**: `research_runs`, `research_steps`, and `research_citations` persisted via Drizzle ORM + LibSQL/SQLite (swap to Turso in cloud with 2 env vars).
 - **Async Background Worker**: `POST /api/research` returns `202 Accepted` immediately; UI polls `GET /api/runs/[id]` and auto-resumes via `?run=<id>` after page reload.

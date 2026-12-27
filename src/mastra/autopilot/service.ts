@@ -14,7 +14,7 @@ import {
 import { redactSecrets } from "@/mastra/models/registry";
 import { buildBriefing, detectHabits, lastMonthStart, type Briefing } from "./insights";
 import { MAX_CAPTURE_SEGMENTS, normalizeTitle, parseCapture, splitCapture } from "./parser";
-import { AUTOPILOT_TIME_ZONE, DAY_MS } from "./time";
+import { AUTOPILOT_TIME_ZONE, DAY_MS, fromLocal, localDay, localParts } from "./time";
 import { ALWAYS_ASK, REQUIRED_STREAK, approvalStreak, canGrant, runsWithoutAsking } from "./trust";
 import { ACTION_KINDS, actionPayloadSchema, type ActionKind, type ActionPayload } from "./types";
 
@@ -94,7 +94,7 @@ export async function captureText(
   text: string,
   startResearch: StartResearch,
   now = new Date(),
-): Promise<{ executed: number; pending: number }> {
+): Promise<{ executed: number; pending: number; actions: ActionView[] }> {
   const count = splitCapture(text).length;
   if (count === 0) throw new AutopilotError("NOTHING_TO_CAPTURE", "Nothing to capture.", 400);
   if (count > MAX_CAPTURE_SEGMENTS) {
@@ -106,9 +106,11 @@ export async function captureText(
   const payloads = parseCapture(redactSecrets(text), now).map((p) => actionPayloadSchema.parse(p));
   const at = now.toISOString();
   const result = { executed: 0, pending: 0 };
+  const ids: string[] = [];
 
   for (const payload of payloads) {
     const id = crypto.randomUUID();
+    ids.push(id);
     await db.insert(autopilotActions).values({
       id,
       kind: payload.kind,
@@ -124,7 +126,8 @@ export async function captureText(
       result.pending += 1;
     }
   }
-  return result;
+  const rows = await db.select().from(autopilotActions).where(inArray(autopilotActions.id, ids));
+  return { ...result, actions: ids.map((id) => toView(rows.find((row) => row.id === id)!)) };
 }
 
 async function executeAction(id: string, by: "human" | "auto", startResearch: StartResearch, now: Date) {
@@ -201,6 +204,39 @@ export async function setItemDone(id: string, done: boolean): Promise<void> {
     .where(eq(lifeItems.id, id))
     .returning({ id: lifeItems.id });
   if (rows.length === 0) throw new AutopilotError("NOT_ACTIONABLE", "Item not found.", 404);
+}
+
+/** Moves an open item to `delayMs` from now and returns its new time. */
+export async function snoozeItem(id: string, delayMs: number, now = new Date()): Promise<string> {
+  const dueAt = new Date(now.getTime() + delayMs).toISOString();
+  const rows = await db
+    .update(lifeItems)
+    .set({ dueAt, allDay: false })
+    .where(and(eq(lifeItems.id, id), eq(lifeItems.status, "open")))
+    .returning({ id: lifeItems.id });
+  if (rows.length === 0) throw new AutopilotError("NOT_ACTIONABLE", "Item is not open.", 409);
+  return dueAt;
+}
+
+/**
+ * Moves what was left open on local day `day` to the next day, keeping its clock time.
+ * Routine items stay: tomorrow already has its own. An old button moves things to today.
+ */
+export async function postponeOpenItems(day: number, now = new Date()): Promise<number> {
+  const target = Math.max(day + 1, localDay(now));
+  const open = await db
+    .select()
+    .from(lifeItems)
+    .where(and(eq(lifeItems.status, "open"), inArray(lifeItems.kind, ["event", "task"]), isNull(lifeItems.routineId)));
+  const left = open.filter((i) => i.dueAt && i.dueAt <= (i.allDay ? fromLocal(day, 23, 59) : now).toISOString() && localDay(i.dueAt) <= day);
+  for (const item of left) {
+    const { hour, minute } = localParts(item.dueAt!);
+    await db
+      .update(lifeItems)
+      .set({ dueAt: fromLocal(target, hour, minute).toISOString() })
+      .where(and(eq(lifeItems.id, item.id), eq(lifeItems.status, "open")));
+  }
+  return left.length;
 }
 
 async function streakFor(kind: ActionKind): Promise<number> {
