@@ -46,6 +46,7 @@ export default function AutopilotPage() {
     in_past: a.reasonInPast,
     amount_only: a.reasonAmountOnly,
     missing_day: a.reasonMissingDay,
+    not_new: a.reasonNotNew,
   };
 
   const money = (value: number) => `${value.toLocaleString(intlLocale)}đ`;

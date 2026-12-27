@@ -52,6 +52,7 @@ const DOUBT: Record<UncertaintyReason, string> = {
   in_past: "thời điểm này đã qua",
   amount_only: "có phải khoản chi không?",
   missing_day: "chưa rõ thứ mấy",
+  not_new: "⚠ câu này có vẻ là huỷ, đổi, hỏi hoặc kể lại, nhưng tôi chỉ biết tạo mới",
 };
 const WEEKDAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 const HELP = [

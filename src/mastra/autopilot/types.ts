@@ -9,6 +9,7 @@ export const UNCERTAINTY_REASONS = [
   "in_past",
   "amount_only",
   "missing_day",
+  "not_new",
 ] as const;
 export type UncertaintyReason = (typeof UNCERTAINTY_REASONS)[number];
 

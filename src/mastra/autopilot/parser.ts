@@ -139,6 +139,26 @@ function to24h(hour: number, period: string | undefined, reasons: Set<Uncertaint
   return hour;
 }
 
+/**
+ * Runs before understanding: this parser can only create things, so a sentence that
+ * cancels, changes, asks, supposes or quotes would be turned into its opposite.
+ */
+const NOT_NEW = [
+  "^(?:huỷ|hủy|hoãn|dời|xoá|xóa|thôi|ngừng|ngưng|dừng)",
+  "(?:đừng|không|chưa|khỏi|nếu|bao nhiêu|khi nào|lúc nào|tại sao|vì sao)",
+  "đổi .*(?:sang|thành)",
+  "(?:nói|bảo|hứa|kể|nghe) (?:là|rằng|sẽ)",
+];
+const notNewPattern = (sources: string[]) => new RegExp(`(?<![\\p{L}])(?:${sources.join("|")})(?![\\p{L}])|\\?\\s*$`, "iu");
+const NOT_NEW_ACCENTED = notNewPattern(NOT_NEW);
+const NOT_NEW_PLAIN = notNewPattern(NOT_NEW.map(foldVietnamese));
+
+export function mayNotBeNew(raw: string): boolean {
+  const text = raw.normalize("NFC").trim();
+  const accented = foldVietnamese(text) !== text.toLowerCase();
+  return (accented ? NOT_NEW_ACCENTED : NOT_NEW_PLAIN).test(text);
+}
+
 function parseSegment(raw: string, now: Date): ActionPayload {
   const seg = new Segment(raw);
   const reasons = new Set<UncertaintyReason>();
@@ -302,7 +322,13 @@ export function splitCapture(text: string): string[] {
 }
 
 export function parseCapture(text: string, now: Date): ActionPayload[] {
-  return splitCapture(text).map((segment) => parseSegment(segment, now));
+  return splitCapture(text).map((segment) => {
+    const payload = parseSegment(segment, now);
+    // Show the whole sentence: a title with words taken out could hide the "không".
+    return mayNotBeNew(segment)
+      ? { ...payload, title: segment.normalize("NFC").slice(0, 200), reasons: [...payload.reasons, "not_new" as const] }
+      : payload;
+  });
 }
 
 export function normalizeTitle(title: string): string {

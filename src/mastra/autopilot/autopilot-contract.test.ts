@@ -109,6 +109,23 @@ async function main() {
     assert.equal(foldVietnamese("Đêm İ 😀").length, "Đêm İ 😀".length);
   });
 
+  await check("before understanding: cancel, change, question, condition and hearsay never run unasked", async () => {
+    const unsafe = [
+      "huỷ họp với Lan 9h mai", "hủy họp 9h mai", "huy hop voi Lan 9h mai", "đừng nhắc uống thuốc mỗi ngày nữa",
+      "dời họp với Lan sang 10h mai", "không mua sữa nữa", "tháng này tiêu bao nhiêu?", "nếu mai mưa thì đừng chạy bộ 9h",
+      "hôm qua Lan nói sẽ trả 500k", "đổi lịch họp mai sang 10h",
+    ];
+    for (const text of unsafe) {
+      const [got] = parseCapture(text, NOW);
+      assert.ok(got.reasons.includes("not_new"), text);
+      assert.equal(got.title, text);
+      assert.equal(runsWithoutAsking(got.kind, true, got.reasons), false);
+    }
+    for (const text of ["mai 9h họp với Lan", "dùng thuốc lúc 9h mai", "đổi dầu xe sáng mai", "mua sách 120k", "hop team 9h mai"]) {
+      assert.equal(parseCapture(text, NOW)[0].reasons.length, 0, text);
+    }
+  });
+
   await check("trust: only an unbroken run of human approvals earns, and locked kinds never do", () => {
     const ok = { status: "executed", decidedBy: "human" } as const;
     const auto = { status: "executed", decidedBy: "auto" } as const;

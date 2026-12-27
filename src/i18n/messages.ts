@@ -145,6 +145,7 @@ const vi = {
     reasonInPast: "Thời điểm này đã qua",
     reasonAmountOnly: "Có phải khoản chi không?",
     reasonMissingDay: "Chưa rõ thứ mấy",
+    reasonNotNew: "Có vẻ là huỷ, đổi, hỏi hoặc kể lại. Tôi chỉ biết tạo mới, nên hãy từ chối nếu không đúng ý",
     stuckTitle: "Đang kẹt",
     stuckPostponed: "Số lần đã dời",
     stuckWaiting: "Số ngày đã chờ",
@@ -645,6 +646,7 @@ export type Messages = {
     reasonInPast: string;
     reasonAmountOnly: string;
     reasonMissingDay: string;
+    reasonNotNew: string;
     stuckTitle: string;
     stuckPostponed: string;
     stuckWaiting: string;
@@ -1150,6 +1152,7 @@ const en: Messages = {
     reasonInPast: "This time has already passed",
     reasonAmountOnly: "Is this an expense?",
     reasonMissingDay: "Which weekday?",
+    reasonNotNew: "This looks like a cancellation, change, question or quote. I can only create new items, so reject it if that is wrong",
     stuckTitle: "Stuck",
     stuckPostponed: "Times postponed",
     stuckWaiting: "Days waiting",

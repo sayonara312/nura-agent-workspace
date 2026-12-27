@@ -115,6 +115,10 @@ Văn bản ─► parser.ts (xác định, 0 token) ─► autopilot_actions (pe
 | Bấm duyệt đồng thời chỉ thực hiện một lần | `executeAction()` claim trước, hoàn nguyên khi lỗi |
 | Dữ liệu cá nhân: đọc và ghi đều cần `canDecideApprovals`; audit không chứa nội dung | `src/app/api/autopilot/route.ts` |
 
+### Chốt trước khi hiểu
+
+Parser chỉ biết tạo mới. Câu huỷ, đổi, hỏi, điều kiện hoặc kể lại bị `mayNotBeNew()` gắn `not_new`, giữ nguyên văn và luôn chờ người duyệt, kể cả khi loại việc đó đã được cấp quyền. Chưa làm: thực hiện huỷ hoặc đổi trên việc đang có.
+
 ### Việc đang kẹt
 
 Việc bị dời từ 3 lần, hoặc không hạn và chờ từ 3 ngày, được đưa ra với hai lựa chọn: xếp vào giờ trống kế tiếp, hoặc bỏ hẳn (lấy lại được). Giờ được chọn là giờ người dùng hay hoàn thành việc nhất trong 60 ngày, khi có ít nhất 5 lần hoàn thành; chưa đủ thì dùng 9h và không nói là "đã học". Máy chủ tự tính giờ, không nhận từ client. Telegram nhắc tối đa một việc mỗi ngày, mỗi việc tối đa một lần mỗi tuần.
