@@ -14,7 +14,7 @@ import type { ActionKind, ActionPayload, SpecialistId, UncertaintyReason } from 
 
 type Command =
   | { action: "capture"; text: string }
-  | { action: "approve" | "reject" | "undo" | "schedule" | "drop" | "forget_phrase"; id: string }
+  | { action: "approve" | "reject" | "undo" | "schedule" | "drop" | "forget_phrase" | "approve_plan" | "reject_plan"; id: string }
   | { action: "set_done"; id: string; done: boolean }
   | { action: "set_autonomy"; kind: ActionKind; auto: boolean };
 
@@ -351,6 +351,31 @@ export default function AutopilotPage() {
                   <div className="space-y-6">
                     <section>
                       <h2 className={HEADING}>{a.pendingTitle}</h2>
+                      {[...new Map(data.pending.flatMap((p) => (p.payload.plan ? [[p.payload.plan.id, p.payload.plan.goal] as const] : [])))].map(
+                        ([planId, goal]) => (
+                          <div key={planId} className="mt-2 flex flex-wrap items-center gap-3 rounded-lg bg-accent-tint px-4 py-3">
+                            <p className="min-w-0 flex-1 basis-48 break-words text-sm font-medium text-ink">
+                              <span className="block text-xs text-accent">{a.planBadge}</span>
+                              {goal}
+                            </p>
+                            <div className="flex gap-2">
+                              <button type="button" disabled={busy} onClick={() => send({ action: "reject_plan", id: planId })} className={QUIET_BUTTON}>
+                                <X className="h-3.5 w-3.5" aria-hidden />
+                                {a.planReject}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => send({ action: "approve_plan", id: planId })}
+                                className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                              >
+                                <Check className="h-3.5 w-3.5" aria-hidden />
+                                {a.planApprove}
+                              </button>
+                            </div>
+                          </div>
+                        ),
+                      )}
                       {data.pending.length === 0 ? (
                         <p className="mt-2 text-sm text-ink-faint">{a.pendingEmpty}</p>
                       ) : (
@@ -598,7 +623,7 @@ export default function AutopilotPage() {
                               </span>
                               <button
                                 type="button"
-                                disabled={busy !== null}
+                                disabled={busy}
                                 aria-label={`${a.phraseForget}: ${slots(phrase.pattern)}`}
                                 title={a.phraseForget}
                                 onClick={() => void send({ action: "forget_phrase", id: phrase.id })}

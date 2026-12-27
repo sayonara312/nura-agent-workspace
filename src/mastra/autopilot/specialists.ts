@@ -4,7 +4,7 @@
  * To add a part: add an id, add an entry to SPECIALISTS, and give it a name in messages.ts.
  */
 import type { AutopilotRoutineRow, LifeItemRow } from "@/db/schema";
-import { normalizeTitle } from "./parser";
+import { normalizeTitle, titleHas } from "./parser";
 import { DAY_MS, fromLocal, localDay, localParts } from "./time";
 import { SPECIALIST_IDS, type ActionPayload, type SpecialistId } from "./types";
 
@@ -41,7 +41,13 @@ const prep: Observe = (context) => {
     /(?<!\p{L})(phỏng vấn|thuyết trình|bảo vệ|kiểm tra cuối kỳ|đi thi|thi (?:cuối|giữa|học|đại|bằng|lái)|bay|ra mắt|ký hợp đồng|demo)(?!\p{L})/iu;
   return upcoming(context)
     .filter((i) => !i.allDay && !i.routineId && matters.test(i.title) && !/^chuẩn bị/i.test(i.title))
-    .filter((i) => !context.items.some((o) => o !== i && normalizeTitle(o.title) === `chuan bi ${normalizeTitle(i.title)}`))
+    .filter(
+      (i) =>
+        !context.items.some((o) => {
+          const words = normalizeTitle(o.title).split(" ").filter((w) => !/^\d+$/.test(w));
+          return words.length > 2 && words[0] === "chuan" && words[1] === "bi" && titleHas(i.title, words.slice(2));
+        }),
+    )
     .flatMap((i) => {
       const evening = fromLocal(localDay(i.dueAt!) - 1, 20);
       if (evening <= context.now || Date.parse(i.dueAt!) - context.now.getTime() > 3 * DAY_MS) return [];

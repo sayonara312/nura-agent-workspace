@@ -20,6 +20,7 @@ import {
   AutopilotError,
   approveAction,
   captureText,
+  decidePlan,
   dropItem,
   loadSnapshot,
   postponeOpenItems,
@@ -66,6 +67,7 @@ const HELP = [
   "• mua sách 120k",
   "• uống thuốc mỗi ngày 21h",
   "• nghiên cứu xu hướng xe điện 2027",
+  "• lên kế hoạch ôn thi trước thứ 6, 3 buổi",
   "• dời họp với Lan sang 10h",
   "Nói tiếp cũng được: “à nhầm, 10h”, “dời nó sang mai”, “xong rồi”, “ừ”.",
   "• huỷ họp với Lan, hoặc: mua sách xong rồi",
@@ -298,6 +300,12 @@ export class TelegramCompanion {
         ...(waiting.length > 0 ? ["Bạn duyệt giúp tôi:", ...waiting.map((a) => `• ${describe(a, now)}`)] : []),
       ].join("\n"),
       [
+        ...(waiting[0]?.payload.plan
+          ? [[
+              { text: "✓ Nhận cả kế hoạch", callback_data: `P:${waiting[0].payload.plan.id}` },
+              { text: "✕ Bỏ", callback_data: `R:${waiting[0].payload.plan.id}` },
+            ]]
+          : []),
         ...waiting.map(decide),
         ...done.map((a) => [{ text: `↩ Hoàn tác: ${short(a.payload.title)}`, callback_data: `u:${a.id}` }]),
       ],
@@ -319,6 +327,13 @@ export class TelegramCompanion {
           line = kind === "research" ? "✓ Đang nghiên cứu, xong tôi sẽ nhắn" : "✓ Đã làm";
           if (kind !== "research") next = [{ text: "↩ Hoàn tác", callback_data: `u:${id}` }];
           if ((await loadSnapshot(now)).trust.find((t) => t.kind === kind)?.canGrant) earned = kind;
+          break;
+        }
+        case "P":
+        case "R": {
+          const steps = await decidePlan(id, verb === "P", this.startResearch, now);
+          await this.audit(verb === "P" ? "approve_plan" : "reject_plan", id, { steps });
+          line = verb === "P" ? `✓ Đã xếp ${steps} buổi` : "✕ Đã bỏ kế hoạch";
           break;
         }
         case "r":

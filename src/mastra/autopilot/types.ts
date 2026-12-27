@@ -48,6 +48,8 @@ export const actionPayloadSchema = z.object({
   change: changeSchema.optional(),
   /** The template this came from or would teach; approving keeps it, refusing forgets it. */
   phrase: z.object({ pattern: z.string().min(1).max(200), meaning: z.string().min(1).max(200) }).optional(),
+  /** Steps of one plan share an id, so they can be approved together. */
+  plan: z.object({ id: z.string().min(1).max(60), goal: z.string().min(1).max(200) }).optional(),
   /** Set when a specialist proposed this, with its reason in plain words. */
   by: z.object({ id: z.enum(SPECIALIST_IDS), why: z.string().min(1).max(500) }).optional(),
 });

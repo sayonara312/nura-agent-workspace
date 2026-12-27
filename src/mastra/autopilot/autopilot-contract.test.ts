@@ -897,7 +897,7 @@ async function main() {
     assert.deepEqual((await service.loadSnapshot(later(t))).pending.map((p) => p.id), [explained.id], "the unclear attempt is replaced");
     assert.equal((await phrases()).length, 0, "nothing is learned before approval");
     await service.approveAction(explained.id, noResearch, later((t += 1)));
-    assert.deepEqual((await phrases()).map((p) => [p.pattern, p.meaning]), [["bua {x} huy gium minh", "huỷ {x}"]]);
+    assert.deepEqual((await phrases()).map((p) => [p.pattern, p.meaning]), [["bữa {x} huỷ giùm mình", "huỷ {x}"]]);
 
     const reused = await say("Bữa họp với Lan huỷ giùm mình nhé");
     assert.deepEqual(change(reused), [["change", "cancel", "họp với Lan"]]);
@@ -910,7 +910,7 @@ async function main() {
     await say("đẩy họp với Lan sang thứ 6");
     const [moved] = await say("dời họp với Lan sang thứ 6");
     await service.approveAction(moved.id, noResearch, later((t += 1)));
-    assert.deepEqual((await phrases()).map((p) => [p.pattern, p.meaning]), [["day {x} sang {t}", "dời {x} sang {t}"]]);
+    assert.deepEqual((await phrases()).map((p) => [p.pattern, p.meaning]), [["đẩy {x} sang {t}", "dời {x} sang {t}"]]);
     await service.undoAction(explained.id, later((t += 1)));
     const [other] = await say("đẩy khám răng sang 16h chủ nhật");
     assert.deepEqual([other.payload.title, other.payload.dueAt], ["khám răng", vn("2026-12-27T16:00")]);
@@ -920,6 +920,66 @@ async function main() {
       ["đẩy khám răng đi chỗ khác", "dời khám răng sang 10h", true], ["khám răng", "huỷ khám răng", false],
       ["mua cho mẹ hộp thuốc", "huỷ khám răng", false], ["khám {x} răng", "huỷ khám răng", false],
     ] as const) assert.equal(learnPhrase(unclear, plain, "khám răng", isMove, NOW), null, unclear);
+  });
+
+  await check("plan: a goal becomes dated steps that fit the calendar, and one yes takes them all", async () => {
+    await seedItems("phỏng vấn ở FPT 9h 28/12; mai 20h họp với Lan; uống thuốc mỗi ngày 21h");
+    const say = (text: string, s: number, ask: null | (() => Promise<unknown>) = null) => service.captureText(text, noResearch, later(s), ask);
+    // The deadline comes from the calendar: nobody said when the interview is.
+    const r = await say("lên kế hoạch chuẩn bị phỏng vấn, 3 buổi", 5);
+    assert.deepEqual(r.actions.map((x) => x.payload.title), [1, 2, 3].map((i) => `chuẩn bị phỏng vấn (${i}/3)`));
+    assert.ok(r.actions.every((x) => x.status === "pending" && x.payload.dueAt! < vn("2026-12-28T00:00")));
+    const [before] = [(await agenda()).length];
+    assert.match((await say("ừ", 6)).answers[0], /Đã xếp 3 buổi/);
+    assert.equal((await agenda()).length, before + 3);
+    const snap = await service.loadSnapshot(later(7));
+    assert.equal(snap.pending.filter((p) => p.payload.by?.id === "prep").length, 0, "already being prepared for");
+    assert.equal(snap.trust.find((x) => x.kind === "event")!.streak, 2, "steps of a plan do not earn autonomy");
+
+    assert.match((await say("lập kế hoạch dọn nhà", 10)).answers[0], /trước ngày nào/);
+    const answered = await say("thứ 7", 11);
+    assert.ok(answered.actions.length >= 2 && answered.actions.every((x) => x.payload.plan?.goal === "dọn nhà"));
+    assert.match((await say("thôi", 12)).answers[0], /Đã bỏ kế hoạch/);
+    assert.match((await say("lên kế hoạch ôn thi trước hôm nay", 13)).answers[0], /không còn thấy giờ trống/);
+  });
+
+  await check("plan: the model may only choose from free times, and is corrected once by code", async () => {
+    await seedItems("mai 20h họp với Lan");
+    const drafts = async (...answers: unknown[]) => {
+      const prompts: string[] = [];
+      const r = await service.captureText("lên kế hoạch học lái xe trong 5 ngày, 2 buổi", noResearch, later(5), async (prompt) => {
+        prompts.push(prompt);
+        const next = answers[Math.min(prompts.length, answers.length) - 1];
+        if (next instanceof Error) throw next;
+        return next;
+      });
+      return { prompts, titles: r.actions.map((x) => x.payload.title), actions: r.actions };
+    };
+    const good = { steps: [{ slot: 3, title: "Tập lùi chuồng" }, { slot: 1, title: "Học luật cơ bản" }] };
+    const first = await drafts(good);
+    assert.deepEqual([first.prompts.length, first.titles], [1, ["Học luật cơ bản", "Tập lùi chuồng"]]);
+    const fixed = await drafts({ steps: [{ slot: 99, title: "Bay lên trời" }, { slot: 1, title: "Học luật" }] }, good);
+    assert.deepEqual([fixed.prompts.length, fixed.titles], [2, first.titles]);
+    assert.match(fixed.prompts[1], /Bản trước bị trả lại: Chỉ được chọn slot/);
+    for (const bad of [{ steps: [] }, "x", new Error("down"), { steps: [{ slot: 1, title: "Một" }, { slot: 1, title: "Hai" }] }, { steps: [{ slot: 1, title: "Một" }] }]) {
+      assert.deepEqual((await drafts(bad)).titles, ["học lái xe (1/2)", "học lái xe (2/2)"], "falls back to a plain plan");
+    }
+  });
+
+  await check("plan: 500 random calendars never clash, overfill a day or pass the deadline", async () => {
+    const { freeSlots, spread } = await import("./planner");
+    const { localDay } = await import("./time");
+    let seed = 3;
+    const rand = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let i = 0; i < 500; i += 1) {
+      const busy = Array.from({ length: rand(40) }, () => new Date(NOW.getTime() + rand(20 * 48) * 1_800_000).toISOString());
+      const end = localDay(NOW) + rand(25);
+      const steps = spread({ topic: "x", sessions: rand(2) ? 1 + rand(8) : null, before: end }, freeSlots(end, busy, 7 + rand(15), NOW));
+      const times = steps.map((s) => Date.parse(s.at));
+      assert.ok(times.every((t) => t > NOW.getTime() && localDay(new Date(t)) < end));
+      assert.ok(times.every((t) => busy.every((b) => Math.abs(Date.parse(b) - t) >= 3_600_000)));
+      assert.ok(times.every((t, k) => k === 0 || t - times[k - 1] >= 3_600_000));
+    }
   });
 
   await check("model help: off by default, only when rules are unsure, and never trusted blindly", async () => {

@@ -30,6 +30,7 @@ import {
   mayNotBeNew,
   parseChange,
   parseCorrection,
+  readDay,
   splitCapture,
   titleHas,
   type ChangeRequest,
@@ -38,6 +39,8 @@ import {
 } from "./parser";
 import { completeQuestion, parseFollowUp } from "./context";
 import { applyPhrase, learnPhrase } from "./phrases";
+import { deadlineFrom, freeSlots, parseGoal, spread, type Goal } from "./planner";
+import { when } from "./format";
 import { answer, parseQuestion, type Question } from "./questions";
 import type { Rewrite } from "./understand";
 import { EXPIRE_DAYS, convene, isQuiet, type TeamHistory } from "./specialists";
@@ -299,6 +302,67 @@ async function applyEffect(id: string, payload: ActionPayload, at: string, start
   return null;
 }
 
+/** One goal in, several dated steps out; every one of them waits for approval. */
+async function planFor(segment: string, now: Date, ask?: Rewrite | null): Promise<{ payloads: ActionPayload[]; answer: string } | null> {
+  const asked = focus().goal;
+  let goal = parseGoal(segment, now);
+  if (!goal && asked && now.getTime() - asked.at < TEACH_WINDOW_MS && parseCorrection(segment.replace(/^trước\s+/iu, ""), now).only === "time") {
+    // The answer to "xong trước ngày nào?".
+    goal = { ...asked.goal, before: readDay(segment, now) };
+  }
+  if (!goal) return null;
+  focus().goal = null;
+
+  const open = await db
+    .select()
+    .from(lifeItems)
+    .where(and(eq(lifeItems.status, "open"), inArray(lifeItems.kind, ["event", "task"])));
+  const before = goal.before ?? deadlineFrom(goal.topic, open, now);
+  if (before === null) {
+    focus().goal = { goal, at: now.getTime() };
+    return { payloads: [], answer: `Bạn muốn xong “${goal.topic}” trước ngày nào?` };
+  }
+  const { hour, busy } = await timetable(now);
+  const routines = await db.select().from(autopilotRoutines);
+  const until = fromLocal(before, 0);
+  const repeating = routines.flatMap((r) =>
+    new Cron(r.cronExpression, { timezone: AUTOPILOT_TIME_ZONE }).nextRuns(60, now).filter((at) => at < until).map((at) => at.toISOString()),
+  );
+  const slots = freeSlots(before, [...busy, ...repeating], hour ?? 20, now);
+  if (slots.length === 0) return { payloads: [], answer: `Tôi không còn thấy giờ trống nào trước hạn cho “${goal.topic}”.` };
+
+  const useModel = ask !== null && (ask !== undefined || process.env.NURA_AUTOPILOT_AI !== undefined);
+  const drafted = useModel
+    ? await (await import("./understand")).draftPlan(goal, slots, open.map((i) => i.title), now, ask)
+    : null;
+  const steps = drafted ?? spread(goal, slots);
+  const plan = { id: crypto.randomUUID(), goal: goal.topic };
+  const short = goal.sessions !== null && steps.length < goal.sessions ? ` Lịch chỉ còn đủ chỗ cho ${steps.length} buổi.` : "";
+  return {
+    payloads: steps.map((s) => ({
+      kind: "event", title: s.title, dueAt: s.at, allDay: false, amountVnd: null, cron: null, reasons: [], plan,
+    })),
+    answer: `Kế hoạch “${goal.topic}”: ${steps.length} buổi, xong trước ${when(fromLocal(before, 12).toISOString(), true, now)}.${short} Nói “ừ” để nhận cả kế hoạch.`,
+  };
+}
+
+async function pendingOfPlan(planId: string): Promise<string[]> {
+  const rows = await db
+    .select()
+    .from(autopilotActions)
+    .where(and(eq(autopilotActions.source, "plan"), eq(autopilotActions.status, "pending")));
+  return rows.map(toView).filter((a) => a.payload.plan?.id === planId).map((a) => a.id);
+}
+
+/** Decides every step that is still waiting; steps already decided one by one stay as they are. */
+export async function decidePlan(planId: string, approve: boolean, startResearch: StartResearch, now = new Date()): Promise<number> {
+  await ensureDbInitialized();
+  const ids = await pendingOfPlan(planId);
+  if (ids.length === 0) throw new AutopilotError("NOT_ACTIONABLE", "Nothing in this plan is pending.", 409);
+  for (const id of ids) await (approve ? approveAction(id, startResearch, now) : rejectAction(id, now));
+  return ids.length;
+}
+
 export interface Decided {
   action: "approve" | "reject";
   id: string;
@@ -437,13 +501,15 @@ interface Focus {
   ids: string[];
   at: number;
   question: { value: Question; at: number } | null;
+  /** A goal still waiting for its deadline. */
+  goal: { goal: Goal; at: number } | null;
   /** A sentence that was not understood, in case the user explains it next. */
   unclear: { text: string; id: string; at: number } | null;
 }
 
 /** What was last talked about. Shared through globalThis because Next bundles the web and Telegram separately. */
 const focus = () =>
-  ((globalThis as { __nuraFocus?: Focus }).__nuraFocus ??= { ids: [], at: 0, question: null, unclear: null });
+  ((globalThis as { __nuraFocus?: Focus }).__nuraFocus ??= { ids: [], at: 0, question: null, goal: null, unclear: null });
 
 export function setFocus(ids: string[], now: Date): void {
   Object.assign(focus(), { ids, at: now.getTime() });
@@ -488,6 +554,16 @@ async function followUpOn(
 
   if (said.type === "yes" || (said.type === "never_mind" && pending.length > 0) || (said.type === "cancel" && pending.length === 1)) {
     if (age >= YES_WINDOW_MS || pending.length === 0) return say("Không có đề xuất nào đang chờ câu trả lời này.");
+    const plan = pending[0].payload.plan;
+    if (plan && pending.every((a) => a.payload.plan?.id === plan.id)) {
+      const yes = said.type === "yes";
+      const count = await decidePlan(plan.id, yes, startResearch, now);
+      return {
+        payloads: [],
+        answers: [yes ? `✓ Đã xếp ${count} buổi cho “${plan.goal}”` : `✕ Đã bỏ kế hoạch “${plan.goal}”`],
+        decided: { action: yes ? "approve" : "reject", id: plan.id },
+      };
+    }
     if (pending.length > 1) return say(`Có ${pending.length} đề xuất đang chờ, bạn chọn từng cái giúp tôi nhé.`);
     const [{ id, payload }] = pending;
     if (said.type === "yes") {
@@ -575,14 +651,19 @@ export async function captureText(
   const answers: string[] = [];
   let unclear: string | null = null;
   const segments = splitCapture(redactSecrets(text));
+  const plan = segments.length === 1 ? await planFor(segments[0], now, ask) : null;
+  if (plan) {
+    payloads.push(...plan.payloads);
+    answers.push(plan.answer);
+  }
   // Only a message that is one short remark can lean on what was said before.
-  const followUp = segments.length === 1 ? await followUpOn(segments[0], startResearch, now) : null;
+  const followUp = segments.length === 1 && !plan ? await followUpOn(segments[0], startResearch, now) : null;
   if (followUp?.decided) return { executed: 0, pending: 0, actions: [], answers: followUp.answers, decided: followUp.decided };
   if (followUp) {
     payloads.push(...followUp.payloads);
     answers.push(...followUp.answers);
   }
-  for (const segment of followUp ? [] : segments) {
+  for (const segment of followUp || plan ? [] : segments) {
     const read = await readByRules(segment, now);
     // Cheapest first: what the user has taught, then the model.
     const better = read.unsure ? ((await readByPhrase(segment, now)) ?? (await readWithHelp(segment, now, ask))) : null;
@@ -606,11 +687,11 @@ export async function captureText(
       id,
       kind: payload.kind,
       status: "pending",
-      source: "capture",
+      source: payload.plan ? "plan" : "capture",
       payloadJson: JSON.stringify(payload),
       createdAt: at,
     });
-    if (runsWithoutAsking(payload.kind, granted.has(payload.kind), payload.reasons)) {
+    if (!payload.plan && runsWithoutAsking(payload.kind, granted.has(payload.kind), payload.reasons)) {
       await executeAction(id, "auto", startResearch, now);
       result.executed += 1;
     } else {
@@ -758,7 +839,8 @@ export async function postponeOpenItems(day: number, now = new Date()): Promise<
   return left.length;
 }
 
-async function nextSlot(now: Date): Promise<AutopilotSnapshot["slot"]> {
+/** The hour the user usually finishes things, and what is already on the calendar. */
+async function timetable(now: Date): Promise<{ hour: number | null; busy: string[] }> {
   const [finished, open] = await Promise.all([
     db
       .select({ doneAt: lifeItems.doneAt })
@@ -776,8 +858,12 @@ async function nextSlot(now: Date): Promise<AutopilotSnapshot["slot"]> {
         ),
       ),
   ]);
-  const hour = productiveHour(finished.map((i) => i.doneAt!));
-  return { at: findSlot(hour ?? 9, open.map((i) => i.dueAt!), now), learned: hour !== null };
+  return { hour: productiveHour(finished.map((i) => i.doneAt!)), busy: open.map((i) => i.dueAt!) };
+}
+
+async function nextSlot(now: Date): Promise<AutopilotSnapshot["slot"]> {
+  const { hour, busy } = await timetable(now);
+  return { at: findSlot(hour ?? 9, busy, now), learned: hour !== null };
 }
 
 /** Gives a stuck item the next free slot, chosen here and never by the client. */

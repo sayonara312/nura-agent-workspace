@@ -317,7 +317,7 @@ export const autopilotActions = sqliteTable("autopilot_actions", {
     .$type<"pending" | "executed" | "rejected" | "undone">()
     .notNull(),
   decidedBy: text("decided_by").$type<"human" | "auto">(),
-  source: text("source").$type<"capture" | "habit" | "specialist">().notNull(),
+  source: text("source").$type<"capture" | "habit" | "specialist" | "plan">().notNull(),
   payloadJson: text("payload_json").notNull(),
   /** Set for habit and specialist suggestions so a declined one never comes back. */
   dedupeKey: text("dedupe_key").unique(),
@@ -364,7 +364,7 @@ export const autopilotDeliveries = sqliteTable("autopilot_deliveries", {
 /** 23) autopilot_phrases: Sentence templates the user has taught Autopilot. */
 export const autopilotPhrases = sqliteTable("autopilot_phrases", {
   id: text("id").primaryKey(),
-  /** Accent-free, with {x} for an item and {t} for a time. */
+  /** Lower case, with {x} for an item and {t} for a time. */
   pattern: text("pattern").notNull().unique(),
   meaning: text("meaning").notNull(),
   uses: integer("uses").notNull(),

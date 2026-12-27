@@ -147,6 +147,19 @@ câu nói
 - Mô hình chỉ trả về tối đa 3 câu, không gọi công cụ, không quyết định. Tắt mặc định vì câu nói và tối đa 12 tên việc sẽ rời khỏi máy; bật bằng `NURA_AUTOPILOT_AI=on`. Giới hạn 50 lần mỗi ngày, chờ tối đa 5 giây, có nhớ đệm; lỗi hoặc không chắc thì giữ kết quả của luật.
 - Việc định kỳ đã lỡ quá 12 giờ và đề xuất có giờ đã qua hơn một ngày tự khép lại.
 
+### Kế hoạch nhiều bước (`planner.ts`)
+
+```text
+"lên kế hoạch chuẩn bị phỏng vấn, 3 buổi"
+  ─► hạn chót: từ câu nói, hoặc từ lịch (đã có "phỏng vấn ở FPT"), hoặc hỏi lại
+  ─► code liệt kê giờ trống trước hạn (tránh việc đang có, việc định kỳ, ngày đã kín)
+  ─► mô hình chọn số thứ tự giờ và đặt tên bước ─► code soát ─► sai thì trả lại đúng một lần
+        tắt, lỗi hoặc vẫn sai ─► chia đều các buổi, không cần mô hình
+  ─► các bước chờ duyệt; duyệt từng bước, cả kế hoạch, hoặc nói "ừ"
+```
+
+Mô hình không bao giờ tự viết ra giờ, nên không thể xếp trùng, trễ hạn hay bịa thời gian. Bước của kế hoạch có `source: "plan"`, luôn phải duyệt và không tính vào quyền tự chủ.
+
 ### Đội chuyên trách (`specialists.ts`)
 
 Mỗi agent là một hàm thuần nhận dữ liệu và trả về đề xuất kèm lý do; không có quyền ghi.

@@ -38,17 +38,17 @@ export function learnPhrase(unclear: string, plain: string, title: string, isMov
     meaning = slot(meaning, time, "{t}");
     if (!pattern || !meaning) return null;
   }
-  pattern = foldVietnamese(pattern);
+  pattern = pattern.toLowerCase();
   // Without words of its own the template would match everything.
-  const own = pattern.replace(/\{[xt]\}/g, " ").match(/[a-z]{2,}/g);
-  if (!own || pattern === foldVietnamese(meaning) || pattern.length > 200 || meaning.length > 200) return null;
+  const own = foldVietnamese(pattern).replace(/\{[xt]\}/g, " ").match(/[a-z]{2,}/g);
+  if (!own || foldVietnamese(pattern) === foldVietnamese(meaning) || pattern.length > 200 || meaning.length > 200) return null;
   return { pattern, meaning };
 }
 
 /** The plain sentence, or null when the template does not fit. */
 export function applyPhrase({ pattern, meaning }: Phrase, text: string, now: Date): string | null {
   const said = clean(text);
-  const source = pattern.split(/(\{[xt]\})/).map((p) => (p === "{x}" ? "(?<x>.+?)" : p === "{t}" ? "(?<t>.+?)" : escape(p))).join("");
+  const source = foldVietnamese(pattern).split(/(\{[xt]\})/).map((p) => (p === "{x}" ? "(?<x>.+?)" : p === "{t}" ? "(?<t>.+?)" : escape(p))).join("");
   const m = new RegExp(`^${source}$`, "d").exec(foldVietnamese(said));
   const at = m?.indices?.groups;
   if (!at?.x) return null;

@@ -174,6 +174,9 @@ const vi = {
     focusClear: "Không có gì gấp.",
     spent: "Đã chi tháng này",
     spentBefore: "Cùng kỳ tháng trước",
+    planBadge: "Kế hoạch",
+    planApprove: "Nhận cả kế hoạch",
+    planReject: "Bỏ kế hoạch",
     phrasesTitle: "Cách nói riêng của bạn",
     phrasesHint: "Khi tôi không hiểu, bạn nói lại rõ hơn rồi duyệt; tôi sẽ nhớ.",
     phraseMeans: "nghĩa là",
@@ -711,6 +714,9 @@ export type Messages = {
     focusClear: string;
     spent: string;
     spentBefore: string;
+    planBadge: string;
+    planApprove: string;
+    planReject: string;
     phrasesTitle: string;
     phrasesHint: string;
     phraseMeans: string;
@@ -1253,6 +1259,9 @@ const en: Messages = {
     focusClear: "Nothing urgent.",
     spent: "Spent this month",
     spentBefore: "Same point last month",
+    planBadge: "Plan",
+    planApprove: "Accept the whole plan",
+    planReject: "Discard plan",
     phrasesTitle: "Your own phrases",
     phrasesHint: "When I do not understand, say it more plainly and approve; I will remember.",
     phraseMeans: "means",
