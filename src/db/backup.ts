@@ -18,13 +18,13 @@ export function backupDir(): string | null {
   const url = getDatabaseUrl();
   if (!url.startsWith("file:") || url.includes(":memory:")) return null;
   const file = url.replace(/^file:/, "").split("?")[0];
-  return path.join(path.dirname(path.resolve(/*turbopackIgnore: true*/ process.cwd(), file)), "backups");
+  return path.join(/*turbopackIgnore: true*/ path.dirname(path.resolve(/*turbopackIgnore: true*/ process.cwd(), file)), "backups");
 }
 
 export function listBackups(): string[] {
   const dir = backupDir();
-  if (!dir || !fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter((f) => NAME.test(f)).sort().reverse();
+  if (!dir || !fs.existsSync(/*turbopackIgnore: true*/ dir)) return [];
+  return fs.readdirSync(/*turbopackIgnore: true*/ dir).filter((f) => NAME.test(f)).sort().reverse();
 }
 
 /** `day` is YYYY-MM-DD in the user's time zone. Without `force`, a day already saved is left alone. */
@@ -32,10 +32,10 @@ export async function backupDatabase(day: string, force = false): Promise<boolea
   const dir = backupDir();
   const name = `nura-${day}.db`;
   if (!dir || !NAME.test(name)) return false;
-  const target = path.join(dir, name);
+  const target = path.join(/*turbopackIgnore: true*/ dir, name);
   if (!force && fs.existsSync(target)) return false;
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const draft = path.join(dir, `.${name}.${crypto.randomUUID()}`);
+  const draft = path.join(/*turbopackIgnore: true*/ dir, `.${name}.${crypto.randomUUID()}`);
   try {
     await client.execute({ sql: "VACUUM INTO ?", args: [draft] });
     fs.chmodSync(draft, 0o600);
@@ -54,6 +54,6 @@ export async function backupDatabase(day: string, force = false): Promise<boolea
     for (const suffix of ["", "-wal", "-shm", "-journal"]) fs.rmSync(draft + suffix, { force: true });
   }
   // A clock that was once wrong leaves later dates behind; the copy just made always stays.
-  for (const old of listBackups().filter((f) => f !== name).slice(KEEP - 1)) fs.rmSync(path.join(dir, old), { force: true });
+  for (const old of listBackups().filter((f) => f !== name).slice(KEEP - 1)) fs.rmSync(path.join(/*turbopackIgnore: true*/ dir, old), { force: true });
   return true;
 }

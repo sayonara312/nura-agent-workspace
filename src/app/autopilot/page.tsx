@@ -342,7 +342,7 @@ export default function AutopilotPage() {
             {answers.length > 0 && (
               <div role="status" className="mt-3 space-y-1 rounded-lg bg-accent-tint px-4 py-3 text-sm text-ink">
                 {answers.map((line, i) => (
-                  <p key={i} className="break-words">{line}</p>
+                  <p key={i} className="whitespace-pre-line break-words">{line}</p>
                 ))}
               </div>
             )}
