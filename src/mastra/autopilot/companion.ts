@@ -175,7 +175,8 @@ export class TelegramCompanion {
 
   constructor(private readonly options: CompanionOptions) {
     this.fetchImpl = options.fetchImpl ?? fetch;
-    this.startResearch = options.startResearch ?? ((query, tracks) => startAutopilotResearch(query, COMPANION_ROLE, tracks));
+    this.startResearch = options.startResearch ?? ((query, tracks) =>
+      startAutopilotResearch(query, { role: COMPANION_ROLE, userId: String(options.ownerId), source: "telegram" }, tracks));
   }
 
   private async call<T>(method: string, body: Record<string, unknown>): Promise<T> {

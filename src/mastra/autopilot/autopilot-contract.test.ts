@@ -440,7 +440,7 @@ async function main() {
   await check("companion: a finished research run is reported once, a refused one stays pending", async () => {
     await reset();
     const repo = await import("@/db/repository");
-    const refused = await companion(OWNER, (q) => import("./start-research").then((m) => m.startAutopilotResearch(q, "infra")));
+    const refused = await companion(OWNER, (q) => import("./start-research").then((m) => m.startAutopilotResearch(q, { role: "infra", userId: String(OWNER), source: "telegram" })));
     await refused.say("nghiên cứu xe điện");
     await refused.tap("nghiên cứu xe điện");
     assert.match(String(refused.sent.at(-1)!.body.text), /thiếu API key/);

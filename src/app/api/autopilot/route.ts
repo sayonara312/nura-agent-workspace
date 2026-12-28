@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { appendAuditLog } from "@/db/governance-repository";
+import { resolveActorFromHeaders } from "@/mastra/auth/actor";
 import { requireAuthorization } from "@/mastra/auth/api-guard";
 import {
   AutopilotError,
@@ -73,7 +74,9 @@ export async function POST(request: NextRequest) {
   }
 
   const command = parsed.data;
-  const research = (query: string, tracks?: number) => startAutopilotResearch(query, auth.role, tracks);
+  const { userId } = resolveActorFromHeaders(request.headers);
+  const research = (query: string, tracks?: number) =>
+    startAutopilotResearch(query, { role: auth.role, userId, source: "web" }, tracks);
   // The audit trail records what happened, never the user's personal text.
   let detail: Record<string, unknown> = {};
   let answers: string[] = [];
