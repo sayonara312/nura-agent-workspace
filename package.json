@@ -39,6 +39,7 @@
     "test:prompt-leak": "tsx src/mastra/security/prompt-leak-contract.test.ts",
     "test:ci-parity": "tsx src/mastra/governance/ci-parity-contract.test.ts",
     "test:governance-controls": "tsx src/mastra/security/governance-controls-contract.test.ts",
+    "test:autopilot": "tsx src/mastra/autopilot/autopilot-contract.test.ts",
     "test:rich-markdown": "tsx src/lib/rich-markdown.test.ts",
     "test:agent-activity": "tsx src/lib/agent-activity.test.ts",
     "test:resolve-job": "tsx src/mastra/schedules/resolve-job.test.ts",
@@ -46,7 +47,7 @@
     "test:report-html": "tsx src/mastra/export/report-html.test.ts",
     "test:prompt-registry": "tsx src/mastra/security/prompt-registry-contract.test.ts",
     "test:runtime": "tsx src/mastra/runtime/unified-runtime.test.ts",
-    "test:contracts": "npm run test:rbac && npm run test:idor && npm run test:capabilities && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:cancel && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy && npm run test:no-fake && npm run test:mcp && npm run test:agent-mcp && npm run test:db && npm run test:boundary && npm run test:router && npm run test:prompt-leak && npm run test:ci-parity && npm run test:governance-controls && npm run test:runtime",
+    "test:contracts": "npm run test:rbac && npm run test:idor && npm run test:capabilities && npm run test:schema && npm run test:tools && npm run test:queue && npm run test:cancel && npm run test:hardening && npm run test:layout && npm run test:control-plane && npm run test:policy && npm run test:no-fake && npm run test:mcp && npm run test:agent-mcp && npm run test:db && npm run test:boundary && npm run test:router && npm run test:prompt-leak && npm run test:ci-parity && npm run test:governance-controls && npm run test:runtime && npm run test:autopilot",
     "shift-left": "npm audit --omit=dev --audit-level=high && npx tsc --noEmit && npm run test:contracts && npm run test:invariants && npm run test:source-label && npm run test:source-reconcile && npm run test:research-resilience && npm run test:news-brief && npm run test:models && npm run test:l4 && npm run eval && npm run test:channels && npm run test:mattermost && npm run test:rich-markdown && npm run test:agent-activity && npm run test:resolve-job && npm run test:i18n && npm run test:report-html && npm run test:prompt-registry && npm run lint && npm run build"
   },
   "dependencies": {

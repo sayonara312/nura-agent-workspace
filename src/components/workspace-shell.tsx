@@ -31,6 +31,7 @@ const THEME_ICONS: Record<Theme, typeof Sun> = {
 
 export const CORE_NAV_ITEMS: readonly StaticNavItem[] = [
   { id: "chat", href: "/", icon: "message-square", group: "core" },
+  { id: "autopilot", href: "/autopilot", icon: "sparkles", group: "core" },
   { id: "agents", href: "/agents", icon: "bot", group: "core" },
   { id: "schedules", href: "/schedules", icon: "calendar-clock", group: "operations" },
   { id: "connections", href: "/connections", icon: "plug", group: "operations" },

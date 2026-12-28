@@ -5,6 +5,7 @@ import path from "node:path";
 const EXPECTED_CORE_ROUTES = [
   "/",
   "/agents",
+  "/autopilot",
   "/connections",
   "/governance",
   "/schedules",
@@ -47,7 +48,7 @@ async function main() {
 
   process.stdout.write("\n=== Nura Core Routes & Theme Contract Tests ===\n");
 
-  await check("src/app contains exactly 5 core routes + /runs/[id]", () => {
+  await check("src/app contains exactly 6 core routes + /runs/[id]", () => {
     const appDir = path.resolve(process.cwd(), "src/app");
     const discovered = discoverPageRoutes(appDir);
     const expected = [...EXPECTED_CORE_ROUTES, ...EXPECTED_DYNAMIC_ROUTES].sort();
@@ -60,7 +61,7 @@ async function main() {
 
   await check("every core route has matching vi/en nav label", async () => {
     const { MESSAGES } = await import("@/i18n/messages");
-    for (const id of ["chat", "agents", "schedules", "connections", "governance"] as const) {
+    for (const id of ["chat", "autopilot", "agents", "schedules", "connections", "governance"] as const) {
       assert.ok(MESSAGES.vi.nav[id]?.trim().length > 0, `Missing vi nav label for ${id}`);
       assert.ok(MESSAGES.en.nav[id]?.trim().length > 0, `Missing en nav label for ${id}`);
     }

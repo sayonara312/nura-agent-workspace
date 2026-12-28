@@ -13,10 +13,12 @@ import {
   MessageSquare,
   Plug,
   Shield,
+  Sparkles,
 } from "lucide-react";
 
 export type NavIconName =
   | "message-square"
+  | "sparkles"
   | "bot"
   | "plug"
   | "calendar-clock"
@@ -31,6 +33,7 @@ export type NavIconName =
 
 const ICON_MAP: Record<NavIconName, typeof MessageSquare> = {
   "message-square": MessageSquare,
+  sparkles: Sparkles,
   bot: Bot,
   plug: Plug,
   "calendar-clock": CalendarClock,

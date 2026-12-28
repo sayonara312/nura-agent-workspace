@@ -8,6 +8,7 @@ import { NavIcon, type NavIconName } from "./nav-icon";
 
 export type CoreNavId =
   | "chat"
+  | "autopilot"
   | "agents"
   | "schedules"
   | "connections"
