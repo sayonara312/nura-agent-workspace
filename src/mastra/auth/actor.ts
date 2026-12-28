@@ -93,18 +93,6 @@ export function resolveActorFromHeaders(
   };
 }
 
-export function createSystemActor(
-  role: AgentRole = "admin",
-  source: ActorSource = "schedule",
-): ActorContext {
-  return {
-    userId: `system:${source}`,
-    role,
-    teamIds: [],
-    source,
-  };
-}
-
 export interface ThreadAccessTarget {
   ownerUserId?: string | null;
   teamId?: string | null;
@@ -231,16 +219,6 @@ export function canReadRun(
   }
 
   return false;
-}
-
-export function canManageRun(
-  actor: ActorContext,
-  run: RunAccessTarget,
-): boolean {
-  if (actor.role === "admin") return true;
-  if (actor.role !== "infra") return false;
-  const runRole: AgentRole = run.role ?? "viewer";
-  return ROLE_RANK[actor.role] >= ROLE_RANK[runRole];
 }
 
 export class ActorForbiddenError extends Error {

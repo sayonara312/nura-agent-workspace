@@ -2,19 +2,9 @@ import { Agent, type ToolsInput } from "@mastra/core/agent";
 import type { AgentProfileRecord } from "@/db/platform-repository";
 import {
   getAgentModel,
-  resolveExecutionChain,
-  type AgentRoleKey,
   type ModelTier,
 } from "../models/config";
 import { webScrapeTool, webSearchTool } from "../tools/web-search";
-
-/**
- * Exposes the live 3-tier execution plan (filtered by configured providers)
- * so workflows/workers can log active models, fallbacks, and skipped reasons.
- */
-export function getAgentExecutionPlan(role: AgentRoleKey, startTier?: ModelTier) {
-  return resolveExecutionChain(role, undefined, { startTier, escalate: true });
-}
 
 export interface CreateRuntimeAgentOptions {
   profile: Pick<AgentProfileRecord, "id" | "name" | "modelRole">;

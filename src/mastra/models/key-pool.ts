@@ -153,16 +153,6 @@ export function getPrimaryActiveKey(
   return pool.find((k) => k.state === "active") ?? null;
 }
 
-export function hasAnyAvailablePoolKey(
-  providerId: string,
-  envVar: string,
-  nowMs: number = Date.now(),
-): boolean {
-  const pool = getProviderKeyPool(providerId, envVar, nowMs);
-  if (pool.length === 0) return false;
-  return pool.some((k) => k.state === "active");
-}
-
 export function recordPoolKeySuccess(providerId: string, keyHash: string): void {
   const storeKey = healthStoreKey(providerId, keyHash);
   keyHealthMap.set(storeKey, {

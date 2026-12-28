@@ -4,19 +4,6 @@ export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "vi";
 export const LOCALE_COOKIE = "nura_locale";
 
-export function isLocale(value: string | undefined | null): value is Locale {
-  return value === "vi" || value === "en";
-}
-
-export function getIntlLocale(locale: Locale): string {
-  return locale === "vi" ? "vi-VN" : "en-US";
-}
-
-export const LOCALE_LABELS: Record<Locale, string> = {
-  vi: "VI",
-  en: "EN",
-};
-
 const vi = {
   nav: {
     ariaLabel: "Điều hướng workspace",
@@ -2021,7 +2008,3 @@ export const MESSAGES: Record<Locale, Messages> = {
   vi: vi satisfies Messages,
   en,
 };
-
-export function getMessages(locale: Locale): Messages {
-  return MESSAGES[locale] ?? MESSAGES[DEFAULT_LOCALE];
-}

@@ -7,7 +7,7 @@ import {
 
 let passed = 0;
 
-function check(name: string, fn: () => void) {
+function check(_name: string, fn: () => void) {
   fn();
   passed += 1;
 }

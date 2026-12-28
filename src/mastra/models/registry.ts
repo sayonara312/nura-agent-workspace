@@ -325,10 +325,7 @@ const STATIC_CAPABILITIES: Array<{
   },
 ];
 
-export const PROBE_CACHE_TTL_MS = DEFAULT_POLICY.resilience.probeCacheTtlMs;
 export const PROBE_TIMEOUT_MS = DEFAULT_POLICY.resilience.probeTimeoutMs;
-export const CIRCUIT_FAILURE_THRESHOLD = DEFAULT_POLICY.resilience.failureThreshold;
-export const CIRCUIT_COOLDOWN_MS = DEFAULT_POLICY.resilience.cooldownMs;
 const MAX_DISCOVERED_MODELS = 50;
 
 interface MutableCircuitBreaker {
@@ -575,23 +572,6 @@ export function getModelCapabilities(model: string): ModelCapabilities {
 
 export function getLastProbeLatencyMs(providerId: ProviderId): number | null {
   return probeCache.get(providerId)?.result.latencyMs ?? null;
-}
-
-export function setLiveModelCapabilities(
-  model: string,
-  caps: Partial<Omit<ModelCapabilities, "source">>,
-): void {
-  const key = model.trim().toLowerCase();
-  const existing = getModelCapabilities(key);
-  liveCapabilityCache.set(key, {
-    structuredOutput: caps.structuredOutput ?? existing.structuredOutput,
-    toolCalling: caps.toolCalling ?? existing.toolCalling,
-    reasoning: caps.reasoning ?? existing.reasoning,
-    vision: caps.vision ?? existing.vision,
-    contextWindow: caps.contextWindow ?? existing.contextWindow,
-    maxOutputTokens: caps.maxOutputTokens ?? existing.maxOutputTokens,
-    source: "live",
-  });
 }
 
 function getOrCreateBreaker(id: ProviderId): MutableCircuitBreaker {

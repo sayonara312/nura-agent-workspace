@@ -627,18 +627,3 @@ export function getAgentModel(role: AgentRoleKey, tier?: ModelTier): string {
   const fallbackTier = tier ?? routing[role].defaultTier;
   return routing[role].tiers[fallbackTier].model;
 }
-
-/**
- * Backward-compatible chain helper returning configured models and retries.
- */
-export function getAgentModelChain(role: AgentRoleKey, tier?: ModelTier) {
-  const resolved = resolveExecutionChain(role, undefined, {
-    startTier: tier,
-    escalate: true,
-  });
-  return resolved.candidates.map((c) => ({
-    tier: c.tier,
-    model: c.model,
-    maxRetries: c.maxRetries,
-  }));
-}

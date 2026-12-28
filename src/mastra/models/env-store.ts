@@ -22,14 +22,6 @@ function getEnvLocalPath(): string {
   );
 }
 
-/**
- * Strict allowlist derived from Unified Credential Registry so callers can never
- * write arbitrary environment variables to `.env.local`, vault, or `process.env`.
- */
-export function getAllowedProviderEnvVars(): Set<string> {
-  return getAllAllowedEnvVars();
-}
-
 function validateEnvValue(
   value: string,
   isBaseUrl: boolean,

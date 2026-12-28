@@ -41,12 +41,6 @@ export function registerChannelAdapterFactory(
   adapterFactories.set(platform, factory);
 }
 
-export function getChannelAdapterFactory(
-  platform: ChannelPlatform,
-): ChannelAdapterFactory | undefined {
-  return adapterFactories.get(platform);
-}
-
 export function clearChannelAdapterFactories(): void {
   adapterFactories.clear();
 }

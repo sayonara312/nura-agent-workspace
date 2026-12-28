@@ -448,13 +448,6 @@ export async function updateAgentLesson(
   return updated ?? null;
 }
 
-export async function updateAgentLessonStatus(
-  id: string,
-  status: LessonStatus,
-): Promise<AgentLessonRow | null> {
-  return updateAgentLesson(id, { status });
-}
-
 export async function deleteAgentLesson(id: string): Promise<boolean> {
   await ensureDbInitialized();
   const deleted = await db

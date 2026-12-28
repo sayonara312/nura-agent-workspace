@@ -330,8 +330,6 @@ export const themeTokensSchema = z.object({
   dark: z.object(tokenMapShape).default({}),
 });
 
-export const themeStyleIdSchema = z.enum(THEME_STYLE_IDS);
-
 export const THEME_STYLE_PRESETS: readonly ThemeStylePreset[] = [
   // === MINIMAL ===
   {
@@ -1747,8 +1745,6 @@ export const THEME_STYLE_PRESETS: readonly ThemeStylePreset[] = [
   },
 ];
 
-export const THEME_PRESETS = THEME_STYLE_PRESETS;
-
 export const THEME_STYLE_PRESET_MAP = new Map<ThemeStyleId, ThemeStylePreset>(
   THEME_STYLE_PRESETS.map((preset) => [preset.id, preset]),
 );
@@ -1857,44 +1853,6 @@ export function buildThemeTokensCss(
 }
 
 export const THEME_TOKENS_STYLE_ID = "nura-theme-tokens";
-
-export function applyThemeTokensToDocument(
-  tokens: ThemeTokensConfig,
-  styleId: ThemeStyleId = "nura-teal",
-): void {
-  if (typeof document === "undefined") return;
-  const safeStyle = normalizeStyleId(styleId);
-  const preset = THEME_STYLE_PRESET_MAP.get(safeStyle);
-  document.documentElement.setAttribute("data-ui-style", safeStyle);
-  document.documentElement.setAttribute(
-    "data-surface-pattern",
-    preset?.axes.pattern ?? "none",
-  );
-  document.documentElement.setAttribute(
-    "data-motion",
-    preset?.axes.motion ?? "crisp",
-  );
-  document.documentElement.setAttribute(
-    "data-morph",
-    preset?.axes.morph ?? "default",
-  );
-  const css = buildThemeTokensCss(tokens, safeStyle);
-  const existing = document.getElementById(
-    THEME_TOKENS_STYLE_ID,
-  ) as HTMLStyleElement | null;
-  if (!css) {
-    existing?.remove();
-    return;
-  }
-  if (existing) {
-    existing.textContent = css;
-    return;
-  }
-  const style = document.createElement("style");
-  style.id = THEME_TOKENS_STYLE_ID;
-  style.textContent = css;
-  document.head.appendChild(style);
-}
 
 export function countThemeTokenOverrides(tokens: ThemeTokensConfig): number {
   return Object.keys(tokens.light).length + Object.keys(tokens.dark).length;
