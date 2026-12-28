@@ -725,8 +725,8 @@ export function PermissionsPanel() {
 
       {/* TAB 1: CHANNEL & USER/TEAM GRANTS */}
       {!loading && tab === "grants" && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="min-w-0 space-y-3 rounded-lg border border-line bg-surface-subtle p-4 lg:col-span-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+          <div className="min-w-0 space-y-3 rounded-lg border border-line bg-surface-subtle p-4 lg:w-80 lg:shrink-0">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-ink">
                 Cổng vào &amp; Phân quyền
@@ -865,7 +865,7 @@ export function PermissionsPanel() {
             </div>
           </div>
 
-          <div className="min-w-0 space-y-4 rounded-lg border border-line bg-surface p-4 lg:col-span-8">
+          <div className="min-w-0 flex-1 space-y-4 rounded-lg border border-line bg-surface p-4">
             {selectedGrant ? (
               <>
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
@@ -1108,8 +1108,8 @@ export function PermissionsPanel() {
 
       {/* TAB 2: MAIN AGENT & SUB-AGENT POLICY */}
       {!loading && tab === "agents" && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="min-w-0 space-y-3 rounded-lg border border-line bg-surface-subtle p-4 lg:col-span-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+          <div className="min-w-0 space-y-3 rounded-lg border border-line bg-surface-subtle p-4 lg:w-80 lg:shrink-0">
             <h3 className="text-sm font-semibold text-ink">
               Danh sách Main Agent
             </h3>
@@ -1156,7 +1156,7 @@ export function PermissionsPanel() {
             </div>
           </div>
 
-          <div className="min-w-0 space-y-5 rounded-lg border border-line bg-surface p-4 lg:col-span-8">
+          <div className="min-w-0 flex-1 space-y-5 rounded-lg border border-line bg-surface p-4">
             {selectedAgent ? (
               <>
                 <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-3">
