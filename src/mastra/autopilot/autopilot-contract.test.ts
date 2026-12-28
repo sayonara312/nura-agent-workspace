@@ -514,8 +514,9 @@ async function main() {
     old.close();
     const { execFileSync } = await import("node:child_process");
     const script = 'import("@/db").then(async (m) => { await m.ensureDbInitialized(); const r = await m.client.execute("SELECT postponed_count, done_at FROM life_items"); console.log(JSON.stringify(r.rows[0])); process.exit(0); });';
-    const file = path.join(process.cwd(), "node_modules/.bin/tsx");
-    const out = execFileSync(file, ["-e", script], { env: { ...process.env, DATABASE_URL: url }, encoding: "utf8" });
+    // Run through node: on Windows node_modules/.bin/tsx is a .cmd shim that execFile cannot start.
+    const tsx = path.join(process.cwd(), "node_modules/tsx/dist/cli.mjs");
+    const out = execFileSync(process.execPath, [tsx, "-e", script], { env: { ...process.env, DATABASE_URL: url }, encoding: "utf8" });
     assert.deepEqual(JSON.parse(out), { postponed_count: 0, done_at: null });
   });
 
@@ -1211,9 +1212,12 @@ async function main() {
     await service.backUpNow(NOW);
     assert.ok(dir.startsWith(tempDir));
     const file = path.join(dir, "nura-2026-12-23.db");
-    const copy = createClient({ url: `file:${file}` });
+    // Attached so DETACH releases the file: Windows cannot delete it below while it is open.
+    const copy = createClient({ url: ":memory:" });
+    await copy.execute({ sql: "ATTACH DATABASE ? AS saved", args: [file] });
     assert.ok(listBackups().includes("nura-2026-12-23.db") && listBackups().length === 7);
-    assert.equal((await copy.execute("SELECT title FROM life_items")).rows[0].title, "họp với Lan");
+    assert.equal((await copy.execute("SELECT title FROM saved.life_items")).rows[0].title, "họp với Lan");
+    await copy.execute("DETACH DATABASE saved");
     copy.close();
     if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o077, 0, "personal data is readable by its owner only");
     // The same day is not copied twice unless asked, and the user's other files are left alone.
@@ -1285,7 +1289,11 @@ async function main() {
   });
 
   client.close();
-  fs.rmSync(tempDir, { recursive: true, force: true });
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {
+    // Windows may briefly retain SQLite handles after close().
+  }
   process.stdout.write(`\nSummary: ${passed}/${passed + failed} autopilot contract tests passed.\n\n`);
   process.exit(failed > 0 ? 1 : 0);
 }

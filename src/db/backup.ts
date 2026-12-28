@@ -40,14 +40,21 @@ export async function backupDatabase(day: string, force = false): Promise<boolea
     await client.execute({ sql: "VACUUM INTO ?", args: [draft] });
     fs.chmodSync(draft, 0o600);
     // A copy that cannot be opened is worse than none, because it would be trusted.
-    const copy = createClient({ url: `file:${draft}` });
+    // Attached, not opened directly: libsql keeps a file it opened locked after close() until
+    // garbage collection, and Windows cannot rename or delete a locked file. DETACH frees it now.
+    const checker = createClient({ url: ":memory:" });
     try {
-      const { rows } = await copy.execute("PRAGMA integrity_check");
-      const tables = "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'";
-      const [made, source] = await Promise.all([copy.execute(tables), client.execute(tables)]);
+      await checker.execute({ sql: "ATTACH DATABASE ? AS made", args: [draft] });
+      const { rows } = await checker.execute("PRAGMA made.integrity_check");
+      const [made, source] = await Promise.all([
+        checker.execute("SELECT count(*) AS n FROM made.sqlite_master WHERE type = 'table'"),
+        client.execute("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'"),
+      ]);
       if (String(rows[0]?.integrity_check) !== "ok" || made.rows[0].n !== source.rows[0].n) throw new Error("The backup did not pass its integrity check.");
     } finally {
-      copy.close();
+      // Fails only when the attach did; that error is the one worth reporting.
+      await checker.execute("DETACH DATABASE made").catch(() => undefined);
+      checker.close();
     }
     fs.renameSync(draft, target);
   } finally {
