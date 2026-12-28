@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* Scan src only: watching the repo root makes Turbopack read data/*.db files that SQLite has locked. */
+@import "tailwindcss" source("..");
 
 :root {
   color-scheme: light;
