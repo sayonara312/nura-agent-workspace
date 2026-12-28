@@ -1342,6 +1342,152 @@ async function main() {
     }
   });
 
+  await check("useLlmRouter reaches the router in deep_research mode and is skipped for a direct agent", async () => {
+    const seen: Array<boolean | undefined> = [];
+    for (const replyMode of ["deep_research", "direct_agent"] as const) {
+      const id = `slack_llm_router_${replyMode}`;
+      const adapter = new MockSlackAdapter(id);
+      Object.assign(adapter, {
+        config: { id, platform: "slack", enabled: true, agentId: "mattermost-assistant", replyMode },
+      });
+      const outcome = await new ChannelDispatcher({
+        auditLog: async () => {},
+        useLlmRouter: true,
+        createRun: async () => assert.fail("chitchat must not create a research run"),
+        routeIntent: async (_input, deps) => {
+          seen.push(deps?.useLlm);
+          return { intent: "direct_reply", reason: "chitchat", directReply: "Chào!", clarifyingQuestions: [] };
+        },
+      }).dispatch(inbound(id, `ev-${replyMode}`, { text: "nay rảnh hông" }), adapter);
+      assert.equal(outcome.status, "direct_reply");
+    }
+    assert.deepEqual(seen, [true, false]);
+  });
+
+  await check("a finished run is posted once to the asking thread, without pings or dead citations", async () => {
+    const { deliverRunResult } = await import("./run-follow-up");
+    const cite = (id: string, url: string) => ({ id, title: `Nguồn [${id}]`, url, snippet: "s" });
+    const report = {
+      title: "SQLite WAL",
+      executiveSummary: "WAL cho đọc song song [C1]. Hỏi @all hoặc @linh.",
+      sections: [{ heading: "h", bodyMarkdown: "b [C2]" }],
+      keyTakeaways: ["Một writer mỗi lúc [C1]"],
+      limitations: [],
+      citations: [cite("C1", "https://sqlite.org/wal_(x).html"), cite("C2", "https://example.com/2")],
+    };
+    const states = ["queued", "researching", "completed"] as const;
+    let polls = 0;
+    let delivery: Promise<unknown> = Promise.resolve();
+    const adapter = new MockSlackAdapter("slack_follow_up");
+    const outcome = await new ChannelDispatcher({
+      auditLog: async () => {},
+      checkReadiness: () => ({ ready: true, missing: [], message: "ok" }) as never,
+      createRun: async () => "run-follow-1",
+      enqueueJob: async () => okEnqueue(),
+      deliverResult: (runId, link, reply) => {
+        const done = deliverRunResult(runId, link, reply, {
+          sleep: async () => {},
+          loadRun: async () => {
+            const status = states[polls++];
+            if (status === "researching") throw new Error("SQLITE_BUSY");
+            return { status, report: status === "completed" ? report : null };
+          },
+        });
+        delivery = done;
+        return done;
+      },
+    }).dispatch(inbound("slack_follow_up", "ev-follow", { threadId: "root-1", text: "phân tích SQLite WAL" }), adapter);
+    assert.equal(outcome.status, "accepted");
+    await delivery;
+    assert.equal(adapter.replies.length, 2, "one acknowledgement, one result");
+    assert.ok(adapter.replies[0].message.includes("run-follow-1"));
+    const result = adapter.replies[1];
+    assert.equal(result.threadId, "root-1");
+    assert.ok(result.message.includes("https://sqlite.org/wal_%28x%29.html"));
+    assert.ok(!result.message.includes("example.com/2"), "uncited source is left out");
+    assert.ok(!/@(all|linh)/.test(result.message), "must not ping anyone");
+  });
+
+  await check("the checklist follows the run, the thread remembers it, and edits hit the same post", async () => {
+    const { deliverRunResult, formatProgress } = await import("./run-follow-up");
+    const steps = [{ id: "1", stepName: "researcher" as const, subQueryId: "a", status: "done" as const, payload: null, createdAt: "" }];
+    const plan = { objective: "o", scope: "s", subQueries: [{ id: "a" }, { id: "b" }] } as never;
+    assert.ok(formatProgress({ status: "researching", report: null, plan, steps }, "L")?.includes("⏳ Tìm nguồn (1/2)"));
+    assert.equal(formatProgress({ status: "failed", report: null }, "L"), null);
+
+    const calls: Array<{ url: string; method?: string; body: { message: string; root_id?: string } }> = [];
+    const adapter = new MattermostChannelAdapter({
+      connectionId: "mm_live",
+      mmConfig: { baseUrl: "https://mm.example.com", token: "tok" } as never,
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        calls.push({ url, method: init.method, body: JSON.parse(String(init.body)) });
+        return new Response(JSON.stringify({ id: "post-1" }));
+      }) as never,
+    });
+    const saved: Array<{ sender: string; content: string }> = [];
+    const statuses = ["queued", "queued", "synthesizing", "failed"] as const;
+    let polls = 0;
+    let delivery: Promise<unknown> = Promise.resolve();
+    await new ChannelDispatcher({
+      auditLog: async () => {},
+      checkReadiness: () => ({ ready: true, missing: [], message: "ok" }) as never,
+      createRun: async (run) => {
+        assert.ok(run.query.endsWith("Chi phí SQLite so với Postgres"), "queues the resolved brief");
+        return "run-live-1";
+      },
+      enqueueJob: async () => okEnqueue(),
+      useLlmRouter: true,
+      routeIntent: async (input) => {
+        assert.equal(input.history?.[0]?.content, "báo cáo trước");
+        return { intent: "deep_research", reason: "r", directReply: "Nhận việc.", researchBrief: "Chi phí SQLite so với Postgres", clarifyingQuestions: [] };
+      },
+      threadStore: {
+        upsertThread: async () => ({ id: "t1" }),
+        getHistory: async () => [{ sender: "assistant", content: "báo cáo trước" }],
+        appendMessage: async (m) => void saved.push(m),
+      },
+      deliverResult: (id, link, reply, _deps, edit) =>
+        (delivery = deliverRunResult(id, link, reply, {
+          sleep: async () => {},
+          loadRun: async () => ({ status: statuses[polls++], report: null }),
+        }, edit)) as never,
+    }).dispatch(inbound("mm_live", "ev-live", { threadId: "root-9", text: "vậy cái nào rẻ hơn" }), adapter);
+    await delivery;
+    assert.deepEqual(calls.map((c) => c.method), ["POST", "PUT", "PUT", "POST"], "unchanged progress is not re-sent");
+    assert.ok(calls[1].url.endsWith("/posts/post-1/patch"));
+    assert.ok(calls[2].body.message.startsWith("Nhận việc.") && calls[2].body.message.includes("⏳ Viết báo cáo"));
+    assert.equal(calls[3].body.root_id, "root-9");
+    assert.deepEqual(saved.map((m) => m.sender), ["user", "assistant"]);
+  });
+
+  await check("failed, oversized and never-ending runs are answered safely", async () => {
+    const { deliverRunResult, formatRunResult } = await import("./run-follow-up");
+    assert.ok(formatRunResult({ status: "failed", report: null }, "LINK").includes("LINK"));
+    const ids = Array.from({ length: 40 }, (_, i) => `C${i + 1}`);
+    const big = formatRunResult(
+      {
+        status: "completed",
+        report: {
+          title: "t".repeat(300),
+          executiveSummary: ids.map((id) => `[${id}]`).join(" ") + "x".repeat(4000),
+          sections: [{ heading: "h", bodyMarkdown: "b" }],
+          keyTakeaways: Array.from({ length: 9 }, () => "k".repeat(1000)),
+          limitations: [],
+          citations: ids.map((id) => ({ id, title: id, url: `https://e.com/${"p".repeat(200)}`, snippet: "s" })),
+        },
+      },
+      "LINK",
+    );
+    assert.ok(big.length <= 4096, `message is ${big.length} chars`);
+    let clock = 0;
+    const outcome = await deliverRunResult("r", "LINK", async () => assert.fail("no reply on timeout"), {
+      now: () => clock,
+      sleep: async () => void (clock += 60_000),
+      loadRun: async () => ({ status: "researching", report: null }),
+    });
+    assert.equal(outcome, "timeout");
+  });
+
   await check("intent === tool_agent routes through UnifiedAgentRuntime without queueing Deep Research", async () => {
     let enqueuedJobs = 0;
     let unifiedCalls = 0;

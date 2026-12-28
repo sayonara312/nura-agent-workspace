@@ -153,6 +153,8 @@ export interface ChannelAdapterHandlers {
   onError?: (connectionId: string, err: unknown) => void;
 }
 
+export type EditMessage = (message: string) => Promise<void>;
+
 /**
  * Platform-agnostic contract implemented by every channel adapter
  * (Mattermost, Slack, Telegram, Discord, Teams, or test mock adapters).
@@ -164,6 +166,8 @@ export interface ChannelAdapter {
   start(handlers: ChannelAdapterHandlers): Promise<void>;
   stop(): Promise<void> | void;
   replyInThread(target: ChannelReplyTarget): Promise<void>;
+  /** Replies with a message that can be rewritten later (live progress). Optional per platform. */
+  replyEditable?(target: ChannelReplyTarget): Promise<EditMessage>;
   verifyInbound?(input: {
     headers: Headers;
     body: Record<string, unknown>;

@@ -185,6 +185,7 @@ export async function POST(request: NextRequest) {
       eventStore: openEventStore(),
       rateLimiter: webhookRateLimiter,
       connectionLimiters,
+      useLlmRouter: true,
     });
     outcome = await dispatcher.dispatch(event, adapter);
   } catch (err) {

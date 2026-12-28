@@ -18,6 +18,7 @@ import {
   ChannelDispatcher,
   type ChannelDispatcherDeps,
 } from "@/mastra/channels/dispatcher";
+import { deliverRunResult } from "@/mastra/channels/run-follow-up";
 import { loadChannelRegistryConfig } from "@/mastra/channels/registry";
 import { SqliteChannelEventStore } from "@/mastra/channels/sqlite-event-store";
 import {
@@ -107,6 +108,8 @@ export interface MattermostWsWorkerDeps {
     error: (msg: string) => void;
   };
   appUrl?: string;
+  useLlmRouter?: boolean;
+  deliverResult?: ChannelDispatcherDeps["deliverResult"];
 }
 
 export class MattermostWsWorker {
@@ -150,6 +153,8 @@ export class MattermostWsWorker {
       auditLog: (entry) =>
         auditLog({ ...entry, action: AUDIT_ACTIONS[entry.action] ?? entry.action }),
       appUrl: deps.appUrl,
+      useLlmRouter: deps.useLlmRouter,
+      deliverResult: deps.deliverResult,
     });
   }
 
@@ -193,7 +198,12 @@ async function main(): Promise<void> {
   // Fail-closed immediately if required env vars are missing or blocked.
   const config = resolveMattermostConfig();
   const deduplicator = createLegacyWorkerDeduplicator();
-  const worker = new MattermostWsWorker({ config, deduplicator });
+  const worker = new MattermostWsWorker({
+    config,
+    deduplicator,
+    useLlmRouter: true,
+    deliverResult: deliverRunResult,
+  });
 
   const shutdown = (signal: string) => {
     process.stdout.write(`[mattermost-ws] Received ${signal}, shutting down...\n`);

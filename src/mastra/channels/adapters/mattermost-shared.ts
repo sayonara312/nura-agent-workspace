@@ -449,3 +449,16 @@ export async function postMattermostReply(
     timeoutMs: options?.timeoutMs,
   })) as { id?: string; channel_id?: string; root_id?: string };
 }
+
+export async function editMattermostPost(
+  config: MattermostConfig,
+  input: { postId: string; message: string },
+  options?: { fetchImpl?: typeof fetch; timeoutMs?: number },
+): Promise<void> {
+  await mmRestFetch(config, `/posts/${encodeURIComponent(input.postId)}/patch`, {
+    method: "PUT",
+    body: { message: sanitizeUntrustedContent(input.message).sanitized },
+    fetchImpl: options?.fetchImpl,
+    timeoutMs: options?.timeoutMs,
+  });
+}

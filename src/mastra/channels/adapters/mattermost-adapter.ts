@@ -10,6 +10,7 @@ import {
   computeReconnectDelayMs,
   MattermostConfigError,
   mmRestFetch,
+  editMattermostPost,
   postMattermostReply,
   resolveMattermostConfig,
   scrubMattermostText,
@@ -25,6 +26,7 @@ import type {
   ChannelConnectionStatus,
   ChannelHealth,
   ChannelReplyTarget,
+  EditMessage,
   NormalizedInboundEvent,
 } from "../types";
 
@@ -220,7 +222,23 @@ export class MattermostChannelAdapter implements ChannelAdapter {
   }
 
   async replyInThread(target: ChannelReplyTarget): Promise<void> {
-    await postMattermostReply(
+    await this.post(target);
+  }
+
+  async replyEditable(target: ChannelReplyTarget): Promise<EditMessage> {
+    const { id } = await this.post(target);
+    return async (message) => {
+      if (!id) return;
+      await editMattermostPost(
+        this.mmConfig,
+        { postId: id, message },
+        { fetchImpl: this.fetchImpl },
+      );
+    };
+  }
+
+  private post(target: ChannelReplyTarget) {
+    return postMattermostReply(
       this.mmConfig,
       {
         channelId: target.channelId,
