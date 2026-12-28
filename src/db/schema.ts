@@ -1,4 +1,5 @@
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import type { ActionKind } from "@/mastra/autopilot/types";
 
 /**
  * 1) research_runs: The master state record for one Deep Research execution.
@@ -305,6 +306,80 @@ export const promptVersions = sqliteTable("prompt_versions", {
   createdAt: text("created_at").notNull(),
 });
 
+/**
+ * 18) autopilot_actions: Every step the personal autopilot proposed or took.
+ * This log is the only evidence used to earn or lose autonomy.
+ */
+export const autopilotActions = sqliteTable("autopilot_actions", {
+  id: text("id").primaryKey(),
+  kind: text("kind").$type<ActionKind>().notNull(),
+  status: text("status")
+    .$type<"pending" | "executed" | "rejected" | "undone">()
+    .notNull(),
+  decidedBy: text("decided_by").$type<"human" | "auto">(),
+  source: text("source").$type<"capture" | "habit" | "specialist" | "plan">().notNull(),
+  payloadJson: text("payload_json").notNull(),
+  /** Set for habit and specialist suggestions so a declined one never comes back. */
+  dedupeKey: text("dedupe_key").unique(),
+  runId: text("run_id"),
+  createdAt: text("created_at").notNull(),
+  resolvedAt: text("resolved_at"),
+});
+
+/** 19) autopilot_grants: Kinds the user allowed to run without asking. No row = ask. */
+export const autopilotGrants = sqliteTable("autopilot_grants", {
+  kind: text("kind").$type<ActionKind>().primaryKey(),
+  grantedAt: text("granted_at").notNull(),
+});
+
+/** 20) autopilot_routines: Approved recurring items (Asia/Ho_Chi_Minh cron). */
+export const autopilotRoutines = sqliteTable("autopilot_routines", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  cronExpression: text("cron_expression").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+/** 21) life_items: Events, tasks, expenses and notes created by executed actions. */
+export const lifeItems = sqliteTable("life_items", {
+  id: text("id").primaryKey(),
+  kind: text("kind").$type<"event" | "task" | "expense" | "note">().notNull(),
+  title: text("title").notNull(),
+  dueAt: text("due_at"),
+  allDay: integer("all_day", { mode: "boolean" }).notNull(),
+  amountVnd: integer("amount_vnd"),
+  status: text("status").$type<"open" | "done" | "dropped">().notNull(),
+  routineId: text("routine_id"),
+  doneAt: text("done_at"),
+  postponedCount: integer("postponed_count").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+});
+
+/** 22) autopilot_deliveries: Messages already sent or received, so each happens once. */
+export const autopilotDeliveries = sqliteTable("autopilot_deliveries", {
+  key: text("key").primaryKey(),
+  createdAt: text("created_at").notNull(),
+});
+
+/** 23) autopilot_phrases: Sentence templates the user has taught Autopilot. */
+export const autopilotPhrases = sqliteTable("autopilot_phrases", {
+  id: text("id").primaryKey(),
+  /** Lower case, with {x} for an item and {t} for a time. */
+  pattern: text("pattern").notNull().unique(),
+  meaning: text("meaning").notNull(),
+  uses: integer("uses").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+/** 24) autopilot_memory: Facts and searches the user asked Autopilot to remember. */
+export const autopilotMemory = sqliteTable("autopilot_memory", {
+  /** The id of the action that was approved, so undo needs no lookup. */
+  id: text("id").primaryKey(),
+  memoryJson: text("memory_json").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export type AutopilotPhraseRow = typeof autopilotPhrases.$inferSelect;
 export type ResearchRunRow = typeof researchRuns.$inferSelect;
 export type ResearchStepRow = typeof researchSteps.$inferSelect;
 export type ResearchCitationRow = typeof researchCitations.$inferSelect;
@@ -322,3 +397,6 @@ export type ProviderCircuitBreakerRow = typeof providerCircuitBreakers.$inferSel
 export type ProviderProbeSnapshotRow = typeof providerProbeSnapshots.$inferSelect;
 export type ChannelInboundEventRow = typeof channelInboundEvents.$inferSelect;
 export type PromptVersionRow = typeof promptVersions.$inferSelect;
+export type AutopilotActionRow = typeof autopilotActions.$inferSelect;
+export type AutopilotRoutineRow = typeof autopilotRoutines.$inferSelect;
+export type LifeItemRow = typeof lifeItems.$inferSelect;

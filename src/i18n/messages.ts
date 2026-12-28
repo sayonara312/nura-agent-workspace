@@ -23,6 +23,7 @@ const vi = {
     chat: "Trò chuyện",
     agents: "Agent",
     connections: "Kết nối",
+    autopilot: "Autopilot",
     schedules: "Lịch chạy",
     models: "Mô hình",
     permissions: "Phân quyền",
@@ -123,6 +124,124 @@ const vi = {
     missingEnv: (count: number) => `Thiếu ${count} biến env`,
     probeSummary: (active: number, tools: number) =>
       `Kiểm tra: ${active} đang hoạt động · ${tools} tool đã phát hiện`,
+  },
+  autopilot: {
+    title: "Autopilot",
+    subtitle: "Viết một dòng. Autopilot lo phần còn lại, và chỉ tự làm những gì bạn đã cho phép.",
+    placeholder: "mai 9h họp với Lan; mua sách 120k; nhắc tôi uống thuốc mỗi ngày 21h",
+    send: "Giao việc",
+    hint: "Mỗi việc một dòng, hoặc ngăn cách bằng dấu chấm phẩy.",
+    kindEvent: "Lịch hẹn",
+    kindTask: "Việc cần làm",
+    kindExpense: "Chi tiêu",
+    kindNote: "Ghi chú",
+    kindResearch: "Nghiên cứu",
+    kindRoutine: "Việc định kỳ",
+    kindChange: "Thay đổi",
+    opCancel: "Huỷ",
+    opMove: "Dời",
+    opDone: "Đánh dấu xong",
+    wholeSeries: "cả chuỗi",
+    changePreview: "Tôi sẽ tìm việc khớp rồi hỏi lại bạn",
+    pendingTitle: "Chờ bạn quyết định",
+    pendingEmpty: "Không có gì cần duyệt.",
+    habitBadge: "Nhận ra từ thói quen của bạn",
+    reasonAmbiguousHour: "Giờ sáng hay chiều?",
+    reasonTimePassed: "Giờ này hôm nay đã qua, tôi chuyển sang ngày mai",
+    reasonInPast: "Thời điểm này đã qua",
+    reasonAmountOnly: "Có phải khoản chi không?",
+    reasonMissingDay: "Chưa rõ thứ mấy",
+    reasonRephrased: "Tôi suy ra từ câu của bạn, kiểm tra giúp tôi",
+    statusClosed: "đã khép lại",
+    reasonMentionsExisting: "Câu này nhắc tới việc bạn đang có; duyệt sẽ tạo thêm việc mới",
+    reasonNotNew: "Có vẻ là huỷ, đổi, hỏi hoặc kể lại. Tôi không thấy việc nào khớp; duyệt sẽ tạo việc mới",
+    stuckTitle: "Đang kẹt",
+    stuckPostponed: "Số lần đã dời",
+    stuckWaiting: "Số ngày đã chờ",
+    slotLearned: "Bạn hay xong việc quanh giờ này",
+    scheduleAt: "Xếp vào",
+    drop: "Bỏ hẳn",
+    dropped: "Đã bỏ",
+    restore: "Lấy lại",
+    agendaTitle: "Sắp tới",
+    agendaEmpty: "Lịch đang trống.",
+    noDue: "Không hạn",
+    overdue: "Quá hạn",
+    markDone: "Đánh dấu xong",
+    focusConflict: "Hai việc sát giờ nhau",
+    focusOverdue: "Quá hạn, nên xử lý trước",
+    focusNext: "Tiếp theo",
+    focusClear: "Không có gì gấp.",
+    spent: "Đã chi tháng này",
+    spentBefore: "Cùng kỳ tháng trước",
+    missionLater: "Đến giờ tôi sẽ nhắc kèm sẵn link để xem",
+    missionNow: "Xem ngay, không cần chờ:",
+    planBadge: "Kế hoạch",
+    planApprove: "Nhận cả kế hoạch",
+    planReject: "Bỏ kế hoạch",
+    kindMemory: "Ghi nhớ",
+    memoryTitle: "Tôi biết về bạn",
+    memoryHint: "Nói “nhớ là tôi dị ứng hải sản”, hoặc dạy tôi: “dạy: tìm sân bóng thì kiểm tra giá giờ, đèn, hỏi khu vực”.",
+    memoryForget: "Quên điều này",
+    baseTitle: "Nền tảng",
+    baseBackup: "Bản sao lưu gần nhất",
+    baseNoBackup: "Chưa có",
+    baseBackupNow: "Sao lưu ngay",
+    baseRules: "Hiểu câu, lịch, chi tiêu, trí nhớ",
+    baseSearch: "Tự tìm trên mạng",
+    baseAi: "AI đọc câu khó",
+    baseTelegram: "Nhắn qua Telegram",
+    baseOn: "Sẵn sàng",
+    baseOff: "Chưa bật",
+    phrasesTitle: "Cách nói riêng của bạn",
+    phrasesHint: "Khi tôi không hiểu, bạn nói lại rõ hơn rồi duyệt; tôi sẽ nhớ.",
+    phraseMeans: "nghĩa là",
+    phraseForget: "Quên câu này",
+    phraseLearns: "Duyệt thì tôi nhớ luôn cách nói này",
+    slotItem: "[việc]",
+    slotTime: "[lúc]",
+    teamTitle: "Đội chuyên trách",
+    teamHint: "Mỗi người để ý một phần. Cả đội nói tối đa 2 điều mỗi ngày.",
+    teamReplan: "Người bám kế hoạch",
+    teamReplanDoes: "Sửa kế hoạch khi bạn lỡ một buổi",
+    teamPrep: "Người chuẩn bị",
+    teamPrepDoes: "Dành thời gian trước việc quan trọng",
+    teamEnergy: "Người giữ sức",
+    teamEnergyDoes: "Dời bớt khi một ngày quá kín",
+    teamMoney: "Thủ quỹ",
+    teamMoneyDoes: "Nhớ các khoản chi hằng tháng",
+    teamFamily: "Người giữ ngày",
+    teamFamilyDoes: "Nhớ sinh nhật và kỷ niệm mỗi năm",
+    teamHealth: "Người gác đêm",
+    teamHealthDoes: "Để ý khi bạn thức khuya nhiều đêm",
+    teamLearning: "Gia sư",
+    teamLearningDoes: "Nhắc ôn lại trước khi kịp quên",
+    teamPeople: "Người kết nối",
+    teamPeopleDoes: "Nhắc người bạn lâu chưa liên lạc",
+    teamIdeas: "Người nhặt ý tưởng",
+    teamIdeasDoes: "Cứu ý hay nằm quên trong ghi chú",
+    teamQuiet: "Đang im lặng",
+    teamAccepted: "được nhận",
+    trustTitle: "Quyền tự chủ",
+    trustHint: "Duyệt 5 lần liên tiếp để mở khoá. Hoàn tác một lần là mất quyền.",
+    levelAsk: "Hỏi trước",
+    levelAuto: "Tự làm",
+    levelAlwaysAsk: "Luôn hỏi",
+    grant: "Cho phép tự làm",
+    revoke: "Thu hồi",
+    routinesTitle: "Đang chạy định kỳ",
+    routinesEmpty: "Chưa có việc định kỳ nào.",
+    notesTitle: "Ghi chú gần đây",
+    activityTitle: "Nhật ký",
+    activityEmpty: "Chưa có hoạt động.",
+    undo: "Hoàn tác",
+    byAuto: "tự làm",
+    byHuman: "bạn duyệt",
+    statusRejected: "đã từ chối",
+    statusUndone: "đã hoàn tác",
+    openRun: "Mở báo cáo",
+    forbidden: "Autopilot chứa dữ liệu cá nhân nên cần vai trò infra hoặc admin. Khi chạy trên máy của bạn, đặt NURA_DEFAULT_ROLE=admin trong .env.local rồi khởi động lại.",
+    failed: "Không thực hiện được. Hãy thử lại.",
   },
   schedules: {
     title: "Lịch chạy",
@@ -468,6 +587,7 @@ export type Messages = {
     chat: string;
     agents: string;
     connections: string;
+    autopilot: string;
     schedules: string;
     models: string;
     permissions: string;
@@ -562,6 +682,124 @@ export type Messages = {
     lastChecked: string;
     missingEnv: (count: number) => string;
     probeSummary: (active: number, tools: number) => string;
+  };
+  autopilot: {
+    title: string;
+    subtitle: string;
+    placeholder: string;
+    send: string;
+    hint: string;
+    kindEvent: string;
+    kindTask: string;
+    kindExpense: string;
+    kindNote: string;
+    kindResearch: string;
+    kindRoutine: string;
+    kindChange: string;
+    opCancel: string;
+    opMove: string;
+    opDone: string;
+    wholeSeries: string;
+    changePreview: string;
+    pendingTitle: string;
+    pendingEmpty: string;
+    habitBadge: string;
+    reasonAmbiguousHour: string;
+    reasonTimePassed: string;
+    reasonInPast: string;
+    reasonAmountOnly: string;
+    reasonMissingDay: string;
+    reasonRephrased: string;
+    statusClosed: string;
+    reasonMentionsExisting: string;
+    reasonNotNew: string;
+    stuckTitle: string;
+    stuckPostponed: string;
+    stuckWaiting: string;
+    slotLearned: string;
+    scheduleAt: string;
+    drop: string;
+    dropped: string;
+    restore: string;
+    agendaTitle: string;
+    agendaEmpty: string;
+    noDue: string;
+    overdue: string;
+    markDone: string;
+    focusConflict: string;
+    focusOverdue: string;
+    focusNext: string;
+    focusClear: string;
+    spent: string;
+    spentBefore: string;
+    missionLater: string;
+    missionNow: string;
+    planBadge: string;
+    planApprove: string;
+    planReject: string;
+    kindMemory: string;
+    memoryTitle: string;
+    memoryHint: string;
+    memoryForget: string;
+    baseTitle: string;
+    baseBackup: string;
+    baseNoBackup: string;
+    baseBackupNow: string;
+    baseRules: string;
+    baseSearch: string;
+    baseAi: string;
+    baseTelegram: string;
+    baseOn: string;
+    baseOff: string;
+    phrasesTitle: string;
+    phrasesHint: string;
+    phraseMeans: string;
+    phraseForget: string;
+    phraseLearns: string;
+    slotItem: string;
+    slotTime: string;
+    teamTitle: string;
+    teamHint: string;
+    teamReplan: string;
+    teamReplanDoes: string;
+    teamPrep: string;
+    teamPrepDoes: string;
+    teamEnergy: string;
+    teamEnergyDoes: string;
+    teamMoney: string;
+    teamMoneyDoes: string;
+    teamFamily: string;
+    teamFamilyDoes: string;
+    teamHealth: string;
+    teamHealthDoes: string;
+    teamLearning: string;
+    teamLearningDoes: string;
+    teamPeople: string;
+    teamPeopleDoes: string;
+    teamIdeas: string;
+    teamIdeasDoes: string;
+    teamQuiet: string;
+    teamAccepted: string;
+    trustTitle: string;
+    trustHint: string;
+    levelAsk: string;
+    levelAuto: string;
+    levelAlwaysAsk: string;
+    grant: string;
+    revoke: string;
+    routinesTitle: string;
+    routinesEmpty: string;
+    notesTitle: string;
+    activityTitle: string;
+    activityEmpty: string;
+    undo: string;
+    byAuto: string;
+    byHuman: string;
+    statusRejected: string;
+    statusUndone: string;
+    openRun: string;
+    forbidden: string;
+    failed: string;
   };
   schedules: {
     title: string;
@@ -906,6 +1144,7 @@ const en: Messages = {
     chat: "Chat",
     agents: "Agents",
     connections: "Connections",
+    autopilot: "Autopilot",
     schedules: "Schedules",
     models: "Models",
     permissions: "Permissions",
@@ -1006,6 +1245,124 @@ const en: Messages = {
     missingEnv: (count: number) => `Missing ${count} env`,
     probeSummary: (active: number, tools: number) =>
       `Probe: ${active} active · ${tools} tools discovered`,
+  },
+  autopilot: {
+    title: "Autopilot",
+    subtitle: "Write one line. Autopilot handles the rest, and acts alone only where you allowed it.",
+    placeholder: "mai 9h họp với Lan; mua sách 120k; nhắc tôi uống thuốc mỗi ngày 21h",
+    send: "Hand over",
+    hint: "One item per line, or separate with semicolons. Understands Vietnamese.",
+    kindEvent: "Event",
+    kindTask: "Task",
+    kindExpense: "Expense",
+    kindNote: "Note",
+    kindResearch: "Research",
+    kindRoutine: "Routine",
+    kindChange: "Change",
+    opCancel: "Cancel",
+    opMove: "Move",
+    opDone: "Mark done",
+    wholeSeries: "whole series",
+    changePreview: "I will find the matching item and check with you",
+    pendingTitle: "Waiting for you",
+    pendingEmpty: "Nothing to decide.",
+    habitBadge: "Noticed from your habits",
+    reasonAmbiguousHour: "Morning or afternoon?",
+    reasonTimePassed: "That time has passed today, so I moved it to tomorrow",
+    reasonInPast: "This time has already passed",
+    reasonAmountOnly: "Is this an expense?",
+    reasonMissingDay: "Which weekday?",
+    reasonRephrased: "I inferred this from your words, please check",
+    statusClosed: "closed",
+    reasonMentionsExisting: "This mentions something you already have; approving adds a new item",
+    reasonNotNew: "This looks like a cancellation, change, question or quote. I found no matching item; approving creates a new one",
+    stuckTitle: "Stuck",
+    stuckPostponed: "Times postponed",
+    stuckWaiting: "Days waiting",
+    slotLearned: "You usually finish things around this hour",
+    scheduleAt: "Schedule for",
+    drop: "Let it go",
+    dropped: "Let go",
+    restore: "Bring back",
+    agendaTitle: "Coming up",
+    agendaEmpty: "Your agenda is empty.",
+    noDue: "No due date",
+    overdue: "Overdue",
+    markDone: "Mark done",
+    focusConflict: "Two things too close together",
+    focusOverdue: "Overdue, handle this first",
+    focusNext: "Next",
+    focusClear: "Nothing urgent.",
+    spent: "Spent this month",
+    spentBefore: "Same point last month",
+    missionLater: "I will remind you with the links ready",
+    missionNow: "Look now, no waiting:",
+    planBadge: "Plan",
+    planApprove: "Accept the whole plan",
+    planReject: "Discard plan",
+    kindMemory: "Memory",
+    memoryTitle: "What I know about you",
+    memoryHint: "Say “nhớ là tôi dị ứng hải sản”, or teach me: “dạy: tìm sân bóng thì kiểm tra giá giờ, đèn, hỏi khu vực”.",
+    memoryForget: "Forget this",
+    baseTitle: "Foundation",
+    baseBackup: "Latest backup",
+    baseNoBackup: "None yet",
+    baseBackupNow: "Back up now",
+    baseRules: "Sentences, calendar, spending, memory",
+    baseSearch: "Searching the web",
+    baseAi: "AI for hard sentences",
+    baseTelegram: "Chat on Telegram",
+    baseOn: "Ready",
+    baseOff: "Off",
+    phrasesTitle: "Your own phrases",
+    phrasesHint: "When I do not understand, say it more plainly and approve; I will remember.",
+    phraseMeans: "means",
+    phraseForget: "Forget this phrase",
+    phraseLearns: "Approve and I will remember this wording",
+    slotItem: "[item]",
+    slotTime: "[time]",
+    teamTitle: "Specialists",
+    teamHint: "Each watches one part. Together they speak at most twice a day.",
+    teamReplan: "Plan keeper",
+    teamReplanDoes: "Repairs a plan when you miss a step",
+    teamPrep: "Preparer",
+    teamPrepDoes: "Makes time before things that matter",
+    teamEnergy: "Pacer",
+    teamEnergyDoes: "Lightens a day that is too full",
+    teamMoney: "Treasurer",
+    teamMoneyDoes: "Remembers monthly payments",
+    teamFamily: "Date keeper",
+    teamFamilyDoes: "Remembers birthdays and anniversaries every year",
+    teamHealth: "Night watch",
+    teamHealthDoes: "Notices when you work late several nights",
+    teamLearning: "Tutor",
+    teamLearningDoes: "Brings back what you studied before you forget it",
+    teamPeople: "Connector",
+    teamPeopleDoes: "Notices people you have not contacted lately",
+    teamIdeas: "Idea keeper",
+    teamIdeasDoes: "Rescues good ideas lost in your notes",
+    teamQuiet: "Keeping quiet",
+    teamAccepted: "accepted",
+    trustTitle: "Autonomy",
+    trustHint: "Approve 5 in a row to unlock. One undo takes it away.",
+    levelAsk: "Asks first",
+    levelAuto: "Acts alone",
+    levelAlwaysAsk: "Always asks",
+    grant: "Let it act alone",
+    revoke: "Revoke",
+    routinesTitle: "Running routines",
+    routinesEmpty: "No routines yet.",
+    notesTitle: "Recent notes",
+    activityTitle: "Activity",
+    activityEmpty: "No activity yet.",
+    undo: "Undo",
+    byAuto: "acted alone",
+    byHuman: "you approved",
+    statusRejected: "rejected",
+    statusUndone: "undone",
+    openRun: "Open report",
+    forbidden: "Autopilot holds personal data, so it needs the infra or admin role. When running on your own machine, set NURA_DEFAULT_ROLE=admin in .env.local and restart.",
+    failed: "That did not work. Please try again.",
   },
   schedules: {
     title: "Schedules",

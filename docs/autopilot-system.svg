@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 872" width="1200" height="872" role="img" aria-label="Sơ đồ Autopilot: câu nói lần lượt qua ngữ cảnh, luật, cách nói đã dạy rồi mới tới mô hình nhỏ; mọi đề xuất, kể cả từ 9 agent, dừng ở một cửa duyệt trước khi ghi vào dữ liệu." font-family="Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<title>Sơ đồ Autopilot: câu nói lần lượt qua ngữ cảnh, luật, cách nói đã dạy rồi mới tới mô hình nhỏ; mọi đề xuất, kể cả từ 9 agent, dừng ở một cửa duyệt trước khi ghi vào dữ liệu.</title>
+<defs><marker id="k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#17201d"/></marker><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0f5f52"/></marker></defs>
+<rect width="1200" height="872" rx="14" fill="#fbfcfb"/>
+<rect x="30" y="90" width="160" height="84" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
+<text x="110" y="122" font-size="14" fill="#17201d" font-weight="600" text-anchor="middle">Bạn nói một câu</text>
+<text x="110" y="146" font-size="12" fill="#55625d" font-weight="400" text-anchor="middle">Web hoặc Telegram</text>
+<rect x="280" y="90" width="290" height="84" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
+<text x="296" y="116" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">1. Ngữ cảnh</text>
+<text x="554" y="116" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="end">0 đồng</text>
+<text x="296" y="139" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">“ừ”, “dời nó sang 10h”,</text>
+<text x="296" y="158" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">“còn tháng trước?”</text>
+<path d="M425 174 V207" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="435" y="197" font-size="12" fill="#55625d" font-weight="400" text-anchor="start">không phải câu nối tiếp</text>
+<rect x="280" y="210" width="290" height="84" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
+<text x="296" y="236" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">2. Luật tiếng Việt</text>
+<text x="554" y="236" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="end">0 đồng</text>
+<text x="296" y="259" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Việc, tiền, lịch, câu hỏi, tìm kiếm</text>
+<text x="296" y="278" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Tự biết khi nào không chắc</text>
+<path d="M425 294 V327" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="435" y="317" font-size="12" fill="#55625d" font-weight="400" text-anchor="start">chưa chắc</text>
+<rect x="280" y="330" width="290" height="84" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
+<text x="296" y="356" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">3. Cách nói bạn đã dạy</text>
+<text x="554" y="356" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="end">0 đồng</text>
+<text x="296" y="379" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">“bữa [việc] huỷ giùm mình”</text>
+<text x="296" y="398" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">nghĩa là “huỷ [việc]”</text>
+<path d="M425 414 V447" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="435" y="437" font-size="12" fill="#55625d" font-weight="400" text-anchor="start">chưa từng dạy</text>
+<rect x="280" y="450" width="290" height="84" rx="10" fill="#faf6ec" stroke="#a8842c" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="296" y="476" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">4. Mô hình nhỏ (tắt sẵn)</text>
+<text x="554" y="476" font-size="12" fill="#7a5c10" font-weight="600" text-anchor="end">~0,0002 USD</text>
+<text x="296" y="499" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Chỉ viết lại câu cho rõ,</text>
+<text x="296" y="518" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">không được tự làm gì</text>
+<path d="M190 132 H277" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<path d="M570 132 H687" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<path d="M570 252 H687" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<path d="M570 360 H687" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="628" y="124" font-size="12" fill="#55625d" font-weight="400" text-anchor="middle">đã hiểu</text>
+<text x="628" y="244" font-size="12" fill="#55625d" font-weight="400" text-anchor="middle">đã hiểu</text>
+<text x="628" y="352" font-size="12" fill="#55625d" font-weight="400" text-anchor="middle">đã hiểu</text>
+<path d="M690 394 H573" fill="none" stroke="#0f5f52" stroke-width="1.6" marker-end="url(#g)"/>
+<text x="630" y="413" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="middle">nhớ khi duyệt,</text>
+<text x="630" y="429" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="middle">quên khi từ chối</text>
+<path d="M280 492 H236 V252 H277" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="226" y="376" font-size="12" fill="#55625d" font-weight="400" text-anchor="end">câu đã viết lại</text>
+<rect x="280" y="570" width="290" height="84" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
+<text x="296" y="596" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">Mục tiêu nhiều bước</text>
+<text x="554" y="596" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="end">0 đồng</text>
+<text x="296" y="619" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Code tìm giờ trống, chia bước, soát lỗi</text>
+<text x="296" y="638" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Lỡ một buổi thì tự xếp lại cho kịp</text>
+<path d="M60 174 V612 H277" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="70" y="560" font-size="12" fill="#55625d" font-weight="400" text-anchor="start">“lên kế hoạch…”</text>
+<path d="M570 612 H687" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="628" y="604" font-size="12" fill="#55625d" font-weight="400" text-anchor="middle">kế hoạch</text>
+<rect x="690" y="90" width="190" height="564" rx="10" fill="#e7f2ef" stroke="#0f5f52" stroke-width="1.5"/>
+<text x="785" y="122" font-size="16" fill="#0f5f52" font-weight="700" text-anchor="middle">Cửa duyệt</text>
+<text x="785" y="166" font-size="13" fill="#17201d" font-weight="400" text-anchor="middle">Mọi đề xuất đều</text>
+<text x="785" y="197" font-size="13" fill="#17201d" font-weight="400" text-anchor="middle">dừng ở đây</text>
+<text x="785" y="259" font-size="13" fill="#17201d" font-weight="600" text-anchor="middle">Bạn bấm Duyệt</text>
+<text x="785" y="290" font-size="13" fill="#17201d" font-weight="600" text-anchor="middle">hoặc nói “ừ”</text>
+<text x="785" y="352" font-size="13" fill="#17201d" font-weight="400" text-anchor="middle">Được tự làm một loại</text>
+<text x="785" y="383" font-size="13" fill="#17201d" font-weight="400" text-anchor="middle">việc khi có đủ 5 lần</text>
+<text x="785" y="414" font-size="13" fill="#17201d" font-weight="400" text-anchor="middle">duyệt liên tiếp</text>
+<text x="785" y="445" font-size="13" fill="#17201d" font-weight="400" text-anchor="middle">và bạn cho phép</text>
+<text x="785" y="507" font-size="13" fill="#17201d" font-weight="400" text-anchor="middle">Có chỗ nghi ngờ</text>
+<text x="785" y="538" font-size="13" fill="#17201d" font-weight="400" text-anchor="middle">thì luôn hỏi lại</text>
+<rect x="1000" y="90" width="170" height="210" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
+<text x="1085" y="122" font-size="14" fill="#17201d" font-weight="600" text-anchor="middle">Dữ liệu của bạn</text>
+<text x="1085" y="152" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="middle">Lịch và việc</text>
+<text x="1085" y="179" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="middle">Chi tiêu, ghi chú</text>
+<text x="1085" y="206" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="middle">Việc định kỳ</text>
+<text x="1085" y="233" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="middle">Nhật ký, hoàn tác</text>
+<text x="1085" y="260" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="middle">SQLite trên máy bạn</text>
+<path d="M880 150 H997" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="939" y="142" font-size="12" fill="#55625d" font-weight="400" text-anchor="middle">làm</text>
+<path d="M1000 230 H883" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="941" y="222" font-size="12" fill="#55625d" font-weight="400" text-anchor="middle">hoàn tác</text>
+<path d="M1085 90 V48 H110 V87" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="600" y="40" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="middle">trả lời câu hỏi, nhắc việc, bản tin sáng và tối</text>
+<rect x="690" y="740" width="480" height="104" rx="10" fill="#ffffff" stroke="#9aa8a3" stroke-width="1.5"/>
+<text x="706" y="766" font-size="14" fill="#17201d" font-weight="600" text-anchor="start">9 agent chuyên trách</text>
+<text x="1154" y="766" font-size="12" fill="#0f5f52" font-weight="600" text-anchor="end">0 đồng</text>
+<text x="706" y="791" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Bám kế hoạch · Chuẩn bị · Giữ sức · Thủ quỹ · Giữ ngày</text>
+<text x="706" y="811" font-size="12.5" fill="#55625d" font-weight="400" text-anchor="start">Gác đêm · Gia sư · Kết nối · Nhặt ý tưởng</text>
+<text x="706" y="831" font-size="12.5" fill="#17201d" font-weight="600" text-anchor="start">Không agent nào có quyền tự làm</text>
+<path d="M1085 300 V737" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="1075" y="520" font-size="12" fill="#55625d" font-weight="400" text-anchor="end">đọc</text>
+<path d="M785 740 V657" fill="none" stroke="#17201d" stroke-width="1.6" marker-end="url(#k)"/>
+<text x="797" y="694" font-size="12" fill="#55625d" font-weight="400" text-anchor="start">điều phối: tối đa</text>
+<text x="797" y="710" font-size="12" fill="#55625d" font-weight="400" text-anchor="start">2 đề xuất mới mỗi ngày</text>
+<text x="30" y="772" font-size="18" fill="#0f5f52" font-weight="700" text-anchor="start">Rẻ trước, đắt sau</text>
+<text x="30" y="798" font-size="13" fill="#55625d" font-weight="400" text-anchor="start">Câu nói dừng ở tầng đầu tiên hiểu được nó. Ba tầng đầu chạy trên máy bạn,</text>
+<text x="30" y="818" font-size="13" fill="#55625d" font-weight="400" text-anchor="start">thường mất vài mili giây. Mỗi câu lạ bạn giải thích một lần làm tầng 3 giỏi hơn,</text>
+<text x="30" y="838" font-size="13" fill="#55625d" font-weight="400" text-anchor="start">nên càng dùng càng ít cần tới tầng 4.</text>
+</svg>

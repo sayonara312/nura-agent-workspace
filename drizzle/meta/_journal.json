@@ -29,6 +29,41 @@
       "when": 1797927722395,
       "tag": "0003_schedule_agent_id",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797927722396,
+      "tag": "0004_autopilot",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797927722397,
+      "tag": "0005_autopilot_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797927722398,
+      "tag": "0006_life_item_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797927722399,
+      "tag": "0007_autopilot_phrases",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797927722400,
+      "tag": "0008_autopilot_memory",
+      "breakpoints": true
     }
   ]
 }
