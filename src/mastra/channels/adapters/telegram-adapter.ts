@@ -21,6 +21,7 @@ import type {
   ChannelConnectionStatus,
   ChannelHealth,
   ChannelReplyTarget,
+  EditMessage,
 } from "../types";
 
 export const DEFAULT_TELEGRAM_API_BASE_URL = "https://api.telegram.org";
@@ -345,6 +346,22 @@ export class TelegramChannelAdapter implements ChannelAdapter {
   }
 
   async replyInThread(target: ChannelReplyTarget): Promise<void> {
+    await this.sendMessage(target);
+  }
+
+  async replyEditable(target: ChannelReplyTarget): Promise<EditMessage> {
+    const sent = await this.sendMessage(target);
+    return async (message) => {
+      if (!sent?.message_id) return;
+      await this.callApi("editMessageText", {
+        chat_id: target.channelId,
+        message_id: sent.message_id,
+        text: sanitizeUntrustedContent(message).sanitized,
+      });
+    };
+  }
+
+  private async sendMessage(target: ChannelReplyTarget): Promise<{ message_id?: number }> {
     const safeMessage = sanitizeUntrustedContent(target.message).sanitized;
     const payload: Record<string, unknown> = {
       chat_id: target.channelId,
@@ -354,7 +371,7 @@ export class TelegramChannelAdapter implements ChannelAdapter {
     if (Number.isInteger(numericReplyId) && numericReplyId > 0) {
       payload.reply_to_message_id = numericReplyId;
     }
-    await this.callApi("sendMessage", payload);
+    return this.callApi<{ message_id?: number }>("sendMessage", payload);
   }
 
   verifyInbound(input: {

@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { MattermostChannelAdapter } from "@/mastra/channels/adapters/mattermost-adapter";
 import { TelegramChannelAdapter } from "@/mastra/channels/adapters/telegram-adapter";
 import { ChannelDispatcher } from "@/mastra/channels/dispatcher";
+import { deliverRunResult } from "@/mastra/channels/run-follow-up";
 import {
   buildAdaptersFromRegistry,
   loadChannelRegistryConfig,
@@ -72,7 +73,11 @@ async function main(): Promise<void> {
   }
 
   const eventStore = new SqliteChannelEventStore();
-  const dispatcher = new ChannelDispatcher({ eventStore });
+  const dispatcher = new ChannelDispatcher({
+    eventStore,
+    useLlmRouter: true,
+    deliverResult: deliverRunResult,
+  });
   const supervisor = new ChannelSupervisor({ dispatcher, adapters });
 
   const shutdown = (signal: string) => {

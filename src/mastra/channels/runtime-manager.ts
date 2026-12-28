@@ -5,6 +5,7 @@
 import { MattermostChannelAdapter } from "./adapters/mattermost-adapter";
 import { ChannelDispatcher } from "./dispatcher";
 import { loadChannelRegistryConfig } from "./registry";
+import { deliverRunResult } from "./run-follow-up";
 import { SqliteChannelEventStore } from "./sqlite-event-store";
 import { ChannelSupervisor } from "./supervisor";
 import type { ChannelConnectionConfig, ChannelConnectionStatus } from "./types";
@@ -104,7 +105,11 @@ export async function startMattermostListener(
   await stopMattermostListener(connectionId);
 
   const eventStore = new SqliteChannelEventStore();
-  const dispatcher = new ChannelDispatcher({ eventStore });
+  const dispatcher = new ChannelDispatcher({
+    eventStore,
+    useLlmRouter: true,
+    deliverResult: deliverRunResult,
+  });
   const adapter = new MattermostChannelAdapter({ connectionId: conn.id, config: conn });
   const supervisor = new ChannelSupervisor({ dispatcher, adapters: [adapter] });
 

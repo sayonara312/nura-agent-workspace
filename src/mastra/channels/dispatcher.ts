@@ -20,6 +20,7 @@ import {
   formatClarifyingMessage,
   routeChatIntent,
   type ChatIntentDecision,
+  type RouteChatIntentDeps,
   type RouteChatIntentInput,
 } from "@/mastra/chat/intent-router";
 import { authorizeAgentExecution } from "@/mastra/auth/choke-point";
@@ -53,11 +54,13 @@ import {
   submitResearchRun,
   type SubmitResearchRunDeps,
 } from "@/worker/submit-research-run";
+import type { deliverRunResult } from "./run-follow-up";
 import {
   ChannelSubmitError,
   InMemoryChannelEventStore,
   type ChannelAdapter,
   type ChannelEventStore,
+  type EditMessage,
   type ExternalChannelRole,
   type NormalizedInboundEvent,
 } from "./types";
@@ -111,8 +114,21 @@ export interface ChannelDispatcherDeps {
     targetId: string;
     detail?: Record<string, unknown>;
   }) => Promise<unknown>;
-  /** Override the System-1/System-2 intent router (defaults to deterministic 0-token rules). */
-  routeIntent?: (input: RouteChatIntentInput) => Promise<ChatIntentDecision>;
+  /** Override the System-1/System-2 intent router. */
+  routeIntent?: (
+    input: RouteChatIntentInput,
+    deps?: RouteChatIntentDeps,
+  ) => Promise<ChatIntentDecision>;
+  /**
+   * Let the fast LLM classify messages the 0-token rules cannot. Production entry points
+   * turn this on; without it every unmatched message becomes a Deep Research run.
+   */
+  useLlmRouter?: boolean;
+  /**
+   * Posts the finished report back to the asking thread. Only for long-lived listeners
+   * whose adapter can still send after the inbound event has been answered.
+   */
+  deliverResult?: typeof deliverRunResult;
   /** Override unified agent execution for `replyMode: "direct_agent"` and `intent: "tool_agent"`. */
   executeUnified?: (
     request: UnifiedExecutionRequest,
@@ -144,6 +160,18 @@ export interface ChannelThreadStore {
     runId?: string | null;
     meta?: Record<string, unknown> | null;
   }): Promise<void>;
+}
+
+interface OpenThread {
+  id: string | null;
+  history: Array<{ sender: "user" | "assistant" | "system"; content: string }>;
+}
+
+function logThreadError(what: string, err: unknown): void {
+  console.error(
+    `[channel-dispatcher] thread ${what} failed:`,
+    scrubMattermostText(err instanceof Error ? err.message : String(err)),
+  );
 }
 
 const DEFAULT_THREAD_STORE: ChannelThreadStore = {
@@ -206,7 +234,9 @@ export class ChannelDispatcher {
   private readonly authorizeExecution: typeof authorizeAgentExecution;
   private readonly submitDeps: SubmitResearchRunDeps;
   private readonly auditLog: NonNullable<ChannelDispatcherDeps["auditLog"]>;
-  private readonly routeIntent: (input: RouteChatIntentInput) => Promise<ChatIntentDecision>;
+  private readonly routeIntent: NonNullable<ChannelDispatcherDeps["routeIntent"]>;
+  private readonly useLlmRouter: boolean;
+  private readonly deliverResult: ChannelDispatcherDeps["deliverResult"];
   private readonly executeUnified: (
     request: UnifiedExecutionRequest,
   ) => Promise<UnifiedExecutionResult>;
@@ -229,9 +259,9 @@ export class ChannelDispatcher {
       enqueueJob: deps.enqueueJob,
       markRunFailed: deps.markRunFailed,
     };
-    this.routeIntent =
-      deps.routeIntent ??
-      ((input) => routeChatIntent(input, { useLlm: false }));
+    this.routeIntent = deps.routeIntent ?? routeChatIntent;
+    this.useLlmRouter = deps.useLlmRouter ?? false;
+    this.deliverResult = deps.deliverResult;
     this.executeUnified = deps.executeUnified ?? executeUnifiedAgent;
     this.threadStore =
       deps.threadStore !== undefined ? deps.threadStore : DEFAULT_THREAD_STORE;
@@ -333,14 +363,45 @@ export class ChannelDispatcher {
       };
     }
     const allowedMcpServers = channelCapabilities.allowedMcpServers;
+    const isDirectAgentMode =
+      adapter.config?.replyMode === "direct_agent" &&
+      Boolean(adapter.config?.agentId);
+
+    // Loads the conversation and records this message in it, at most once per event.
+    let opened: Promise<OpenThread> | null = null;
+    const openThread = () =>
+      (opened ??= this.openThread(event, {
+        threadId,
+        agentId: adapter.config?.agentId ?? "deep-researcher",
+        role,
+        content: sanitized.sanitized,
+      }));
+    /** Keeps the bot's own words, so "cái nào rẻ hơn?" can refer back to them. */
+    const remember = async (content: string, runId?: string) => {
+      if (!opened) return;
+      const { id } = await opened;
+      if (!id) return;
+      await this.threadStore
+        ?.appendMessage({
+          threadId: id,
+          sender: "assistant",
+          content,
+          runId,
+          meta: { platform: event.platform, connectionId: event.connectionId },
+        })
+        .catch((err: unknown) => logThreadError("reply persist", err));
+    };
 
     // 4b. Pre-queue intent gating (keep greetings/acks/vague pings out of Deep Research)
     let intentDecision: ChatIntentDecision | null = null;
     if (stripped.length > 0) {
-      intentDecision = await this.routeIntent({
-        content: sanitized.sanitized,
-        agentName: event.botUsername,
-      });
+      // A direct agent answers everything itself, so an LLM verdict would be wasted.
+      const useLlm = this.useLlmRouter && !isDirectAgentMode;
+      const history = useLlm ? (await openThread()).history : [];
+      intentDecision = await this.routeIntent(
+        { content: sanitized.sanitized, agentName: event.botUsername, history },
+        { useLlm },
+      );
       if (intentDecision.intent === "direct_reply") {
         await this.auditLog({
           actorRole: role,
@@ -353,13 +414,11 @@ export class ChannelDispatcher {
             reason: intentDecision.reason,
           },
         });
-        await adapter.replyInThread({
-          channelId: event.channelId,
-          threadId,
-          message:
-            intentDecision.directReply?.trim() ||
-            "Chào bạn! Nếu cần tra cứu hoặc phân tích sâu, cứ gửi câu hỏi cụ thể nhé.",
-        });
+        const message =
+          intentDecision.directReply?.trim() ||
+          "Chào bạn! Nếu cần tra cứu hoặc phân tích sâu, cứ gửi câu hỏi cụ thể nhé.";
+        await adapter.replyInThread({ channelId: event.channelId, threadId, message });
+        await remember(message);
         return {
           status: "direct_reply",
           connectionId: event.connectionId,
@@ -383,11 +442,9 @@ export class ChannelDispatcher {
             reason: intentDecision.reason,
           },
         });
-        await adapter.replyInThread({
-          channelId: event.channelId,
-          threadId,
-          message: formatClarifyingMessage(intentDecision.clarifyingQuestions, vi),
-        });
+        const message = formatClarifyingMessage(intentDecision.clarifyingQuestions, vi);
+        await adapter.replyInThread({ channelId: event.channelId, threadId, message });
+        await remember(message);
         return {
           status: "clarify",
           connectionId: event.connectionId,
@@ -414,9 +471,6 @@ export class ChannelDispatcher {
     }
 
     // 4c. Unified Agent Runtime mode (`replyMode: "direct_agent"` OR `intent: "tool_agent"`)
-    const isDirectAgentMode =
-      adapter.config?.replyMode === "direct_agent" &&
-      Boolean(adapter.config?.agentId);
     const isToolAgentIntent = intentDecision?.intent === "tool_agent";
     if (isDirectAgentMode || isToolAgentIntent) {
       const boundAgentId = adapter.config?.agentId ?? "deep-researcher";
@@ -426,41 +480,7 @@ export class ChannelDispatcher {
         event.platform === "mattermost" || event.platform === "telegram"
           ? event.platform
           : "webhook";
-      let persistedThreadId: string | null = null;
-      let history: Array<{ sender: "user" | "assistant" | "system"; content: string }> = [];
-
-      if (this.threadStore) {
-        try {
-          const thread = await this.threadStore.upsertThread({
-            platform: event.platform,
-            connectionId: event.connectionId,
-            externalChannelId: event.channelId,
-            externalThreadId: threadId,
-            externalUserId: event.userId || safeUser,
-            title: sanitized.sanitized.slice(0, 80) || `${event.platform} thread`,
-            agentProfileId: boundAgentId,
-            role,
-          });
-          persistedThreadId = thread.id;
-          history = await this.threadStore.getHistory(thread.id, 8);
-          await this.threadStore.appendMessage({
-            threadId: thread.id,
-            sender: "user",
-            content: sanitized.sanitized,
-            meta: {
-              platform: event.platform,
-              connectionId: event.connectionId,
-              externalEventId: event.externalEventId,
-              userName: safeUser,
-            },
-          });
-        } catch (err) {
-          console.error(
-            "[channel-dispatcher] thread history load/save failed:",
-            scrubMattermostText(err instanceof Error ? err.message : String(err)),
-          );
-        }
-      }
+      const { id: persistedThreadId, history } = await openThread();
 
       try {
         const result = await this.executeUnified({
@@ -653,11 +673,13 @@ export class ChannelDispatcher {
     const team = sanitizeInlineLabel(event.teamDomain);
     const channel = sanitizeInlineLabel(event.channelName ?? "");
     const labels = [user, team, channel];
+    // The router's brief spells out what a follow-up such as "so sánh hai cái đó" refers to.
+    const topic = intentDecision?.researchBrief?.trim() || sanitized.sanitized;
     const safeUser = user.sanitized;
     const sourceTag = [team.sanitized, channel.sanitized].filter(Boolean).join("/");
     const enrichedQuery = sourceTag
-      ? `[${event.platform}:${event.connectionId}:${sourceTag} · @${safeUser} · role:${role}] ${sanitized.sanitized}`
-      : `[${event.platform}:${event.connectionId} · @${safeUser} · role:${role}] ${sanitized.sanitized}`;
+      ? `[${event.platform}:${event.connectionId}:${sourceTag} · @${safeUser} · role:${role}] ${topic}`
+      : `[${event.platform}:${event.connectionId} · @${safeUser} · role:${role}] ${topic}`;
 
     // 6. Create run + audit + enqueue
     let runId: string;
@@ -708,14 +730,44 @@ export class ChannelDispatcher {
     }
     this.failedSubmits.delete(eventKey);
 
-    const linkLine = this.appUrl
-      ? `\nTheo dõi trực tiếp: ${this.appUrl}/?run=${runId}`
-      : `\nRun ID: \`${runId}\` (mở \`/?run=${runId}\` trên workspace)`;
+    const runLink = this.appUrl
+      ? `[Xem trên workspace](${this.appUrl}/?run=${runId})`
+      : `Mã lượt chạy: \`${runId}\``;
+    const accepted = [
+      intentDecision?.directReply?.trim() || "Để tôi tìm hiểu.",
+      this.deliverResult
+        ? "Xong tôi trả lời ngay trong thread này."
+        : "Bạn mở workspace để xem kết quả nhé.",
+    ].join(" ");
 
-    await adapter.replyInThread({
+    const acknowledgement = {
       channelId: event.channelId,
       threadId,
-      message: `Đã nhận yêu cầu từ @${safeUser} (**LIVE** · \`${event.platform}:${event.connectionId}\` · scope: \`${role}\`): *${sanitized.sanitized}*${linkLine}`,
+      message: `${accepted}\n\n${runLink}`,
+    };
+    let editProgress: EditMessage | undefined;
+    if (this.deliverResult && adapter.replyEditable) {
+      const edit = await adapter.replyEditable(acknowledgement);
+      editProgress = (checklist) => edit(`${accepted}\n\n${checklist}`);
+    } else {
+      await adapter.replyInThread(acknowledgement);
+    }
+
+    // Not awaited: a run takes minutes and the listener must keep reading messages.
+    void this.deliverResult?.(
+      runId,
+      runLink,
+      async (message) => {
+        await adapter.replyInThread({ channelId: event.channelId, threadId, message });
+        await remember(message, runId);
+      },
+      {},
+      editProgress,
+    ).catch((err: unknown) => {
+      console.error(
+        `[channel-dispatcher] result delivery failed for run ${runId}:`,
+        scrubMattermostText(err instanceof Error ? err.message : String(err)),
+      );
     });
 
     return {
@@ -725,6 +777,44 @@ export class ChannelDispatcher {
       role,
       runId,
     };
+  }
+
+  private async openThread(
+    event: NormalizedInboundEvent,
+    input: { threadId: string; agentId: string; role: AgentRole; content: string },
+  ): Promise<OpenThread> {
+    const { content } = input;
+    const opened: OpenThread = { id: null, history: [] };
+    if (!this.threadStore) return opened;
+    const userName = sanitizeInlineLabel(event.userName.replace(/^@/, "")).sanitized;
+    try {
+      const thread = await this.threadStore.upsertThread({
+        platform: event.platform,
+        connectionId: event.connectionId,
+        externalChannelId: event.channelId,
+        externalThreadId: input.threadId,
+        externalUserId: event.userId || userName,
+        title: content.slice(0, 80) || `${event.platform} thread`,
+        agentProfileId: input.agentId,
+        role: input.role,
+      });
+      opened.id = thread.id;
+      opened.history = await this.threadStore.getHistory(thread.id, 8);
+      await this.threadStore.appendMessage({
+        threadId: thread.id,
+        sender: "user",
+        content,
+        meta: {
+          platform: event.platform,
+          connectionId: event.connectionId,
+          externalEventId: event.externalEventId,
+          userName,
+        },
+      });
+    } catch (err) {
+      logThreadError("history load/save", err);
+    }
+    return opened;
   }
 
   /** Releases the dedup key and, once per event, asks the sender to resend. */

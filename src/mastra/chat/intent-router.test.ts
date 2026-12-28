@@ -132,6 +132,17 @@ async function main() {
     }
   });
 
+  await check("capability questions in chat shorthand get a direct answer, real topics do not", () => {
+    for (const q of ["m làm dc gì rab", "bạn làm được gì?", "mày làm đc gì", "bot giúp được những gì vậy", "what can you do"]) {
+      const d = router.classifyChatIntentDeterministic(q, "dark-rabbit");
+      assert.equal(d?.reason, "deterministic_capability_question", q);
+      assert.ok(d?.directReply?.includes("dark-rabbit"));
+    }
+    for (const q of ["AI làm được gì cho ngành y tế", "Redis làm được gì", "bạn làm gì với lỗi 429 của Gemini"]) {
+      assert.equal(router.classifyChatIntentDeterministic(q), null, q);
+    }
+  });
+
   await check("stripAgentMetadataPrefix & buildCleanResearchQuery never leak [Agent:...]", () => {
     const cleaned = router.buildCleanResearchQuery({
       content: "[Agent:Deep Researcher v2] Compare SQLite WAL vs Postgres",
